@@ -1,0 +1,57 @@
+{
+	auto_https disable_redirects
+}
+
+https://app.test {
+	tls internal
+	header {
+		Cross-Origin-Opener-Policy "same-origin"
+		Cross-Origin-Embedder-Policy "require-corp"
+	}
+	reverse_proxy netlify-app:8888
+}
+
+https://r2.test {
+	tls internal
+
+	@options method OPTIONS
+	handle @options {
+		header {
+			Access-Control-Allow-Origin "https://app.test"
+			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			Access-Control-Allow-Headers "Range, If-Range, If-None-Match, Cache-Control"
+			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, Accept-Ranges, Content-Type"
+			Access-Control-Max-Age "7200"
+			Cross-Origin-Resource-Policy "cross-origin"
+		}
+		respond 204
+	}
+
+	@ratelimit path /rate-limited/*
+	handle @ratelimit {
+		header {
+			Access-Control-Allow-Origin "https://app.test"
+			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			Access-Control-Expose-Headers "Retry-After, Content-Length"
+			Cross-Origin-Resource-Policy "cross-origin"
+		}
+		reverse_proxy r2-seed:9090
+	}
+
+	handle {
+		header {
+			Access-Control-Allow-Origin "https://app.test"
+			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
+			Access-Control-Allow-Headers "Range, If-Range, If-None-Match, Cache-Control"
+			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, Accept-Ranges, Content-Type"
+			Cross-Origin-Resource-Policy "cross-origin"
+		}
+		reverse_proxy toxiproxy:19000
+	}
+}
+
+https://embedder.test {
+	tls internal
+	header Content-Type "text/html; charset=utf-8"
+	respond "<!doctype html><html><body><h1>Embedder Test</h1><iframe id='app-frame' src='https://app.test/?diag=1'></iframe></body></html>" 200
+}

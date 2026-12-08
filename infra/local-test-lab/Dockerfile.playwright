@@ -1,0 +1,15 @@
+# Playwright runner image variant with NSS tooling for Caddy internal CA trust.
+# The base tag MUST stay in lockstep with the pinned @playwright/test version in
+# the root package.json (1.52.0) and with the image documented in
+# docs/domains/domain-infra-wasm-r2.md 3.4.
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+
+# The stock Playwright image ships no certutil, and Chromium honors neither
+# NODE_EXTRA_CA_CERTS nor /usr/local/share/ca-certificates: on Linux its
+# locally-managed trust store is the NSS DB at $HOME/.pki/nssdb. libnss3-tools
+# provides certutil, which run-e2e.sh uses at container start to import
+# /caddy-pki/authorities/local/root.crt; without it every HTTPS page load in
+# the lab fails with net::ERR_CERT_AUTHORITY_INVALID.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libnss3-tools \
+    && rm -rf /var/lib/apt/lists/*

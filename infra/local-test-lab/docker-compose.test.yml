@@ -1,0 +1,134 @@
+networks:
+  wasm-lab:
+    driver: bridge
+
+volumes:
+  rustfs-data:
+  caddy-pki:
+
+services:
+  rustfs:
+    image: rustfs/rustfs:1.0.7
+    networks:
+      - wasm-lab
+    volumes:
+      - rustfs-data:/data
+    environment:
+      RUSTFS_ACCESS_KEY: rustfsadmin
+      RUSTFS_SECRET_KEY: rustfsadmin
+      RUSTFS_SECRET_ACCESS_KEY: rustfsadmin
+      RUSTFS_ADDRESS: ":9000"
+      RUSTFS_CONSOLE_ADDRESS: ":9001"
+      RUSTFS_CORS_ALLOWED_ORIGINS: "https://app.test"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/health || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  r2-seed:
+    image: node:22.22-slim
+    networks:
+      - wasm-lab
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace:ro
+    environment:
+      R2_ENDPOINT: http://rustfs:9000
+      R2_BUCKET: poke-breeder-test
+      R2_ACCESS_KEY_ID: rustfsadmin
+      R2_SECRET_ACCESS_KEY: rustfsadmin
+      R2_PUBLIC_BASE_URL: https://r2.test/poke-breeder-test
+    command: ["sh", "-c", "node scripts/docker-seed-r2.mjs --serve-ratelimit"]
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/seeded"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    depends_on:
+      rustfs:
+        condition: service_healthy
+
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.12.0
+    networks:
+      - wasm-lab
+    depends_on:
+      rustfs:
+        condition: service_healthy
+    healthcheck:
+      # ghcr.io/shopify/toxiproxy:2.12.0 is a scratch image (no /bin/sh, no
+      # curl), so a CMD-SHELL check can never pass. Instead exec the image's
+      # own CLI: `toxiproxy-cli list` performs a live GET /proxies against the
+      # REST API on :8474 and exits non-zero when the API is unreachable
+      # (verified: reachable -> exit 0, unreachable -> exit 1).
+      test: ["CMD", "/toxiproxy-cli", "-h", "http://localhost:8474", "list"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  netlify-app:
+    build:
+      context: ../..
+      dockerfile: infra/local-test-lab/Dockerfile.netlify
+    networks:
+      - wasm-lab
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace:ro
+    environment:
+      VITE_R2_PUBLIC_URL: https://r2.test/poke-breeder-test
+      HOST: 0.0.0.0
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:8888').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+        ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    networks:
+      wasm-lab:
+        aliases:
+          - app.test
+          - r2.test
+          - embedder.test
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-pki:/data/caddy/pki
+    depends_on:
+      netlify-app:
+        condition: service_healthy
+      toxiproxy:
+        condition: service_started
+
+  playwright:
+    # Thin variant of the pinned mcr.microsoft.com/playwright:v1.52.0-noble base
+    # (see Dockerfile.playwright) adding libnss3-tools, so run-e2e.sh can import
+    # the Caddy internal root CA into Chromium's NSS trust DB.
+    build:
+      context: .
+      dockerfile: Dockerfile.playwright
+    image: pokebreeder-lab-playwright:v1.52.0-noble
+    networks:
+      - wasm-lab
+    working_dir: /workspace
+    volumes:
+      - ../..:/workspace
+      - caddy-pki:/caddy-pki:ro
+    environment:
+      NODE_EXTRA_CA_CERTS: /caddy-pki/authorities/local/root.crt
+      TOXIPROXY_API: http://toxiproxy:8474
+      R2_BUCKET: poke-breeder-test
+    command: ["sh", "infra/local-test-lab/run-e2e.sh"]
+    depends_on:
+      caddy:
+        condition: service_started
+      r2-seed:
+        condition: service_healthy

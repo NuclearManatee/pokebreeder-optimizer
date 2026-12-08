@@ -3,7 +3,7 @@ id: "step-b06-local-test-lab"
 title: "B06 · Dockerized Local Test Lab & Chaos E2E Harness"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -51,7 +51,7 @@ elevator_pitch: >
 `B06` mirrors production Netlify + Cloudflare R2 network topology inside an isolated Docker network (`I1..I3 -> D1..D5`):
 
 1. **Container Topology (`D1` — `infra/local-test-lab/docker-compose.test.yml`):**
-   - Wires six services on `wasm-lab` (including one-shot `r2-seed`): **RustFS** (`:9000` S3 / `:9001` console; healthcheck `curl -fsS http://localhost:9000/health || exit 1`, `3s`/`3s`/10 retries), **`r2-seed`**, **Toxiproxy** (`:19000` proxy -> `rustfs:9000`, `:8474` REST API; healthcheck `curl -fsS http://localhost:8474/version || exit 1`, `3s`/`3s`/10 retries), **`netlify serve`** (`:8888`; healthcheck `node -e "fetch('http://127.0.0.1:8888').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`, `3s`/`3s`/15 retries), **Caddy** (`:443` `tls internal` aliases `app.test`, `r2.test`, `embedder.test`), and **Playwright** per `domain-infra-wasm-r2` §3.4.
+   - Wires six services on `wasm-lab` (including one-shot `r2-seed`): **RustFS** (`:9000` S3 / `:9001` console; healthcheck `curl -fsS http://localhost:9000/health || exit 1`, `3s`/`3s`/10 retries), **`r2-seed`**, **Toxiproxy** (`:19000` proxy -> `rustfs:9000`, `:8474` REST API; healthcheck `["CMD", "/toxiproxy-cli", "-h", "http://localhost:8474", "list"]` — the scratch image ships no shell/curl, so the image's own CLI performs the live `GET /proxies` API probe, `3s`/`3s`/10 retries), **`netlify serve`** (`:8888`; healthcheck `node -e "fetch('http://127.0.0.1:8888').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"`, `3s`/`3s`/15 retries), **Caddy** (`:443` `tls internal` aliases `app.test`, `r2.test`, `embedder.test`), and **Playwright** per `domain-infra-wasm-r2` §3.4.
 2. **Multi-Origin TLS & Header Routing (`D2` — `infra/local-test-lab/Caddyfile`):**
    - Configures `tls internal` virtual hosts for `https://app.test`, `https://r2.test`, and `https://embedder.test`, injecting `Cross-Origin-Resource-Policy: cross-origin` and CORS headers on `r2.test` so `COEP: require-corp` isolation behaves identically to Cloudflare R2 Custom Domain.
 3. **Deterministic Bucket Seeding (`D3` — `scripts/docker-seed-r2.mjs`):**
@@ -104,8 +104,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D5` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git, zero generated dummy binaries committed).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (zero Python or cloud R2 dependency during local chaos runs, exact `COOP`/`COEP`/`CORP`/`Range: 206` parity across `app.test`/`r2.test`/`embedder.test`, deterministic cleanup via `npm run lab:down`).
-- [ ] Handover ready to unblock `step-b07a-infra-wasm` chaos verification.
+- [x] All deliverables `D1..D5` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git, zero generated dummy binaries committed).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (zero Python or cloud R2 dependency during local chaos runs, exact `COOP`/`COEP`/`CORP`/`Range: 206` parity across `app.test`/`r2.test`/`embedder.test`, deterministic cleanup via `npm run lab:down`).
+- [x] Handover ready to unblock `step-b07a-infra-wasm` chaos verification.

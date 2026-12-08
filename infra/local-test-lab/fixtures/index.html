@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PokéBreeder Local Test Lab Stub</title>
+  </head>
+  <body>
+    <main id="lab-stub">
+      <h1>PokéBreeder Local Test Lab — Self-Test Stub</h1>
+      <p id="isolation-status">Checking crossOriginIsolated...</p>
+    </main>
+    <script>
+      const status = document.getElementById('isolation-status');
+      if (status) {
+        status.textContent = JSON.stringify({
+          crossOriginIsolated: self.crossOriginIsolated === true,
+          hasSharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+          origin: location.origin,
+        });
+      }
+    </script>
+  </body>
+</html>
