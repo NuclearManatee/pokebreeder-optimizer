@@ -9,7 +9,7 @@ okf:
   depends_on:
     - "step-b01-etl-relate"
     - "step-b02-core-dsl-solver"
-    - "step-b04-training-gguf"
+    - "step-b04b-training-full"
     - "step-b07a-infra-wasm"
   references_domains:
     - "domain-eval-and-cli"
@@ -43,7 +43,7 @@ elevator_pitch: >
 | `I3` | `CORE.3-R` solver ranking & `BrainTop1Payload` (`K = 1`) rules | `Domain Spec` | `domain-solver-ranking` (`docs/domains/solver-ranking.md` §§2–3) | Confirm exact `SolveResponse` equivalence and `shown: 0 \| 1` payload serialization. |
 | `I4` | Persistent RelateDB store, Node runner & entity catalog | `Artifact` | `step-b01-etl-relate` (`data/pokedex.rl`, `packages/relate-node`, `packages/core/src/generated/catalog.ts`) | Verify `npm run etl:validate` (`F0.4`) passes and record `pokedex_rl_sha256`. |
 | `I5` | Isomorphic core DSL parser, Cypher compiler & solver | `Artifact` | `step-b02-core-dsl-solver` (`packages/core`) | Verify `npm run test -w packages/core` passes with exit code `0`. |
-| `I6` | Exported GGUF weights & canonical training provenance | `Artifact` | `step-b04-training-gguf` (`artifacts/models/*.gguf`, tracked `docs/reports/training-report-final.json`) + base `Qwen/Qwen3.5-0.8B` (`Q4_K_M`) | Verify `docs/reports/training-report-final.json` validates against `training-report.schema.json` and shares `contract_version`. |
+| `I6` | Exported GGUF weights & canonical training provenance | `Artifact` | `step-b04b-training-full` (`artifacts/models/*.gguf`, tracked `docs/reports/training-report-final.json`) + base `Qwen/Qwen3.5-0.8B` (`Q4_K_M`) | Verify `docs/reports/training-report-final.json` validates against `training-report.schema.json` and shares `contract_version`. |
 | `I7` | Local `llama-server` binary & `gemma4` Ollama Cloud API key | `Env/Tool` | Host `llama-server` (`llama.cpp`) + `OLLAMA_API_KEY` in `.env.local` (`docs/asset/HUMAN-SETUP.md` §§2, 5) | Confirm `llama-server` accepts per-request `grammar` on `POST /completion` (Task A only, never global `--grammar-file`) and `cache_prompt: false`. |
 | `I8` | Browser WASM workers & OPFS harness (for `QG3` parity) | `Artifact` | `step-b07a-infra-wasm` (`apps/web/src/infra/workers/{wllama,relate}.worker.ts`) | Required for `B05 QG3` (`tools/eval/wllama-parity.spec.ts`); Phase A (`D1` Golden Eval) and Phase B CLI/`llama-server` eval (`QG1`–`QG2`) do not wait on `B07a`. |
 
@@ -55,7 +55,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Authoring the fixed 250-case `contracts/golden-eval.jsonl`, implementing `tools/eval` (native `llama-server` stateless runner, deterministic `catalog.ts` & solver equivalence scorers, `gemma4` hostile judge, 20-case Playwright `wllama v4.0` parity test, report generator), implementing `apps/cli` (headless RelateDB + `llama-server` runner), executing `Silly Brain` vs. `Brain Plus` (`Q4_K_M`, optional `Q4_K_S`, conditional `Q3_K_M`) benchmarks, and promoting `docs/reports/eval-report-final.json` + `docs/reports/comparison-summary.md`.
-- **Out of Scope (Non-Goals):** Modifying `contracts/dsl.gbnf` or `packages/core` solver rules (`B02`), modifying synthetic training splits (`B03`), running RunPod training (`B04`), or uploading production weights to R2 (`B07b`).
+- **Out of Scope (Non-Goals):** Modifying `contracts/dsl.gbnf` or `packages/core` solver rules (`B02`), modifying synthetic training splits (`B03a`/`B03b`), running RunPod training (`B04a`/`B04b`), or uploading production weights to R2 (`B07b`).
 - **Hard Invariants:**
   - **Zero Logic Drift (`domain-eval-and-cli` §1):** Both `tools/eval` and `apps/cli` run in Node/TypeScript (`npm` native, Node >= 22) importing `packages/core` and `packages/relate-node` directly over `data/pokedex.rl`.
   - **1:1 Stateless Inference Parity (`llama-server` <-> `wllama v4.0`):** Force `temperature = 0`, `cache_prompt = false` (`disablePromptCache: true`), `enable_thinking = false`, KV cache `q8_0`, byte-identical `contracts/prompts.json` system prompts, and `contracts/dsl.gbnf` on Task A only (zero GBNF on Task B).
@@ -65,7 +65,7 @@ elevator_pitch: >
 
 ### 2.2 Architecture, Data Flow & Integration Notes
 
-`B05` validates model quality and delivers the judge-facing headless CLI across four components (`I1..I8 -> D1..D6`) in two phases: **Phase A** authors `D1` (`contracts/golden-eval.jsonl`) right after `B01 + B02`, before `B03 synth:full`, so `B03 QG3` can enforce hard disjointness before RunPod GPU spend (a lightweight authoring helper in `tools/eval` validates each human-entered prompt/DSL live against `data/pokedex.rl`); **Phase B** (`D2`–`D6`: `tools/eval`, `apps/cli`, benchmarks & promotion reports) runs after `B04` emits the GGUFs and `training-report.json`:
+`B05` validates model quality and delivers the judge-facing headless CLI across four components (`I1..I8 -> D1..D6`) in two phases: **Phase A** authors `D1` (`contracts/golden-eval.jsonl`) right after `B01 + B02`, before `B03b synth:full`, so `B03b QG3` can enforce hard disjointness before RunPod full GPU spend (a lightweight authoring helper in `tools/eval` validates each human-entered prompt/DSL live against `data/pokedex.rl`); **Phase B** (`D2`–`D6`: `tools/eval`, `apps/cli`, benchmarks & promotion reports) runs after `B04b` emits the final GGUFs and `docs/reports/training-report-final.json`:
 
 1. **Hostile Golden Eval Set (`D1` — `contracts/golden-eval.jsonl`):**
    - 250 **human-authored**, human-audited cases (zero teacher paraphrasing) stratified across all 7 categories and 4 closed intents (`domain-eval-and-cli` §2.2), storing `gold_dsl`, `gold_ir`, `session_settings`, `expected_status` (`ok | empty | abstain`), `expected_total_solutions`, `expected_top1_signature`, and `must_cite_notes`.

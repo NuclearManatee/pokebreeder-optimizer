@@ -9,7 +9,7 @@ okf:
   depends_on:
     - "step-b01-etl-relate"
     - "step-b02-core-dsl-solver"
-    - "step-b04-training-gguf"
+    - "step-b04b-training-full"
     - "step-b05-eval-cli"
     - "step-b07a-infra-wasm"
   references_domains:
@@ -42,7 +42,7 @@ elevator_pitch: >
 | `I2` | Contract pinning, `manifest.schema.json` & `WAIVED_GO` rules | `Contract SSOT` | `domain-dsl-and-contracts` (`contracts/prompts.json`, `contracts/schemas/{manifest,eval-report}.schema.json`) | Verify `npm run contracts:check` exits `0`; lock `contract_version` and `dsl_gbnf_sha256`. |
 | `I3` | Apache-2.0 legal pack & bucket-scoped credential rules | `Domain Spec` | `domain-licensing-and-ip` (`docs/domains/licensing-and-ip.md` §§1, 2.2–2.4) | Confirm root `THIRD_PARTY_NOTICES.md` plus `legal/{LICENSE-APACHE-2.0.txt,MODIFICATIONS.md}` exist and are R2-ready. |
 | `I4` | Compressed RelateDB WASM seed | `Artifact` | `step-b01-etl-relate` (`artifacts/db/pokedex-seed-<hash>.json.gz`) | Confirm `npm run etl:validate` (`F0.4`) passes and verify seed SHA-256. |
-| `I5` | Tracked training provenance & exported GGUFs | `Artifact` | `step-b04-training-gguf` (`docs/reports/training-report-final.json`, staging GGUFs) | Verify the final report validates against `training-report.schema.json` and matches `contract_version`. |
+| `I5` | Tracked training provenance & exported GGUFs | `Artifact` | `step-b04b-training-full` (`docs/reports/training-report-final.json`, staging GGUFs) | Verify the final report validates against `training-report.schema.json` and matches `contract_version`. |
 | `I6` | Promoted eval report | `Artifact` | `step-b05-eval-cli` (`docs/reports/eval-report-final.json`) | Require `gate_decision.promotable_to_r2 === true` with `status in ["GO", "CONDITIONAL_GO", "WAIVED_GO"]` (a `WAIVED_GO` must carry `human_waiver: true` and pass the hard safety invariants). |
 | `I7` | Green browser runtime & live Netlify production deploy | `Artifact` | `step-b07a-infra-wasm` (`netlify.toml`, `manifest.ts`) | Confirm `B07a` `QG1`–`QG3` green and the Netlify production URL active. |
 | `I8` | Bucket-scoped Cloudflare R2 S3 credentials | `Env/Tool` | `docs/asset/HUMAN-SETUP.md` §4 (`R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `VITE_R2_PUBLIC_URL` in `.env.local`) | Verify single-bucket Object Read/Write scope; zero Netlify PAT required. |

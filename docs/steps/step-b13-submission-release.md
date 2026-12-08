@@ -8,7 +8,7 @@ okf:
   version: "1.0"
   depends_on:
     - "step-b01-etl-relate"
-    - "step-b04-training-gguf"
+    - "step-b04b-training-full"
     - "step-b05-eval-cli"
     - "step-b07b-r2-publish"
     - "step-b12-qa-cross-device"
@@ -47,13 +47,13 @@ elevator_pitch: >
 
 ---
 
-**Transitive/optional inputs:** `step-b01-etl-relate`, `step-b04-training-gguf`, `step-b05-eval-cli`, `step-b07b-r2-publish` (checked through `D1`/`I5`), plus `domain-audio-voice-ears` and `domain-ml-training-gguf` normative context.
+**Transitive/optional inputs:** `step-b01-etl-relate`, `step-b04b-training-full`, `step-b05-eval-cli`, `step-b07b-r2-publish` (checked through `D1`/`I5`), plus `domain-audio-voice-ears` and `domain-ml-training-gguf` normative context.
 
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Executing the post-`B12` pre-submission freeze audit (`B13-PRE`, including final English-only `IT -> EN` audit), completing `README.md` with Devpost-aligned sections (*Use case*, *How it uses Relate*, *Setup and run*, *Where the data lives*, *License & Attribution*, *AI & Third-Party Disclosure*, *Unofficial Project & IP Disclaimer*, plus live-judging *Eyes* + `< 5 min` CLI fallback path), verifying live deploy headers and public GitHub repository visibility + `relate` topic tag, completing the Devpost submission form (`B13-SUB`) ahead of the internal **Dec 11, 2026, 22:00 CET** cutoff, and holding `main` and R2 assets steady through winner announcement on **December 17, 2026**. It also includes **`[DISCUSS IT WITH HUMAN]`** coordination of the `<= 2:00` hackathon demo video (script, capture flow, and live unlisted/public URL verification) alongside `B13-PRE` and `B13-SUB`.
-- **Out of Scope (Non-Goals):** Adding new features or re-opening model training (`B04`), or re-running synthetic generation (`B03`).
+- **Out of Scope (Non-Goals):** Adding new features or re-opening model training (`B04a`/`B04b`), or re-running synthetic generation (`B03a`/`B03b`).
 - **Hard Invariants:**
   - **Zero Unverified Release Artifacts:** Never submit before all `B12` P0 checks, `npm run check:all`, license checks, and `scripts/verify-deploy-headers.mjs` pass cleanly.
   - **Mandatory Public Repo & `relate` Topic Tag:** GitHub repository must be **Public** in an incognito window and carry topic **`relate`** (plus recommended `relate-neo4j-hackathon`) through December 17, 2026.

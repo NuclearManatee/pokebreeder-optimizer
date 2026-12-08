@@ -17,8 +17,10 @@ okf:
     - target: "domain-ml-training-gguf"
       relation: "feeds"
   produces_for:
-    - "step-b03-synthetic-apigen"
-    - "step-b04-training-gguf"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
+    - "step-b04a-training-pilot"
+    - "step-b04b-training-full"
 elevator_pitch: >
   Defines PokéBreeder's Program-First synthetic dataset pipeline and three-stage APIGen filtering
   contract (B3 + Patch B3.1) inside tools/synth. By sampling valid and intentionally impossible
@@ -41,7 +43,7 @@ This document is the frozen specification (`SYNTH.1` + `Patch B3.1`) governing s
 3. **Permissive Open-Weight Provider Stack Only:** All API calls run over **Ollama Cloud API (Pro plan, single account, official API key, `concurrency <= 3`)** using `deepseek-v4.1-flash` (`MIT`), `gpt-oss:120b` (`Apache-2.0`), and cross-family judge `gemma4` (`Apache-2.0`). Models `glm-5.4` and `glm-5.3` are explicitly excluded.
 4. **Override-Only DSL Emission:** Task A is trained to emit **only explicitly stated or negated constraints** as single-turn overrides over Settings modal defaults (`allow_mirror_herb=false`, `allow_ditto=true`, `forbid_trade=false`, `forbid_evo_items=false`), minimizing *Field Spuriousness*.
 5. **Strict Contract & Prompt Pinning:** Every emitted JSONL record must validate against `contracts/schemas/dataset-row.schema.json`, carry the active `contract_version` (`dsl-v1-<12-hex>`), and contain a `messages[0].content` system prompt byte-identical to `contracts/prompts.json` (`tasks[task].system_prompt`).
-6. **Zero Leakage Across Splits & Golden Eval:** `train`, `val`, and `test` are strictly partitioned by `split_group_key` synchronously across Task A and Task B. Enforce **100% `user_query` text disjointness** (exact + near-duplicate Jaccard/n-gram filter) against `contracts/golden-eval.jsonl`, plus a **~35%–40% unseen entity-pair holdout** (`(target, move)`, `(from, to)`, `(egg_group_a, egg_group_b)` absent from `train.jsonl`), while allowing iconic demo pairs (`Squirtle + Dragon Dance`, `Pichu + Volt Tackle`, `Alolan Vulpix`) in training under distinct paraphrased queries. `imatrix-calib.txt` is sampled exclusively from `train`. `contracts/golden-eval.jsonl` is pre-authored in `B05 Phase A` (after `B01 + B02`) and consumed strictly read-only by `tools/synth` during `B03` full-dataset export and `QG3` verification.
+6. **Zero Leakage Across Splits & Golden Eval:** `train`, `val`, and `test` are strictly partitioned by `split_group_key` synchronously across Task A and Task B. Enforce **100% `user_query` text disjointness** (exact + near-duplicate Jaccard/n-gram filter) against `contracts/golden-eval.jsonl`, plus a **~35%–40% unseen entity-pair holdout** (`(target, move)`, `(from, to)`, `(egg_group_a, egg_group_b)` absent from `train.jsonl`), while allowing iconic demo pairs (`Squirtle + Dragon Dance`, `Pichu + Volt Tackle`, `Alolan Vulpix`) in training under distinct paraphrased queries. `imatrix-calib.txt` is sampled exclusively from `train`. `contracts/golden-eval.jsonl` is pre-authored in `B05 Phase A` (after `B01 + B02`) and consumed strictly read-only by `tools/synth` during `B03b` full-dataset export and `QG3` verification.
 
 ---
 
@@ -53,7 +55,7 @@ This document is the frozen specification (`SYNTH.1` + `Patch B3.1`) governing s
 | :--- | :--- | :--- | :---: | :---: | :--- |
 | **Task A (`task: "dsl"`)** | `[sys_dsl, user_query] -> flat DSL string` | All 4 closed intents (`breeding_plan`, `evolution_path`, `egg_bridge`, `abstain`) | **8,000** | **400** | Full scenario coverage across entities, negations, slang, `[]`, and abstentions. |
 | **Task B (`task: "prose"`)** | `[sys_prose, user_query + serialized BrainTop1Payload] -> concise English prose` (~45–85 tokens) | 3 solver intents only (`status: "ok"` with `shown = 1` and `status: "empty"` with `shown = 0`); **0 `abstain` rows** | **3,200** | **160** | Strategic subsampling keeps assistant loss roughly ~50/50 between DSL and prose while cutting redundant teacher/judge spend. |
-| **Combined Output** | Aligned JSONL streams split 95% / 5% | Synchronized by `scenario_id` & `split_group_key` | **11,200** | **560** | Yields ~10,640 `train` / ~560 `val` rows (full run). |
+| **Combined Output** | Aligned JSONL streams split 90% / 5% / 5% | Synchronized by `scenario_id` & `split_group_key` | **11,200** | **560** | Yields ~10,080 `train` / ~560 `val` / ~560 `test` full rows (504 / 28 / 28 pilot). |
 
 ### 2.2 Scenario Stratification & Teacher Allocation Mix (Task A)
 
@@ -89,9 +91,9 @@ The **5% Pilot Run** (`400` Task A + `160` Task B) runs **`100% deepseek-v4.1-fl
 
 ### 2.4 Boundary Files & JSONL Record Contract (`TS -> Python`)
 
-`tools/synth` writes three gitignored artifacts under `artifacts/datasets/{pilot,full}/` consumed read-only by RunPod (`ml/`):
-* `train.jsonl` (~10,640 full / ~532 pilot), `val.jsonl` (~560 / ~28)
-* `imatrix-calib.txt` (~250 full / ~80 pilot representative Task A + Task B samples drawn **strictly from `train` only**)
+`tools/synth` writes three split/calibration artifacts (plus `test.jsonl` for local evaluation) under `artifacts/datasets/{pilot,full}/` consumed read-only by RunPod (`ml/`):
+* `train.jsonl` (~10,080 full / 504 pilot), `val.jsonl` (~560 / 28), `test.jsonl` (~560 / 28)
+* `imatrix-calib.txt` (~250 full / 80 pilot representative Task A + Task B samples drawn **strictly from `train` only**)
 
 ```json
 {
@@ -159,16 +161,16 @@ Deterministic TypeScript gates run first so `gemma4` API budget is spent strictl
   ```
 * Require `verdict === "PASS"` iff `reason_code === "OK"`; reject malformed judge responses after 2 retries and log per-teacher `reason_code` histograms.
 
-### 3.4 Synchronized Grouped Split (95% / 5%) & Pilot Unlock Gate
-* **Grouping Keys (`split_group_key`):** Group by `(target_pokemon, move)` for `breeding_plan`, `(from_pokemon, to_pokemon)` for `evolution_path`, and `(egg_group_a, egg_group_b)` for `egg_bridge`, holding out an unseen subset of pairs for `val`.
-* **Cross-Task Synchronization & Teacher Balance:** Apply the exact same split assignment to Task A and Task B; verify `teacher_model` ratios remain balanced across `train` and `val`; log Stage 3 `gemma4` pass rates separately per `teacher_model`.
+### 3.4 Synchronized Grouped Split (90% / 5% / 5%) & Pilot Unlock Gate
+* **Grouping Keys (`split_group_key`):** Group by `(target_pokemon, move)` for `breeding_plan`, `(from_pokemon, to_pokemon)` for `evolution_path`, and `(egg_group_a, egg_group_b)` for `egg_bridge`, holding out unseen subsets across `val` and `test` with minority-intent budget caps (`egg_bridge <= 20%`).
+* **Cross-Task Synchronization & Teacher Balance:** Apply the exact same split assignment to Task A and Task B; verify `teacher_model` ratios remain balanced across `train`, `val`, and `test`; log Stage 3 `gemma4` pass rates separately per `teacher_model`.
 * **Pilot Unlock Gate (Mandatory Before Full Generation):**
   1. Overall APIGen pass rate on the 5% pilot (`400` Task A + `160` Task B) is stable (target **$\ge 75\%$**) with no category collapsing.
   2. Manual human audit of 30–50 random passing and failing pilot rows confirms zero systematic prompt or DSL flaws and establishes **`>= 90%` human-vs-`gemma4` calibration agreement** using this 3-point disagreement rubric (single human author sign-off; no second reviewer required):
      1. **Role / Polarity Inversion:** `donor <-> target` swap or flipped negation (`forbid_trade`, `exclude`, `allow_ditto`).
      2. **Entity / Mechanic Fabrication:** unlisted Pokémon, move, ability, or an impossible Gen 9 rule injected into DSL or prose.
      3. **Empty `[]` Dishonesty:** relaxing constraints or claiming a valid route when `status === "empty"` (or missing required `NOTES`).
-  3. `B04` pilot dry run (`GRAPH.md` §3.1 pilot loop: `Unsloth -> GGUF -> wllama` on pilot data) validates chat-template parity and demonstrates clear improvement over the base model before `synth:full`.
+  3. `B04a` pilot dry run (`B03a -> B04a -> B03b -> B04b`: Unsloth -> GGUF -> Gate 3 on pilot data) validates chat-template parity and end-to-end RunPod mechanics before launching `B03b` (`synth:full`).
 
 ---
 
@@ -184,5 +186,6 @@ Deterministic TypeScript gates run first so `gemma4` API budget is spent strictl
 
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
-* **`step-b03-synthetic-apigen` (B03):** Implements `tools/synth` (Program-First sampler, teacher router, UTC off-peak guard, 3-stage APIGen pipeline, grouped splitter), executes the 5% pilot + unlock gate, and generates the full 11,200-row dataset + `imatrix-calib.txt`.
-* **`step-b04-training-gguf` (B04):** Consumes `train.jsonl`, `val.jsonl`, and `imatrix-calib.txt` read-only inside RunPod (`ml/01_token_ledger.py`, `ml/02_train_lora_qat.py`, `ml/03_export_gguf.sh`) and validates `contract_version` and token-loss balance prior to training.
+* **`step-b03a-synth-pilot` (B03a):** Implements `tools/synth` (Program-First sampler, teacher router, UTC off-peak guard, 3-stage APIGen pipeline, grouped `90/5/5` splitter) and executes + audits the 5% pilot (`400` Task A + `160` Task B).
+* **`step-b03b-synth-full` (B03b):** Runs after `B04a` pilot validation and `B05 Phase A` (`contracts/golden-eval.jsonl`), generating the full 11,200-row dataset + `imatrix-calib.txt` under strict Golden Eval disjointness.
+* **`step-b04a-training-pilot` / `step-b04b-training-full` (B04a / B04b):** Consume `train.jsonl`, `val.jsonl`, and `imatrix-calib.txt` read-only inside RunPod (`ml/01_token_ledger.py`, `ml/02_train_lora_qat.py`, `ml/03_export_gguf.sh`) for the 5% pilot dry run (`B04a`) and full training (`B04b`).

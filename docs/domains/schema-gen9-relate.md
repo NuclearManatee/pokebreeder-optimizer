@@ -17,7 +17,8 @@ okf:
   produces_for:
     - "step-b01-etl-relate"
     - "step-b02-core-dsl-solver"
-    - "step-b03-synthetic-apigen"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
     - "step-b05-eval-cli"
     - "step-b07a-infra-wasm"
     - "step-b08-ui-eyes"
@@ -245,7 +246,7 @@ export interface PokedexSeedPayload {
 
 ## 4. Edge Cases, Failure Modes & Guardrails
 
-* **Single-Writer Lock Collision:** `@relate/relate` allows one writable open per `.rl` file. Query consumers (`B03`, `B05`, `apps/cli`, `B02` integration tests) must open `data/pokedex.rl` in **read-only mode** through `packages/relate-node`; write access is reserved strictly to `tools/etl` (`B01`). Guardrail: a second writable open fails fast with a typed error instead of hanging.
+* **Single-Writer Lock Collision:** `@relate/relate` allows one writable open per `.rl` file. Query consumers (`B03a`/`B03b`, `B05`, `apps/cli`, `B02` integration tests) must open `data/pokedex.rl` in **read-only mode** through `packages/relate-node`; write access is reserved strictly to `tools/etl` (`B01`). Guardrail: a second writable open fails fast with a typed error instead of hanging.
 * **PokéAPI Species-Level Gender Quirk:** Because `pokemon-species` assigns `gender_rate: 4` (50/50) to dimorphic lines (`indeedee`, `meowstic`, `oinkologne`, `basculegion`), skipping the ETL gender override would allow female-only varieties as male donors or male-only varieties as mothers. Guardrail: enforce explicit overrides in ETL and verify them inside `F0.4` property tests.
 * **Cross-Dexit Ghost Evolution Edges:** PokéAPI `evolution_chain` trees contain regional branches whose target evolutions do not exist in Scarlet & Violet. Guardrail: emit `:EVOLVES_TO` strictly when **both** endpoints pass the Strict SV learnset filter and verify zero dangling endpoints in `validate.test.ts`.
 * **Baby Pokémon Egg Move Resolution Split:** Egg Moves belong to the baby stage (`pichu`, `riolu`, `munchlax`), which is in `no-eggs` (`canBreed = false`), while actual breeding occurs on `firstBreedableStageSlug` (`pikachu`, `lucario`, `snorlax`). Guardrail: always read `isEggMove` on `baseStageSlug` and validate `canBreed` / `canBeFemale` / `:IN_EGG_GROUP` on `firstBreedableStageSlug`.
@@ -259,7 +260,7 @@ export interface PokedexSeedPayload {
 
 * **`step-b01-etl-relate` (B01):** Implements `tools/etl`, `tools/etl/overrides/regional-evolutions.json`, `npm run etl:build`, and the `F0.4` validation & dual-store parity suite (`tools/etl/validate.test.ts`).
 * **`step-b02-core-dsl-solver` (B02):** Consumes `packages/core/src/generated/catalog.ts` and compiles read-only Cypher 25 queries against the 5-node / 4-edge schema.
-* **`step-b03-synthetic-apigen` (B03):** Samples valid and intentionally impossible Gen 9 queries directly from `data/pokedex.rl` during Program-First generation and Stage 2 APIGen execution checks.
+* **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Sample valid and intentionally impossible Gen 9 queries directly from `data/pokedex.rl` during Program-First generation and Stage 2 APIGen execution checks.
 * **`step-b05-eval-cli` (B05):** Runs headless CLI queries and Golden Eval execution equivalence checks against `data/pokedex.rl` via `packages/relate-node`.
 * **`step-b07a-infra-wasm` (B07a):** Publishes `artifacts/db/pokedex-seed-<12-hex>.json.gz` to R2/RustFS under `manifest.json` (`database.seed`) and hydrates `@relate/relate-wasm` in OPFS.
 * **`step-b08-ui-eyes` (B08):** Queries the hydrated WASM store via `BreederEnginePort` / Cypher Console and uses `catalog.ts` for Guided Terminal autocomplete.

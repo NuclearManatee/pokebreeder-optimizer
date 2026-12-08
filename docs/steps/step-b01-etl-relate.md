@@ -13,7 +13,8 @@ okf:
     - "domain-licensing-and-ip"
   produces_for:
     - "step-b02-core-dsl-solver"
-    - "step-b03-synthetic-apigen"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
     - "step-b05-eval-cli"
     - "step-b07a-infra-wasm"
     - "step-b07b-r2-publish"
@@ -47,7 +48,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** `packages/relate-node` (`@relate/relate` Node adapter), `tools/etl/overrides/regional-evolutions.json`, deterministic Node/TS ETL pipeline (`tools/etl/src/*`), `data/pokedex.rl`, `artifacts/db/pokedex-seed-<hash>.json.gz`, `packages/core/src/generated/catalog.ts`, and the `F0.4` automated validation & dual-store parity suite (`tools/etl/validate.test.ts`).
-- **Out of Scope (Non-Goals):** Flat DSL syntax, `contracts/dsl.gbnf`, Cypher query compiler, and `CORE.3-R` solver ranking (`B02`); synthetic dataset generation (`B03`); Cloudflare R2 upload or browser OPFS streaming (`B07a`/`B07b`).
+- **Out of Scope (Non-Goals):** Flat DSL syntax, `contracts/dsl.gbnf`, Cypher query compiler, and `CORE.3-R` solver ranking (`B02`); synthetic dataset generation (`B03a`/`B03b`); Cloudflare R2 upload or browser OPFS streaming (`B07a`/`B07b`).
 - **Hard Invariants:**
   - **Strict Gen 9 (`scarlet-violet`) English-Only Perimeter:** Include only Pokémon varieties with at least one `version_group == "scarlet-violet"` learnset entry and English (`en`) names only (`domain-schema-gen9-relate` §1, §3.2).
   - **100% Offline Determinism:** Zero network requests during `npm run etl:build`; deterministic node/edge ordering so repeated runs emit identical `catalog.ts` and identical `pokedex-seed-<hash>.json.gz` SHA-256 digests.
@@ -127,4 +128,4 @@ elevator_pitch: >
 - [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
 - [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [x] Zero violations of Section 2.1 *Hard Invariants* (Strict Gen 9 English-only scope, zero network dependency during build, zero protected Pokémon media or *flavor text*, strict `packages/relate-node` isolation from `apps/web`).
-- [x] Handover ready to unblock `step-b02-core-dsl-solver`, `step-b03-synthetic-apigen`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b13-submission-release`.
+- [x] Handover ready to unblock `step-b02-core-dsl-solver`, `step-b03a-synth-pilot`, `step-b03b-synth-full`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b13-submission-release`.

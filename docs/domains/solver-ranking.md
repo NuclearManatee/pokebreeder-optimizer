@@ -16,7 +16,8 @@ okf:
       relation: "grounds"
   produces_for:
     - "step-b02-core-dsl-solver"
-    - "step-b03-synthetic-apigen"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
     - "step-b05-eval-cli"
     - "step-b08-ui-eyes"
     - "step-b09-ui-brain"
@@ -308,7 +309,7 @@ Evaluated on Pokémon with `flame-body`, `magma-armor`, or `steam-engine` (dedup
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
 * **`step-b02-core-dsl-solver` (B02):** Implements `rankAndDeduplicate()`, all four comparator suites, `BrainTop1Payload` serialization, and `packages/core/src/solver/ranking.test.ts`.
-* **`step-b03-synthetic-apigen` (B03):** Executes the real solver during Program-First generation and Stage 2 APIGen verification to produce ground-truth `BrainTop1Payload` prompts for Task B prose training.
+* **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Execute the real solver during Program-First generation and Stage 2 APIGen verification to produce ground-truth `BrainTop1Payload` prompts for Task B prose training.
 * **`step-b05-eval-cli` (B05):** Evaluates `Graph Result Equivalence` and `Empty-Result Honesty` against deterministic `SolveResponse` outputs and uses the exact same `BrainTop1Payload` serializer in `apps/cli` and `tools/eval`.
 * **`step-b08-ui-eyes` (B08):** Renders the complete deduplicated `solutions` array in Result Cards and highlights `solutions[0]` in the Graph Viewer, plus target + active-constraint chips + `emptyReason` on `[]`.
 * **`step-b09-ui-brain` (B09):** Feeds serialized `brainPayload` (strictly `K = 1` or `0`) into Task B `wllama` generation and enforces the `abstain` static-pool short-circuit.

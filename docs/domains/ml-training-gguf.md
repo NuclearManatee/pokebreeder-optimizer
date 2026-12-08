@@ -17,7 +17,8 @@ okf:
     - target: "domain-infra-wasm-r2"
       relation: "publishes_weights_to"
   produces_for:
-    - "step-b04-training-gguf"
+    - "step-b04a-training-pilot"
+    - "step-b04b-training-full"
     - "step-b05-eval-cli"
     - "step-b07b-r2-publish"
     - "step-b13-submission-release"
@@ -54,8 +55,8 @@ This document is the frozen specification (`B4`) governing model fine-tuning, To
 
 | File | Full Run Volume | Pilot 5% Volume | Role & Boundary Rule |
 | :--- | :---: | :---: | :--- |
-| `train.jsonl` | ~10,640 rows (~7,600 Task A + ~3,040 Task B) | ~532 rows (~380 Task A + ~152 Task B) | Shuffled multi-task training (~45%–55% assistant token loss split), `95% / 5%` train/val split. |
-| `val.jsonl` | ~560 rows (~400 Task A + ~160 Task B) | ~28 rows (~20 Task A + ~8 Task B) | Grouped unseen-pair validation & early stopping (separate `val_loss_task_a` / `val_loss_task_b`). |
+| `train.jsonl` | ~10,080 rows (~7,200 Task A + ~2,880 Task B) | 504 rows (353 Task A + 151 Task B) | Shuffled multi-task training (~40%–55% assistant token loss split), `90% / 5% / 5%` train/val/test split. |
+| `val.jsonl` | ~560 rows (~400 Task A + ~160 Task B) | 28 rows (24 Task A + 4 Task B) | Grouped unseen-pair validation & early stopping (separate `val_loss_task_a` / `val_loss_task_b`). |
 | `imatrix-calib.txt` | ~250 representative Task A + Task B samples | ~80 samples | Calibration corpus for `llama-imatrix` (**sampled strictly from `train` only**). |
 | `contracts/dsl.gbnf` & `contracts/prompts.json` | Tracked SSOT | Tracked SSOT | Source of truth for `contract_version`, system prompts, and Gate 2/Gate 3 verification. |
 
@@ -117,7 +118,7 @@ This document is the frozen specification (`B4`) governing model fine-tuning, To
 * **Precision & Adapter:** Full BF16 base model; LoRA `r = 32`, `lora_alpha = 64` (tested fallback: `r = 64, lora_alpha = 64`; avoid `r = 128` on 0.8B to limit teacher-syntax overfitting).
 * **Target Modules:** `all-linear` (covers both Gated Attention and Gated DeltaNet linear projections).
 * **Regularization & Batching:** `lora_dropout = 0.05`, `weight_decay = 0.01`, `max_grad_norm = 1.0`, `assistant_only_loss = True`, `max_length = 768`, effective batch size `16` or `32`, fixed `seed = 42`.
-* **Pilot 5% Override:** Same recipe with 2–3 epochs on ~532 `train` rows and `r = 32`; keep `imatrix` enabled for realistic parity unless strictly debugging plumbing.
+* **Pilot 5% Override:** Same recipe with 2–3 epochs on 504 `train` rows and `r = 32`; keep `imatrix` enabled for realistic parity unless strictly debugging plumbing.
 
 #### Sequential LoRA BF16 -> Late-Stage QAT Phases
 Introducing fake-quantization at step 0 with full learning rate injects excessive gradient noise into a 0.8B backbone. Run two sequential stages inside a single job:
@@ -153,13 +154,14 @@ Execute these six steps strictly in sequence:
 * **Task A Regression Masked by Aggregate Val Loss:** Because Task B prose sequences are longer than flat DSL strings, declining prose loss can hide rising Task A slot/negation error in a combined validation metric. Guardrail: log `val_loss_task_a` and `val_loss_task_b` independently every ~0.25 epoch and disallow early-stopping selection of checkpoints that regress `val_loss_task_a`.
 * **Double-Quantization Degradation on Sub-Billion Models:** QLoRA (NF4 base -> merge -> GGUF Q4) introduces compounding quantization noise on a 0.8B hybrid DeltaNet model. Guardrail: train exclusively in full BF16 (~6–10 GB peak VRAM) followed by TorchAO late-stage `int4` QAT and domain `imatrix` calibration.
 * **Calibration Data Leakage Into `imatrix.dat`:** Feeding `val`, `test`, or Golden Eval prompts into `llama-imatrix` would invalidate B5 benchmark integrity. Guardrail: generate `imatrix-calib.txt` strictly from `train.jsonl` inside `tools/synth` and verify zero overlap with `val`/`test`/`golden-eval.jsonl`.
-* **Premature Production Promotion:** Uploading GGUFs directly over the live production `manifest.json` bypasses the 13-metric Golden Eval and `wllama` parity gates. Guardrail: `B04` uploads content-addressed GGUFs to R2 staging/eval and emits `training-report.json`; production `manifest.json` updates occur strictly via `scripts/r2-publish.mjs` after a `B05` `GO` / `CONDITIONAL_GO` / `WAIVED_GO` verdict (`WAIVED_GO` only with `human_waiver: true` and all hard safety gates passing).
+* **Premature Production Promotion:** Uploading GGUFs directly over the live production `manifest.json` bypasses the 13-metric Golden Eval and `wllama` parity gates. Guardrail: `B04a`/`B04b` upload content-addressed GGUFs to R2 staging/eval and emit `training-report.json`; production `manifest.json` updates occur strictly via `scripts/r2-publish.mjs` after a `B05` `GO` / `CONDITIONAL_GO` / `WAIVED_GO` verdict (`WAIVED_GO` only with `human_waiver: true` and all hard safety gates passing).
 
 ---
 
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
-* **`step-b04-training-gguf` (B04):** Implements `ml/requirements-training.txt`, `ml/01_token_ledger.py`, `ml/02_train_lora_qat.py`, `ml/03_export_gguf.sh`, and `ml/README.md`, executes the 5% pilot dry run and full RunPod training job, and emits GGUFs + `training-report.json`.
+* **`step-b04a-training-pilot` (B04a):** Implements `ml/requirements-training.txt`, `ml/01_token_ledger.py`, `ml/02_train_lora_qat.py`, `ml/03_export_gguf.sh`, and `ml/README.md`, executes the 5% pilot dry run on RunPod, verifies Gate 3 & pilot staging, and unblocks `B03b`.
+* **`step-b04b-training-full` (B04b):** Runs full BF16 LoRA/QAT training and GGUF export on `B03b`'s 11,200-row dataset, validates and commits `docs/reports/training-report-final.json`, and stages final GGUFs to R2.
 * **`step-b05-eval-cli` (B05):** Consumes exported GGUFs (`Q4_K_M`, optional `Q4_K_S`, conditional `Q3_K_M`) and `training-report.json` to run the 250-case Golden Eval Set and `wllama` Browser Parity Gate.
 * **`step-b07b-r2-publish` (B07b):** Publishes B5-approved content-addressed GGUFs and Apache-2.0 legal notices to Cloudflare R2 and pins `training_run_id` + SHA-256 digests in `manifest.json`.
 * **`step-b13-submission-release` (B13):** Verifies zero tracked binaries, zero vendored `unsloth*` code, terminated RunPod instances, and intact R2 Apache-2.0 attribution during `B13-PRE`.

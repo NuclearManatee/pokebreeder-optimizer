@@ -15,8 +15,10 @@ okf:
     - "domain-schema-gen9-relate"
     - "domain-ui-decoupling"
   produces_for:
-    - "step-b03-synthetic-apigen"
-    - "step-b04-training-gguf"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
+    - "step-b04a-training-pilot"
+    - "step-b04b-training-full"
     - "step-b05-eval-cli"
     - "step-b07a-infra-wasm"
     - "step-b07b-r2-publish"
@@ -52,7 +54,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Freezing `contracts/dsl.gbnf`, `contracts/prompts.json`, and all 6 Draft 2020-12 JSON Schemas in `contracts/schemas/*.json`; implementing `packages/core` (`src/contracts/*`, `src/dsl/*`, `src/compiler/*`, `src/solver/*`, `src/schema/*`, `src/ui-mapper/*`, `src/mock/*`); wiring `scripts/check-contracts.mjs`; and running mechanical GBNF smoke verification on base `Qwen3.5-0.8B` (`Q4_K_M`).
-- **Out of Scope (Non-Goals):** Modifying ETL or `data/pokedex.rl` (`B01`), authoring `contracts/golden-eval.jsonl` (`B05`), generating synthetic datasets (`B03`), Python ML training (`B04`), browser OPFS/Worker orchestration (`B07a`), or React UI components (`B08`–`B09`).
+- **Out of Scope (Non-Goals):** Modifying ETL or `data/pokedex.rl` (`B01`), authoring `contracts/golden-eval.jsonl` (`B05`), generating synthetic datasets (`B03a`/`B03b`), Python ML training (`B04a`/`B04b`), browser OPFS/Worker orchestration (`B07a`), or React UI components (`B08`–`B09`).
 - **Hard Invariants:**
   - **Pure Isomorphic `packages/core`:** Zero Node built-ins (`fs`, `path`, `crypto`), zero DOM/React imports, and zero `@relate/*` or `wllama` imports inside `packages/core`. All database access runs strictly through the injected `GraphRunner` interface.
   - **Strictly Read-Only Cypher 25 (`domain-dsl-and-contracts` §3.3):** Compiler emits parameterized read-only openCypher (`MATCH`/`OPTIONAL MATCH`/`WHERE`/`WITH`/`RETURN`/`ORDER BY`/`LIMIT`) and throws immediately on any write/schema clause (`CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH`, `DROP`, `REMOVE`).
@@ -88,7 +90,7 @@ elevator_pitch: >
 | `D3` | `packages/core/src/dsl/*` (`parser.ts`, `formatter.ts`, `entity-resolver.ts`, `merge-settings.ts`, `dsl.test.ts`) | `packages/core` | `tracked` | Flat DSL parser/formatter, `catalog.ts` alias/fuzzy matcher, `SettingsDefaults` override merge, 28 canonical gold round-trips + negative tests. | `QG2` |
 | `D4` | `packages/core/src/compiler/*` (`cypher-compiler.ts`, `read-only-guard.ts`, `compiler.test.ts`) | `packages/core` | `tracked` | Parameterized read-only Cypher 25 compiler across all 3 solver intents & sub-modes + write-clause rejection tests. | `QG2`, `QG3` |
 | `D5` | `packages/core/src/solver/*` (`dedup.ts`, `ranking.ts`, `brain-payload.ts`, `solver.ts`, `ranking.test.ts`) | `packages/core` | `tracked` | `CORE.3-R` family deduplication, 4 intent-specific lexicographic comparators (5/4/5/3 keys), `[]` no-relaxation, `BrainTop1Payload` (`K = 1`) + 5 mandatory ranking invariants. | `QG2`, `QG3` |
-| `D6` | `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`; consumes `seed.ts` read-only), `src/schema/*`, `src/ui-mapper/*` | `packages/core` | `tracked` | Isomorphic TS interfaces (`BreederQueryIR`, `BreederEnginePort`, `EngineTurnResult`, `ProgressBus` interface), `TerminalFieldDescriptor[]`, `GraphScene` mapper, and Gate 2 probes for `B04`. | `QG1`, `QG2` |
+| `D6` | `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`; consumes `seed.ts` read-only), `src/schema/*`, `src/ui-mapper/*` | `packages/core` | `tracked` | Isomorphic TS interfaces (`BreederQueryIR`, `BreederEnginePort`, `EngineTurnResult`, `ProgressBus` interface), `TerminalFieldDescriptor[]`, `GraphScene` mapper, and Gate 2 probes for `B04a`/`B04b`. | `QG1`, `QG2` |
 | `D7` | `packages/core/src/mock/*` (`fixtures.ts`, `mock-engine.ts`, `mock-engine.test.ts`) | `packages/core` | `tracked` | Deterministic `MockBreederEngine` (~15–20 Gen 9 species, `ProgressBus`, *Silly*/*Plus*, `SAFE_GUARD`, `[]`, `abstain`) unblocking `B08`. | `QG2` |
 
 ---
@@ -122,7 +124,7 @@ elevator_pitch: >
   - **Blocking Threshold (Pass/Fail):** Exit code `0`; deterministic ranked `SolveResponse` and nonce-wrapped `BrainTop1Payload` verified on real RelateDB data with zero constraint relaxation on `[]`.
 - **`QG4` · Offline GBNF Grammar Syntax & Parser Round-Trip Gate:**
   - **Covers:** `D1`
-  - **Command / Procedure:** Validate `contracts/dsl.gbnf` deterministically (no undefined non-terminals, valid GBNF EBNF productions), run `parseDsl(formatDsl(ir))` round-trip across 20+ canonical fixtures spanning all 4 intents and edge cases, and assert zero `<thinking` tags in `contracts/prompts.json`. No base GGUF is executed here; the live `llama-cli` GBNF runtime smoke against `qwen3.5-0.8b-base.q4_k_m.gguf` runs in `B04 QG3` once `ml/03_export_gguf.sh` exports the base snapshot.
+  - **Command / Procedure:** Validate `contracts/dsl.gbnf` deterministically (no undefined non-terminals, valid GBNF EBNF productions), run `parseDsl(formatDsl(ir))` round-trip across 20+ canonical fixtures spanning all 4 intents and edge cases, and assert zero `<thinking` tags in `contracts/prompts.json`. No base GGUF is executed here; the live `llama-cli` GBNF runtime smoke against `qwen3.5-0.8b-base.q4_k_m.gguf` runs in `B04a`/`B04b` `QG3` once `ml/03_export_gguf.sh` exports the base snapshot.
   - **Blocking Threshold (Pass/Fail):** `100%` grammar parses with zero undefined non-terminals, every fixture round-trips to an equivalent `BreederQueryIR`, and `contracts/prompts.json` contains zero `<think>` tags; `parseDsl()` parses every fixture without syntax errors.
 
 ---
@@ -133,4 +135,4 @@ elevator_pitch: >
 - [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
 - [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [x] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` Brain payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
-- [x] Handover ready to unblock `step-b03-synthetic-apigen`, `step-b04-training-gguf`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b09-ui-brain`.
+- [x] Handover ready to unblock `step-b03a-synth-pilot`, `step-b03b-synth-full`, `step-b04a-training-pilot`, `step-b04b-training-full`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b09-ui-brain`.

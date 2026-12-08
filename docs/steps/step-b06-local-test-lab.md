@@ -42,7 +42,7 @@ elevator_pitch: >
 - **Hard Invariants:**
   - **Zero Python & Zero Cloud Dependency (`domain-infra-wasm-r2` §3.4):** Entire stack runs in Docker + Node/TypeScript using RustFS, Toxiproxy, `netlify serve`, Caddy (`tls internal`), and Playwright—zero cloud R2 credits or external internet access required during test execution.
   - **Exact Production Origin & Header Parity:** Replicate cross-origin split across three local HTTPS domains (`app.test` -> `netlify serve` with `COOP: same-origin` & `COEP: require-corp`; `r2.test` -> Toxiproxy -> RustFS with `CORP: cross-origin`, `Accept-Ranges: bytes`, `ETag`, and CORS; `embedder.test` -> cross-origin framing probe).
-  - **Fast Dummy Assets in `B06` vs. Real Assets in `B12`:** Seed RustFS with deterministic ~10 MB dummy GGUF/seed artifacts (and valid `manifest.json`) for fast CI chaos runs while supporting real `B01`/`B04` artifacts when mounted.
+  - **Fast Dummy Assets in `B06` vs. Real Assets in `B12`:** Seed RustFS with deterministic ~10 MB dummy GGUF/seed artifacts (and valid `manifest.json`) for fast CI chaos runs while supporting real `B01`/`B04b` artifacts when mounted.
   - **Deterministic Cleanup (`npm run lab:down`):** Every test run tears down containers, ephemeral volumes, and Toxiproxy toxics cleanly (`docker compose -f infra/local-test-lab/docker-compose.test.yml down -v --remove-orphans`).
   - **No Floating Image Tags:** `docker-compose.test.yml` pins explicit version tags or digests (never `:latest`) for RustFS, Toxiproxy, Caddy, and Playwright; versions are re-checked and pinned at execution time.
 

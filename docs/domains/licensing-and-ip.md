@@ -21,8 +21,10 @@ okf:
   produces_for:
     - "step-b00-repo-compliance"
     - "step-b01-etl-relate"
-    - "step-b03-synthetic-apigen"
-    - "step-b04-training-gguf"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
+    - "step-b04a-training-pilot"
+    - "step-b04b-training-full"
     - "step-b07b-r2-publish"
     - "step-b08-ui-eyes"
     - "step-b10-voice-tts"
@@ -60,7 +62,7 @@ This document is the single source of truth for open-source licensing boundaries
 | Tier | Asset Category | License | Canonical Location / Distribution | Key Compliance Obligations |
 | :--- | :--- | :--- | :--- | :--- |
 | **Tier 1** | Original repository source code (`apps/`, `packages/`, `tools/`, `scripts/`, `tests/`, `infra/`, `ml/*.py`, `ml/*.sh`) | **MIT** | Root `LICENSE` in Git | Applies strictly to original authored code; excludes vendored dependencies, model weights, and upstream datasets. |
-| **Tier 2** | Base & fine-tuned LLM weights (`Qwen/Qwen3.5-0.8B` *Silly Brain* and *Brain Plus* GGUFs) | **Apache-2.0** | Cloudflare R2 (`assets.pokebreeder.app/models/...`) + optional Hugging Face Hub mirror (never in Git) | Ship `LICENSE-APACHE-2.0.txt`, upstream `Qwen/Qwen3.5-0.8B` `NOTICE` (if present upstream), and `MODIFICATIONS.md` alongside distributed weights and link them in R2 `manifest.json`; never relicense weights under MIT. `MODIFICATIONS.md` must document that weights are fine-tuned/quantized derivatives of `Qwen/Qwen3.5-0.8B` via LoRA BF16 + TorchAO late-stage QAT + `llama-imatrix` GGUF quantization (`Q4_K_M`, optional `Q4_K_S` / `Q3_K_M`). **B00 scaffolds `legal/LICENSE-APACHE-2.0.txt` and `legal/MODIFICATIONS.md`; B04 inspects upstream `Qwen/Qwen3.5-0.8B` for `NOTICE` and populates final run/quantization modification details in `legal/MODIFICATIONS.md` (including standard Apache-2.0 §4(a)–(d) attribution).** |
+| **Tier 2** | Base & fine-tuned LLM weights (`Qwen/Qwen3.5-0.8B` *Silly Brain* and *Brain Plus* GGUFs) | **Apache-2.0** | Cloudflare R2 (`assets.pokebreeder.app/models/...`) + optional Hugging Face Hub mirror (never in Git) | Ship `LICENSE-APACHE-2.0.txt`, upstream `Qwen/Qwen3.5-0.8B` `NOTICE` (if present upstream), and `MODIFICATIONS.md` alongside distributed weights and link them in R2 `manifest.json`; never relicense weights under MIT. `MODIFICATIONS.md` must document that weights are fine-tuned/quantized derivatives of `Qwen/Qwen3.5-0.8B` via LoRA BF16 + TorchAO late-stage QAT + `llama-imatrix` GGUF quantization (`Q4_K_M`, optional `Q4_K_S` / `Q3_K_M`). **B00 scaffolds `legal/LICENSE-APACHE-2.0.txt` and `legal/MODIFICATIONS.md`; B04a inspects upstream `Qwen/Qwen3.5-0.8B` for `NOTICE`, and B04b populates final run/quantization modification details in `legal/MODIFICATIONS.md` (including standard Apache-2.0 §4(a)–(d) attribution).** |
 | **Tier 3** | Structured Pokémon mechanics data (`data/pokedex.rl`, `pokedex-seed*.json.gz`, `packages/core/src/generated/catalog.ts`) | **BSD-3-Clause** (upstream `PokeAPI/api-data`) | Submodule `vendor/pokeapi-api-data/` (`update = none`); compiled outputs in `data/` & `packages/core/src/generated/` | Retain BSD-3-Clause attribution in `THIRD_PARTY_NOTICES.md`, `README.md`, and R2 `manifest.json`; strip all *flavor text* and media URLs during ETL. |
 | **Tier 4** | Production/dev npm dependencies, self-hosted fonts & ephemeral ML packages | Permissive prod (`MIT` / `Apache-2.0` / `BSD-2-Clause` / `BSD-3-Clause` / `ISC`, plus `SIL OFL 1.1` for fonts); isolated LGPL/AGPL training only | `package.json` / `package-lock.json`, `THIRD_PARTY_NOTICES.md`, `ml/requirements-training.txt` | Zero copyleft in production bundle enforced via `npm run check:licenses` (`scripts/check-licenses.mjs`: a per-workspace production dependency-tree scan, including hoisted `node_modules`, that rejects any GPL/AGPL/LGPL/CC-BY-NC SPDX token — versioned, `-only`/`-or-later`, legacy, and AND/OR expression forms — conservatively). Verified core licenses: `@relate/relate` & `@relate/relate-wasm` (`Apache-2.0`), `wllama` v4.0 + `llama.cpp` (`MIT`), `Vite`/`React`/`TypeScript`/`Tailwind v4`/`Zod`/`hash-wasm` (`MIT`/`Apache-2.0`/`ISC`), `@xyflow/react` & `@dagrejs/dagre` (`MIT`, non-WebGL Graph Viewer `M1.3`), `@fontsource/chakra-petch` & `@fontsource/ibm-plex-mono` (`SIL OFL 1.1`), `Qwen/Qwen3.5-0.8B` (`Apache-2.0`), `PokeAPI/api-data` (`BSD-3-Clause`), `unsloth` (`Apache-2.0`), `unsloth-zoo` (`LGPL-3.0 / AGPL-3.0`, dynamic RunPod `pip` only), `TorchAO` (`BSD-3-Clause`). **B00/B13 Verification Gate:** Full transitive SPDX verification is enforced automatically via `npm run check:licenses` immediately after `package-lock.json` generation in `B00` and re-verified in `B13-PRE`. |
 
@@ -104,7 +106,7 @@ This document is the single source of truth for open-source licensing boundaries
 | Upstream PokéAPI (`vendor/pokeapi-api-data/`) | **Submodule pointer only** | Commit-pinned with `update = none` in `.gitmodules`. |
 | Compressed WASM seed (`artifacts/db/pokedex-seed*.json.gz`) | **Gitignored** | Regenerated via `npm run etl:build`; deployed to R2 (prod) or RustFS (`LOCAL-TEST-LAB`). |
 | ML weights & intermediates (`*.gguf`, `*.safetensors`, `*.pt`, `*.bin`, `imatrix.dat`, `merged_bf16/`) | **Gitignored** | Heavy binaries governed by Apache-2.0; distributed via R2 / optional HF Hub. |
-| Synthetic datasets & iterative evals (`artifacts/datasets/*.jsonl`, `imatrix-calib.txt`, `artifacts/eval/*`) | **Gitignored** | Large regenerable intermediates transferred directly to RunPod during B04. |
+| Synthetic datasets & iterative evals (`artifacts/datasets/*.jsonl`, `imatrix-calib.txt`, `artifacts/eval/*`) | **Gitignored** | Large regenerable intermediates transferred directly to RunPod during B04a/B04b. |
 | Secrets & local env (`.env`, `.env.local`, `.env.*.local`) | **Gitignored** | Only `.env.example` placeholders are committed. |
 | Build, test & Python env outputs (`node_modules/`, `dist/`, `.netlify/`, `playwright-report/`, `.venv/`, `__pycache__/`) | **Gitignored** | Ephemeral local artifacts. |
 | Protected IP assets (sprites, artwork, cries, logos, *flavor text*) | **Prohibited everywhere** | Hard IP exclusion enforced by ETL and hygiene gates. |
@@ -156,8 +158,8 @@ Executed locally and before release (`B00`, `B13-PRE`) as part of the root verif
 
 * **`step-b00-repo-compliance` (B00):** Scaffolds `LICENSE`, `THIRD_PARTY_NOTICES.md`, `.gitignore`, `.gitmodules` (`update = none`), `.env.example`, and `scripts/check-repo-hygiene.mjs`.
 * **`step-b01-etl-relate` (B01):** Enforces `PokeAPI/api-data` BSD-3-Clause ingestion rules, zero *flavor text* / protected media extraction, and tracked vs. gitignored split (`data/pokedex.rl` + `catalog.ts` vs. `artifacts/db/pokedex-seed*.json.gz`).
-* **`step-b03-synthetic-apigen` (B03):** Restricts teacher/judge API calls to permissive models (`deepseek-v4.1-flash`, `gpt-oss:120b`, `gemma4`) and excludes `glm-5.4` / `glm-5.3`.
-* **`step-b04-training-gguf` (B04):** Isolates `unsloth*` inside ephemeral RunPod installs (`ml/requirements-training.txt`), keeps GGUFs out of Git, and prepares Apache-2.0 weight attribution metadata.
+* **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Restrict teacher/judge API calls to permissive models (`deepseek-v4.1-flash`, `gpt-oss:120b`, `gemma4`) and exclude `glm-5.4` / `glm-5.3`.
+* **`step-b04a-training-pilot` / `step-b04b-training-full` (B04a / B04b):** Isolate `unsloth*` inside ephemeral RunPod installs (`ml/requirements-training.txt`), keep GGUFs out of Git, and populate Apache-2.0 weight attribution metadata.
 * **`step-b07b-r2-publish` (B07b):** Enforces `manifest.json` `attribution` schema compliance, self-hosted R2 legal notices, and bucket-scoped R2 credentials.
 * **`step-b08-ui-eyes` (B08):** Enforces zero-sprite typographic Graph Viewer rendering, self-hosted permissive fonts, and centralized disclaimers via `apps/web/src/config/branding.ts`.
 * **`step-b10-voice-tts` (B10):** Enforces zero Pokémon cries/game audio rips, procedural Web Audio synthesis, and permissive-only licenses for any optional Level 3 WASM voice assets.

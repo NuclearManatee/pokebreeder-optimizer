@@ -14,7 +14,7 @@ real values go only into gitignored `.env.local`.
 | 4 | Approve the upstream `PokeAPI/api-data` commit SHA for the submodule pin | `git ls-remote https://github.com/PokeAPI/api-data.git HEAD` | 5 min |
 | 5 | Calendar the hackathon cut-lines (Dec 9 L3, Dec 10 14:00/18:00 CET, Dec 11 22:00 CET, Dec 17 lock) | agreed with the team | 5 min |
 
-## 2 · Ollama Cloud (before B03)
+## 2 · Ollama Cloud (before B03a/B03b)
 
 1. Create an account at `ollama.com`, subscribe to **Pro**, generate an API key.
 2. Put `OLLAMA_API_KEY=` in `.env.local`.
@@ -22,7 +22,7 @@ real values go only into gitignored `.env.local`.
 
 Verify: a minimal `curl https://ollama.com/api/chat` call with the key returns a completion.
 
-## 3 · RunPod (before B04)
+## 3 · RunPod (before B04a/B04b)
 
 1. Create a RunPod account, add a payment method and credits.
 2. Generate an SSH key and a RunPod API key.
@@ -30,7 +30,7 @@ Verify: a minimal `curl https://ollama.com/api/chat` call with the key returns a
 
 ## 4 · Cloudflare R2 + Netlify (split by block)
 
-**4a · R2 bucket + S3 token (before B04, needed for training-artifact staging):**
+**4a · R2 bucket + S3 token (before B04a/B04b, needed for training-artifact staging):**
 1. Create the R2 bucket and configure CORS.
 2. Create a bucket-scoped S3 token (Object Read & Write).
 3. Fill `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,

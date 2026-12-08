@@ -1,6 +1,6 @@
 # PokéBreeder ML Training & GGUF Export (`ml/`)
 
-Isolated Python pipeline for `B04` (`docs/steps/step-b04-training-gguf.md`, `docs/domains/ml-training-gguf.md`). Consumes `artifacts/datasets/{pilot,full}/` and `contracts/` read-only, with zero Pokémon domain or solver logic.
+Isolated Python pipeline for `B04a` / `B04b` (`docs/steps/step-b04a-training-pilot.md`, `docs/steps/step-b04b-training-full.md`, `docs/domains/ml-training-gguf.md`). Consumes `artifacts/datasets/{pilot,full}/` and `contracts/` read-only, with zero Pokémon domain or solver logic.
 
 ## 1. Environment & `.env.local` Configuration
 
@@ -47,7 +47,7 @@ EXPORT_Q3_K_M=0 \
 bash ml/03_export_gguf.sh
 ```
 
-For the full run (`B04` Phase 2 after `B03` `synth:full` clears `QG3`), replace `artifacts/datasets/pilot` with `artifacts/datasets/full`, pass `--mode full`, and set `EXPORT_Q3_K_M=1` if testing the experimental iOS `Q3_K_M` artifact.
+For the full run (`B04b` after `B03b` `synth:full` clears `QG3`), replace `artifacts/datasets/pilot` with `artifacts/datasets/full`, pass `--mode full`, and set `EXPORT_Q3_K_M=1` if testing the experimental iOS `Q3_K_M` artifact.
 
 ## 3. Provenance & Apache-2.0 Notices
 

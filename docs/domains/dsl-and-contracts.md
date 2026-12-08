@@ -16,8 +16,10 @@ okf:
       relation: "pins_manifest_contract"
   produces_for:
     - "step-b02-core-dsl-solver"
-    - "step-b03-synthetic-apigen"
-    - "step-b04-training-gguf"
+    - "step-b03a-synth-pilot"
+    - "step-b03b-synth-full"
+    - "step-b04a-training-pilot"
+    - "step-b04b-training-full"
     - "step-b05-eval-cli"
     - "step-b07a-infra-wasm"
     - "step-b07b-r2-publish"
@@ -62,10 +64,10 @@ This document is the single source of truth for `CORE.1` (flat DSL syntax, GBNF 
 | `contracts/prompts.json` | `contracts/schemas/prompts.schema.json` | `B02` → `tools/synth`, `ml/01_token_ledger.py`, `tools/eval`, `apps/web`, `apps/cli` | Frozen `contract_version`, `dsl_gbnf_sha256`, `sys_dsl`, `sys_prose`, chat-template params, and static `abstain` refusal pool. |
 | `contracts/golden-eval.jsonl` | `contracts/schemas/golden-eval.schema.json` | `B05` → `tools/eval` (never in `train`/`val`/`test`) | Fixed 250-case hostile evaluation set (200–300 range) for Go/No-Go gating. |
 | `contracts/schemas/golden-eval.schema.json` | JSON Schema 2020-12 | `B02` → `tools/eval`, `npm run contracts:check` | Validates `contracts/golden-eval.jsonl` per-case gold records. |
-| `contracts/gate2-probes.json` | JSON (validated by `contracts:check`) | `B02` → `ml/01_token_ledger.py` (`B04`) | 3 canonical Gate 2 chat-template parity probes (`breeding_plan`, `abstain`, `prose`) stamped with `contract_version`. |
+| `contracts/gate2-probes.json` | JSON (validated by `contracts:check`) | `B02` → `ml/01_token_ledger.py` (`B04a`/`B04b`) | 3 canonical Gate 2 chat-template parity probes (`breeding_plan`, `abstain`, `prose`) stamped with `contract_version`. |
 | `contracts/schemas/prompts.schema.json` | JSON Schema 2020-12 | `B00`/`B02` → `npm run contracts:check` | Validates `contracts/prompts.json`. |
-| `contracts/schemas/dataset-row.schema.json` | JSON Schema 2020-12 | `B02`/`B03` → `tools/synth`, `ml/01_token_ledger.py` | Discriminated schema for Task A (`dsl`) and Task B (`prose`) JSONL rows (`train`/`val`). |
-| `contracts/schemas/training-report.schema.json` | JSON Schema 2020-12 | `B04` → `ml/`, `tools/eval`, `scripts/r2-publish.mjs` | Validates RunPod output (`artifacts/models/training-report.json`): token ledger stats, val losses, GGUF SHA-256 inventory. |
+| `contracts/schemas/dataset-row.schema.json` | JSON Schema 2020-12 | `B02`/`B03a` → `tools/synth`, `ml/01_token_ledger.py` | Discriminated schema for Task A (`dsl`) and Task B (`prose`) JSONL rows (`train`/`val`/`test`). |
+| `contracts/schemas/training-report.schema.json` | JSON Schema 2020-12 | `B04a`/`B04b` → `ml/`, `tools/eval`, `scripts/r2-publish.mjs` | Validates RunPod output (`artifacts/models/training-report.json`): token ledger stats, val losses, GGUF SHA-256 inventory. |
 | `contracts/schemas/eval-report.schema.json` | JSON Schema 2020-12 | `B05` → `tools/eval`, `docs/reports/*-final.json` | Validates comparative `silly_brain` vs. `brain_plus` metrics, hostile category breakdown, and `go_no_go` verdict. |
 | `contracts/schemas/manifest.schema.json` | JSON Schema 2020-12 | `B02` (schema author) → `B07a` (`apps/web/src/infra/manifest.ts`), `B07b` (`scripts/r2-publish.mjs`) | Validates atomic R2 `manifest.json` (`contract_version`, `dsl_gbnf_sha256`, `attribution`, `database.seed`, `models.silly_brain`, `models.brain_plus`). |
 
@@ -322,9 +324,9 @@ All runtime modules in `apps/web`, `apps/cli`, `tools/synth`, and `tools/eval` d
 * Every artifact across the pipeline (`contracts/prompts.json`, every JSONL row from `tools/synth`, `training-report.json` from `ml/`, `eval-report.json` from `tools/eval`, and R2 `manifest.json`) must stamp and verify an identical `contract_version`.
 * Root validation command: **`npm run contracts:check`** (native `npm`, Node >= 22) validates all 6 JSON Schemas, verifies `dsl_gbnf_sha256` ↔ `contract_version` alignment, and checks prompt parity. **Cross-Validation Gate Matrix (frozen contract §6):**
   * **CI (`npm run contracts:check`):** Recomputes `sha256(contracts/dsl.gbnf)` vs. `prompts.json.dsl_gbnf_sha256` and `contract_version` (`dsl-v1-<12-hex>`); validates all `.schema.json` files via Ajv + Python `jsonschema` and validates `contracts/gate2-probes.json` (exactly 3 probes covering `breeding_plan`, `abstain`, `prose`, matching `contract_version`); **On failure: exit `1` blocking CI**.
-  * **`tools/synth` (`B03`):** Validates every emitted row against `dataset-row.schema.json`, asserts `messages[0].content` is byte-identical to `prompts.json.tasks[task].system_prompt`, and enforces zero `split_group_key` overlap across `train`/`val`; **On failure: discards row or aborts batch**.
-  * **`ml/01_token_ledger.py` (`B04` Gates 1–2):** Validates `prompts.json` and `train`/`val.jsonl`; asserts 100% `contract_version` match, `truncation_count == 0`, `zero_label_rows == 0`, `eos_in_loss_mask_all == true`, and `<think>\n\n</think>\n\n` token-ID parity; **On failure: exit `1` before RunPod GPU allocation**.
-  * **`ml/03_export_gguf.sh` (`B04` Gate 3):** Verifies `nan_or_inf_tensors == 0`, base tokenizer restoration from `Qwen/Qwen3.5-0.8B`, `smoke_test.passed == true` (10/10 GBNF smoke queries), and `training-report.json` schema validation; **On failure: blocks R2 staging upload**.
+  * **`tools/synth` (`B03a`/`B03b`):** Validates every emitted row against `dataset-row.schema.json`, asserts `messages[0].content` is byte-identical to `prompts.json.tasks[task].system_prompt`, and enforces zero `split_group_key` overlap across `train`/`val`/`test`; **On failure: discards row or aborts batch**.
+  * **`ml/01_token_ledger.py` (`B04a`/`B04b` Gates 1–2):** Validates `prompts.json` and `train`/`val.jsonl`; asserts 100% `contract_version` match, `truncation_count == 0`, `zero_label_rows == 0`, `eos_in_loss_mask_all == true`, and `<think>\n\n</think>\n\n` token-ID parity; **On failure: exit `1` before RunPod GPU allocation**.
+  * **`ml/03_export_gguf.sh` (`B04a`/`B04b` Gate 3):** Verifies `nan_or_inf_tensors == 0`, base tokenizer restoration from `Qwen/Qwen3.5-0.8B`, `smoke_test.passed == true` (10/10 GBNF smoke queries), and `training-report.json` schema validation; **On failure: blocks R2 staging upload**.
   * **`scripts/r2-publish.mjs` (`B07b`):** Verifies identical `contract_version` and `dsl_gbnf_sha256` across `training-report.json`, `eval-report.json`, and `prompts.json`; requires `gate_decision.promotable_to_r2 == true` for `brain_plus.q4_k_m` (forcing `NO_GO` variants such as `q3_k_m` to `null`); checks HTTP `200`/`206` + `Accept-Ranges` + `CORP: cross-origin`; **On failure: aborts atomic `manifest.json` publish**.
   * **`apps/web/src/infra/manifest.ts` (Browser Runtime):** Validates downloaded `manifest.json` against `manifest.schema.json`, verifies `manifest.contract_version === BUILD_CONTRACT_VERSION`, and verifies streaming SHA-256 before OPFS commit; **On failure: blocks *Brain Plus* activation and degrades to *Eyes* / compatible *Silly Brain* without corrupting OPFS**.
 
@@ -356,8 +358,8 @@ All runtime modules in `apps/web`, `apps/cli`, `tools/synth`, and `tools/eval` d
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
 * **`step-b02-core-dsl-solver` (B02):** Freezes `contracts/dsl.gbnf`, `contracts/prompts.json`, `contracts/schemas/*.json`, and implements `packages/core/src/contracts/*`, `parseDsl()`, `formatDsl()`, fuzzy matcher, and read-only Cypher compiler (`CORE.1` + `CORE.2`).
-* **`step-b03-synthetic-apigen` (B03):** Generates and Stage-1 validates Task A/B JSONL datasets against `contracts/dsl.gbnf`, `contracts/prompts.json`, and `contracts/schemas/dataset-row.schema.json`.
-* **`step-b04-training-gguf` (B04):** Reads `contracts/prompts.json` and `contracts/dsl.gbnf` inside `ml/` for chat-template parity and smoke tests, and emits `training-report.json` matching `training-report.schema.json`.
+* **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Generate and Stage-1 validate Task A/B JSONL datasets against `contracts/dsl.gbnf`, `contracts/prompts.json`, and `contracts/schemas/dataset-row.schema.json`.
+* **`step-b04a-training-pilot` / `step-b04b-training-full` (B04a / B04b):** Read `contracts/prompts.json` and `contracts/dsl.gbnf` inside `ml/` for chat-template parity and smoke tests, and emit `training-report.json` matching `training-report.schema.json`.
 * **`step-b05-eval-cli` (B05):** Authors `contracts/golden-eval.jsonl`, runs `tools/eval` emitting `eval-report.json` (`eval-report.schema.json`), and exposes `apps/cli` over `BreederQueryIR` + `GraphRunner`.
 * **`step-b07a-infra-wasm` (B07a):** Consumes `manifest.schema.json` and `contracts/prompts.json` for the browser runtime.
 * **`step-b07b-r2-publish` (B07b):** Publishes and validates R2 `manifest.json` against `manifest.schema.json`, enforcing `contract_version` and `dsl_gbnf_sha256` parity.
