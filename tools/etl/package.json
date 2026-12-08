@@ -5,11 +5,13 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "etl": "echo \"B01 ETL not yet configured\"",
-    "validate": "echo \"B01 ETL validate not yet configured\""
+    "etl": "node src/cli.ts",
+    "validate": "vitest run validate.test.ts"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",
-    "@pokebreeder/relate-node": "0.1.0"
+    "@pokebreeder/relate-node": "0.1.0",
+    "@relate/relate-wasm": "^1.5.0",
+    "ajv": "^8.17.1"
   }
 }

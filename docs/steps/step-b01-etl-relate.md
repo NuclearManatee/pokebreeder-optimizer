@@ -3,7 +3,7 @@ id: "step-b01-etl-relate"
 title: "B01 · Offline PokéAPI ETL, RelateDB (.rl) & WASM Seed"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -123,8 +123,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`data/pokedex.rl` and `catalog.ts` tracked; `artifacts/db/pokedex-seed-<hash>.json.gz` gitignored).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (Strict Gen 9 English-only scope, zero network dependency during build, zero protected Pokémon media or *flavor text*, strict `packages/relate-node` isolation from `apps/web`).
-- [ ] Handover ready to unblock `step-b02-core-dsl-solver`, `step-b03-synthetic-apigen`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b13-submission-release`.
+- [x] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`data/pokedex.rl` and `catalog.ts` tracked; `artifacts/db/pokedex-seed-<hash>.json.gz` gitignored).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (Strict Gen 9 English-only scope, zero network dependency during build, zero protected Pokémon media or *flavor text*, strict `packages/relate-node` isolation from `apps/web`).
+- [x] Handover ready to unblock `step-b02-core-dsl-solver`, `step-b03-synthetic-apigen`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b13-submission-release`.
