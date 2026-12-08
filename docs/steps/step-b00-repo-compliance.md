@@ -3,7 +3,7 @@ id: "step-b00-repo-compliance"
 title: "B00 · Repository Scaffold, Workspaces & Compliance Baseline"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on: []
@@ -104,7 +104,7 @@ VITE_ENABLE_WASM_AUDIO=false
 `B00` establishes the structural and compliance spine consumed by every downstream block (`I1..I4 -> D1..D7`):
 
 1. **Workspace Topology & TypeScript Isolation (`D1`, `D2`):**
-   - Root `package.json` declares `"workspaces": ["packages/*", "apps/*", "tools/*"]` (internal packages `@pokebreeder/core`, `@pokebreeder/relate-node`, etc.) and exposes the root command facade (`dev`, `build`, `build:all`, `preview`, `cli`, `typecheck`, `test`, `contracts:check`, `etl:init-data`, `etl:build` -> `npm run etl -w tools/etl` so `build:all` never triggers offline ETL, `etl:validate`, `synth:pilot`, `synth:full`, `eval:run`, `lab:test`, `lab:down`, `r2:publish`, `verify:headers`, `check:hygiene`, `check:licenses`, `check:all`). Root `devDependencies` pin `typescript`, `vitest`, and `license-checker-rseidelsohn` (no runtime `npx` downloads). Required script bodies (single approach: per-workspace `tsc --noEmit`, orchestrated by the root): root `"typecheck": "npm run typecheck --workspaces --if-present"` and every workspace `"typecheck": "tsc --noEmit"`, `"test": "vitest run"` (backed by `scripts/check-repo-hygiene.test.mjs`), `"check:hygiene": "node scripts/check-repo-hygiene.mjs"`, `"check:licenses": "license-checker-rseidelsohn --production --failOn \"GPL;AGPL;LGPL;CC-BY-NC\""`, `"check:all": "npm run typecheck && npm run test && npm run contracts:check && npm run check:hygiene && npm run check:licenses"`.
+   - Root `package.json` declares `"workspaces": ["packages/*", "apps/*", "tools/*"]` (internal packages `@pokebreeder/core`, `@pokebreeder/relate-node`, etc.) and exposes the root command facade (`dev`, `build`, `build:all`, `preview`, `cli`, `typecheck`, `test`, `contracts:check`, `etl:init-data`, `etl:build` -> `npm run etl -w tools/etl` so `build:all` never triggers offline ETL, `etl:validate`, `synth:pilot`, `synth:full`, `eval:run`, `lab:test`, `lab:down`, `r2:publish`, `verify:headers`, `check:hygiene`, `check:licenses`, `check:all`). Root `devDependencies` pin `typescript`, `vitest`, and `license-checker-rseidelsohn` (no runtime `npx` downloads). Required script bodies (single approach: per-workspace `tsc --noEmit`, orchestrated by the root): root `"typecheck": "npm run typecheck --workspaces --if-present"` and every workspace `"typecheck": "tsc --noEmit"`, `"test": "vitest run"` (backed by `scripts/check-repo-hygiene.test.mjs`), `"check:hygiene": "node scripts/check-repo-hygiene.mjs"`, `"check:licenses": "node scripts/check-licenses.mjs" (per-workspace production SPDX gate rejecting GPL/AGPL/LGPL/CC-BY-NC in any declared form)`, `"check:all": "npm run typecheck && npm run test && npm run contracts:check && npm run check:hygiene && npm run check:licenses"`.
    - `tsconfig.base.json` sets `target: "ES2022"`, `module: "ESNext"`, `moduleResolution: "Bundler"`, `lib: ["ES2022"]`, `strict: true`, `noUncheckedIndexedAccess: true`, `exactOptionalPropertyTypes: false`, `isolatedModules: true`, `verbatimModuleSyntax: true`, `skipLibCheck: true`, `resolveJsonModule: true`, `declaration: true`, `declarationMap: true`, `sourceMap: true` (excluding `node_modules`, `dist`, `artifacts`, `vendor`, `ml`), while `apps/web/tsconfig.json` adds `"lib": ["ES2022", "DOM", "DOM.Iterable"]` and `"jsx": "react-jsx"`.
    - Separating `packages/core` from `packages/relate-node` at scaffold time—and placing the minimal `GraphRunner` interface + `packages/core/src/contracts/` + `contracts/schemas/*.json` scaffold in `B00`—prevents Vite/Rollup in `apps/web` from touching native `@relate/relate` Node bindings while unblocking `B01`, `B02`, and `B06` in parallel.
 2. **Guardrails & Legal Pack (`D3`, `D4`):**
@@ -161,16 +161,16 @@ VITE_ENABLE_WASM_AUDIO=false
 - **`QG3` · Production License & Umbrella Compliance Gate:**
   - **Covers:** `D1`, `D4`, `D6`, `D7`
   - **Command / Procedure:** `npm run check:licenses && npm run check:all`
-  - **Blocking Threshold (Pass/Fail):** Exit code `0`; `license-checker-rseidelsohn --production --failOn "GPL;AGPL;LGPL;CC-BY-NC"` reports zero prohibited licenses.
+  - **Blocking Threshold (Pass/Fail):** Exit code `0`; `scripts/check-licenses.mjs` reports zero prohibited licenses across every workspace's production dependency tree (GPL/AGPL/LGPL/CC-BY-NC SPDX IDs — versioned, `-only`/`-or-later`, legacy, and AND/OR expression forms — are rejected conservatively; unresolvable required dependencies fail closed).
 
 ---
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (zero secrets, binaries, or raw PokéAPI JSONs staged).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
-- [ ] Global umbrella command `npm run check:all` passes cleanly on a fresh `npm ci` install under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (native `npm` only, strict DAG direction, `vendor/pokeapi-api-data` pinned with `update = none`, full `domain-licensing-and-ip` compliance).
-- [ ] Section 1.2 Stage A human setup is complete and verified (Git repo + remote, toolchain, PokeAPI SHA approved); Stage B items are tracked and verified before their consuming blocks.
-- [ ] `legal/LICENSE-APACHE-2.0.txt` and `legal/MODIFICATIONS.md` exist; root `typecheck`, `test`, `check:hygiene`, `check:licenses`, and `check:all` scripts are defined and pass.
-- [ ] Handover ready to unblock parallel execution of `step-b01-etl-relate`, `step-b02-core-dsl-solver`, `step-b06-local-test-lab`, `step-b07a-infra-wasm`, and `step-b08-ui-eyes`.
+- [x] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (zero secrets, binaries, or raw PokéAPI JSONs staged).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
+- [x] Global umbrella command `npm run check:all` passes cleanly on a fresh `npm ci` install under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (native `npm` only, strict DAG direction, `vendor/pokeapi-api-data` pinned with `update = none`, full `domain-licensing-and-ip` compliance).
+- [x] Section 1.2 Stage A human setup is complete and verified (Git repo + remote, toolchain, PokeAPI SHA approved); Stage B items are tracked and verified before their consuming blocks.
+- [x] `legal/LICENSE-APACHE-2.0.txt` and `legal/MODIFICATIONS.md` exist; root `typecheck`, `test`, `check:hygiene`, `check:licenses`, and `check:all` scripts are defined and pass.
+- [x] Handover ready to unblock parallel execution of `step-b01-etl-relate`, `step-b02-core-dsl-solver`, `step-b06-local-test-lab`, `step-b07a-infra-wasm`, and `step-b08-ui-eyes`.

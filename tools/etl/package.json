@@ -1,0 +1,15 @@
+{
+  "name": "@pokebreeder/etl",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "etl": "echo \"B01 ETL not yet configured\"",
+    "validate": "echo \"B01 ETL validate not yet configured\""
+  },
+  "dependencies": {
+    "@pokebreeder/core": "0.1.0",
+    "@pokebreeder/relate-node": "0.1.0"
+  }
+}

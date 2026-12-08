@@ -1,0 +1,4 @@
+[submodule "vendor/pokeapi-api-data"]
+	path = vendor/pokeapi-api-data
+	url = https://github.com/PokeAPI/api-data.git
+	update = none

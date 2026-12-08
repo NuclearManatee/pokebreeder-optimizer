@@ -23,8 +23,11 @@ artifacts/
 *.gguf
 *.safetensors
 *.pt
+*.pth
 *.bin
+*.imatrix
 imatrix.dat
+merged_bf16/
 .venv/
 __pycache__/
 *.pyc

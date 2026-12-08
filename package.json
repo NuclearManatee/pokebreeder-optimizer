@@ -1,0 +1,43 @@
+{
+  "name": "pokebreeder-optimizer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  },
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "tools/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/web",
+    "build:all": "npm run build --workspaces --if-present",
+    "preview": "npm run preview -w apps/web",
+    "cli": "npm run start -w apps/cli",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "contracts:check": "node scripts/check-contracts.mjs",
+    "etl:init-data": "git submodule update --init --depth 1 --checkout vendor/pokeapi-api-data",
+    "etl:build": "npm run etl -w tools/etl",
+    "etl:validate": "npm run validate -w tools/etl",
+    "synth:pilot": "npm run synth:pilot -w tools/synth",
+    "synth:full": "npm run synth:full -w tools/synth",
+    "eval:run": "npm run eval -w tools/eval",
+    "lab:test": "echo \"B06 local test lab not yet configured\"",
+    "lab:down": "echo \"B06 local test lab not yet configured\"",
+    "r2:publish": "node scripts/r2-publish.mjs",
+    "verify:headers": "node scripts/verify-headers.mjs",
+    "check:hygiene": "node scripts/check-repo-hygiene.mjs",
+    "check:licenses": "node scripts/check-licenses.mjs",
+    "check:all": "npm run typecheck && npm run test && npm run contracts:check && npm run check:hygiene && npm run check:licenses"
+  },
+  "devDependencies": {
+    "license-checker-rseidelsohn": "^4.4.2",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.3"
+  }
+}

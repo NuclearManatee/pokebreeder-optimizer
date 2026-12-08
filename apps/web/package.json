@@ -1,0 +1,15 @@
+{
+  "name": "@pokebreeder/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "dev": "echo \"B08 web dev server not yet configured\"",
+    "build": "echo \"B08 web build not yet configured\"",
+    "preview": "echo \"B08 web preview not yet configured\""
+  },
+  "dependencies": {
+    "@pokebreeder/core": "0.1.0"
+  }
+}
