@@ -326,4 +326,424 @@ describe('CORE.3-R · Ranking, Deduplication & Top-1 Brain Payload', () => {
     expect(evolvedClassic.status).toBe('ok');
     expect(evolvedClassic.brainPayload.shown).toBe(1);
   });
+
+  it('7. 100%-male & genderless native-line breeding enforces allow_ditto & resolves parent HA', async () => {
+    const tyrogue = makeMon({
+      slug: 'tyrogue',
+      speciesId: 236,
+      name: 'Tyrogue',
+      genderRate: 0,
+      canBeFemale: false,
+      isBaby: true,
+      canBreed: false,
+      baseStageSlug: 'tyrogue',
+      firstBreedableStageSlug: 'hitmonlee',
+    });
+    const hitmonlee = makeMon({
+      slug: 'hitmonlee',
+      speciesId: 106,
+      name: 'Hitmonlee',
+      genderRate: 0,
+      canBeFemale: false,
+      canBreed: true,
+      baseStageSlug: 'tyrogue',
+      firstBreedableStageSlug: 'hitmonlee',
+    });
+    const hitmonchan = makeMon({
+      slug: 'hitmonchan',
+      speciesId: 107,
+      name: 'Hitmonchan',
+      genderRate: 0,
+      canBeFemale: false,
+      canBreed: true,
+      baseStageSlug: 'tyrogue',
+      firstBreedableStageSlug: 'hitmonlee',
+    });
+    const tyrogueToChanEdge: EvolutionEdgeInfo = {
+      from: 'tyrogue',
+      fromName: 'Tyrogue',
+      to: 'hitmonchan',
+      toName: 'Hitmonchan',
+      trigger: 'level-up',
+      minLevel: 20,
+      item: null,
+      requiresTrade: false,
+      requiresStone: false,
+      requiresItem: false,
+      requiresFriendship: false,
+      timeOfDay: null,
+      genderRequired: null,
+      conditionNote: 'Atk < Def',
+    };
+
+    const tyrogueRunner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('AS eggGroupSlug')) {
+          return [{ target: tyrogue, basePokemon: tyrogue, breedablePokemon: hitmonlee, eggGroupSlug: 'humanshape', eggGroupName: 'Human-Like' }] as T[];
+        }
+        if (cypher.includes('WHERE p.baseStageSlug = t.baseStageSlug') && cypher.includes('AS pokemonSlug')) {
+          return [
+            { pokemonSlug: 'tyrogue', slug: 'vital-spirit', name: 'Vital Spirit', slot: 3, isHidden: true },
+            { pokemonSlug: 'hitmonlee', slug: 'unburden', name: 'Unburden', slot: 3, isHidden: true },
+            { pokemonSlug: 'hitmonchan', slug: 'inner-focus', name: 'Inner Focus', slot: 3, isHidden: true },
+          ] as T[];
+        }
+        if (cypher.includes('HAS_ABILITY') && !cypher.includes('AS pokemonSlug')) {
+          return [{ slug: 'vital-spirit', name: 'Vital Spirit', slot: 3, isHidden: true }] as T[];
+        }
+        if (cypher.includes('AS baseIsEggMove')) {
+          return [{ moveSlug: 'vacuum-wave', moveName: 'Vacuum Wave', baseIsEggMove: false, baseCanBeDirectDonor: true, baseBestDirectMethod: 'level-up', baseLearnLevel: 8, baseMirrorHerbTransferable: false, baseSpecialItem: null }] as T[];
+        }
+        if (cypher.includes('AS bestDirectMethod') && cypher.includes('AS donor')) {
+          return [{ donor: hitmonchan, bestDirectMethod: 'level-up', learnLevel: 8, specialItem: null }] as T[];
+        }
+        if (cypher.includes('RETURN {') && cypher.includes('AS edge')) {
+          return [{ edge: tyrogueToChanEdge }] as T[];
+        }
+        return [];
+      },
+    };
+
+    // ditto: forbid MUST return empty with explicit male-only Ditto reason
+    const forbidRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'tyrogue', move: 'vacuum-wave', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, allowDitto: false, excludedFamilies: [] },
+        overrides: { allowDitto: false },
+      },
+      tyrogueRunner
+    );
+    expect(forbidRes.status).toBe('empty');
+    expect(forbidRes.emptyReason).toMatch(/male-only/i);
+    expect(forbidRes.emptyReason).toMatch(/Ditto/);
+
+    // ditto: allow MUST include + Ditto step, never write "Mother Hitmonchan", and resolve Inner Focus -> Vital Spirit
+    const allowRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'tyrogue', move: 'vacuum-wave', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, allowDitto: true, excludedFamilies: [] },
+        overrides: { allowDitto: true },
+      },
+      tyrogueRunner
+    );
+    expect(allowRes.status).toBe('ok');
+    const xml = serializeBrainPayload(allowRes.brainPayload, 'abc123');
+    expect(xml).toContain('+ Ditto');
+    expect(xml).not.toContain('Mother Hitmonchan');
+    expect(xml).toContain('Inner Focus');
+    expect(xml).toContain('Vital Spirit');
+  });
+
+  it('8. Never emits raw PokéAPI slugs in BrainTop1Payload (<SOLVER_RESULT>)', async () => {
+    const emptyEggBridgeRunner: GraphRunner = {
+      async query<T>(): Promise<T[]> {
+        return [];
+      },
+    };
+    const emptyEbRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'egg_bridge',
+        entities: { groupA: 'no-eggs', groupB: 'indeterminate' },
+        constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+        overrides: {},
+      },
+      emptyEggBridgeRunner
+    );
+    const ebXml = serializeBrainPayload(emptyEbRes.brainPayload, 'eb0001');
+    expect(ebXml).not.toContain('no-eggs');
+    expect(ebXml).not.toContain('indeterminate');
+    expect(ebXml).toContain('Undiscovered');
+    expect(ebXml).toContain('Amorphous');
+
+    const dusclops = makeMon({ slug: 'dusclops', speciesId: 356, name: 'Dusclops' });
+    const dusknoir = makeMon({ slug: 'dusknoir', speciesId: 477, name: 'Dusknoir' });
+    const reaperEdge: EvolutionEdgeInfo = {
+      from: 'dusclops',
+      fromName: 'Dusclops',
+      to: 'dusknoir',
+      toName: 'Dusknoir',
+      trigger: 'trade',
+      minLevel: null,
+      item: 'reaper-cloth',
+      requiresTrade: true,
+      requiresStone: false,
+      requiresItem: true,
+      requiresFriendship: false,
+      timeOfDay: null,
+      genderRequired: null,
+      conditionNote: null,
+    };
+    const evoRunner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('evo_1_step') || cypher.includes('pathNodes')) {
+          return [{ pathNodes: [dusclops, dusknoir], pathEdges: [reaperEdge] }] as T[];
+        }
+        return [];
+      },
+    };
+    const evoRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'evolution_path',
+        entities: { targetPokemon: 'dusknoir', fromPokemon: 'dusclops', toPokemon: 'dusknoir' },
+        constraints: { ...DEFAULT_SETTINGS, excludedFamilies: ['dragapult'] },
+        overrides: {},
+      },
+      evoRunner
+    );
+    const evoXml = serializeBrainPayload(evoRes.brainPayload, 'ev0001');
+    expect(evoXml).not.toContain('reaper-cloth');
+    expect(evoXml).toContain('Reaper Cloth');
+    expect(evoXml).not.toContain('exclude=dragapult');
+    expect(evoXml).toContain('exclude=Dragapult');
+  });
+
+  it('9. Resolves breedable parent HA on classic & Mirror Herb routes when baby HA differs', async () => {
+    const happiny = makeMon({
+      slug: 'happiny',
+      speciesId: 440,
+      name: 'Happiny',
+      genderRate: 8,
+      canBeMale: false,
+      canBeFemale: true,
+      isBaby: true,
+      canBreed: false,
+      baseStageSlug: 'happiny',
+      firstBreedableStageSlug: 'chansey',
+    });
+    const chansey = makeMon({
+      slug: 'chansey',
+      speciesId: 113,
+      name: 'Chansey',
+      genderRate: 8,
+      canBeMale: false,
+      canBeFemale: true,
+      canBreed: true,
+      baseStageSlug: 'happiny',
+      firstBreedableStageSlug: 'chansey',
+    });
+    const clefairy = makeMon({
+      slug: 'clefairy',
+      speciesId: 35,
+      name: 'Clefairy',
+      genderRate: 6,
+      canBeMale: true,
+      canBeFemale: true,
+      canBreed: true,
+      baseStageSlug: 'clefairy',
+      firstBreedableStageSlug: 'clefairy',
+    });
+    const ovalStoneEdge: EvolutionEdgeInfo = {
+      from: 'happiny',
+      fromName: 'Happiny',
+      to: 'chansey',
+      toName: 'Chansey',
+      trigger: 'level-up',
+      minLevel: null,
+      item: 'oval-stone',
+      requiresTrade: false,
+      requiresStone: false,
+      requiresItem: true,
+      requiresFriendship: false,
+      timeOfDay: 'day',
+      genderRequired: null,
+      conditionNote: null,
+    };
+
+    const happinyRunner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('AS eggGroupSlug')) {
+          return [{ target: happiny, basePokemon: happiny, breedablePokemon: chansey, eggGroupSlug: 'fairy', eggGroupName: 'Fairy' }] as T[];
+        }
+        if (cypher.includes('WHERE p.baseStageSlug = t.baseStageSlug') && cypher.includes('AS pokemonSlug')) {
+          return [
+            { pokemonSlug: 'happiny', slug: 'friend-guard', name: 'Friend Guard', slot: 3, isHidden: true },
+            { pokemonSlug: 'chansey', slug: 'healer', name: 'Healer', slot: 3, isHidden: true },
+          ] as T[];
+        }
+        if (cypher.includes('HAS_ABILITY') && !cypher.includes('AS pokemonSlug')) {
+          return [{ slug: 'friend-guard', name: 'Friend Guard', slot: 3, isHidden: true }] as T[];
+        }
+        if (cypher.includes('AS baseIsEggMove')) {
+          return [{ moveSlug: 'aromatherapy', moveName: 'Aromatherapy', baseIsEggMove: true, baseCanBeDirectDonor: false, baseBestDirectMethod: null, baseLearnLevel: null, baseMirrorHerbTransferable: true, baseSpecialItem: null }] as T[];
+        }
+        if (cypher.includes('AS donor') && cypher.includes('bestDirectMethod') && !cypher.includes('eg1Slug')) {
+          return [{ donor: clefairy, bestDirectMethod: 'level-up', learnLevel: 24, specialItem: null }] as T[];
+        }
+        if (cypher.includes('AS eg1Slug') && !cypher.includes('AS bridge1')) {
+          return [{ donor: clefairy, bestDirectMethod: 'level-up', learnLevel: 24, specialItem: null, eg1Slug: 'fairy', eg1Name: 'Fairy' }] as T[];
+        }
+        if (cypher.includes('RETURN {') && cypher.includes('AS edge')) {
+          return [{ edge: ovalStoneEdge }] as T[];
+        }
+        return [];
+      },
+    };
+
+    const classicRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'happiny', move: 'aromatherapy', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, allowMirrorHerb: false, excludedFamilies: [] },
+        overrides: {},
+      },
+      happinyRunner
+    );
+    expect(classicRes.status).toBe('ok');
+    const classicXml = serializeBrainPayload(classicRes.brainPayload, 'ha0001');
+    expect(classicXml).toContain('Female Chansey (Hidden Ability: Healer)');
+    expect(classicXml).toContain('Healer (producing Friend Guard on Happiny)');
+
+    const mhRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'happiny', move: 'aromatherapy', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, allowMirrorHerb: true, excludedFamilies: [] },
+        overrides: { allowMirrorHerb: true },
+      },
+      happinyRunner
+    );
+    expect(mhRes.status).toBe('ok');
+    const mhXml = serializeBrainPayload(mhRes.brainPayload, 'mh0001');
+    expect(mhXml).toContain('Healer (producing Friend Guard on Happiny)');
+  });
+
+  it('10. Serializes Baby partner firstBreedableStageSlug and special evolution conditionNote cleanly', () => {
+    const azurill = makeMon({
+      slug: 'azurill',
+      speciesId: 298,
+      name: 'Azurill',
+      isBaby: true,
+      canBreed: false,
+      baseStageSlug: 'azurill',
+      firstBreedableStageSlug: 'marill',
+    });
+    const marill = makeMon({
+      slug: 'marill',
+      speciesId: 183,
+      name: 'Marill',
+      isBaby: false,
+      canBreed: true,
+      baseStageSlug: 'azurill',
+      firstBreedableStageSlug: 'marill',
+    });
+    const milotic = makeMon({
+      slug: 'milotic',
+      speciesId: 350,
+      name: 'Milotic',
+      baseStageSlug: 'feebas',
+      firstBreedableStageSlug: 'feebas',
+    });
+    const azurillSol: RankedBreedingPlanSolution = {
+      kind: 'breeding_plan',
+      subKind: 'partner_compat',
+      dedupKey: 'partner:azurill:milotic',
+      target: azurill,
+      breedableTarget: marill,
+      partner: milotic,
+      breedablePartner: milotic,
+      bridges: [],
+      sharedEggGroups: [{ slug: 'water1', name: 'Water 1' }],
+      hopCount: 1,
+      requiredEvolutions: [
+        {
+          from: 'azurill',
+          fromName: 'Azurill',
+          to: 'marill',
+          toName: 'Marill',
+          trigger: 'level-up',
+          minLevel: null,
+          item: null,
+          requiresTrade: false,
+          requiresStone: false,
+          requiresItem: false,
+          requiresFriendship: true,
+          timeOfDay: null,
+          genderRequired: null,
+          conditionNote: null,
+        },
+      ],
+      usesDitto: false,
+      hatchSteps: 2560,
+      hatchStepsBoosted: 1280,
+      sortKey: [0, 0, 0, 0, 0, 1, 350],
+      notes: ['Baby Pokémon rule: Azurill cannot breed directly — evolve Azurill to Marill first before pairing with Milotic.'],
+    };
+
+    const babyIr: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: { targetPokemon: 'azurill', partnerPokemon: 'milotic' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+    const babyPayload = buildBrainTop1Payload(
+      {
+        intent: 'breeding_plan',
+        status: 'ok',
+        total_solutions: 1,
+        solutions: [azurillSol],
+      },
+      babyIr
+    );
+    const babyXml = serializeBrainPayload(babyPayload, 'ba9001');
+    expect(babyXml).toContain('STEP 1 (Evolve): Azurill -> Marill (high friendship)');
+    expect(babyXml).toContain('PAIR: Marill (evolved from Azurill) + Milotic [Shared Egg Group: Water 1] -> Offspring: Azurill (when Marill is female)');
+    expect(babyXml).toContain('Baby Pokémon rule:');
+
+    const evoIr: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'evolution_path',
+      entities: { toPokemon: 'tsareena' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+    const steenee = makeMon({ slug: 'steenee', speciesId: 762, name: 'Steenee', baseStageSlug: 'bounsweet' });
+    const tsareena = makeMon({ slug: 'tsareena', speciesId: 763, name: 'Tsareena', baseStageSlug: 'bounsweet' });
+    const evoPayload = buildBrainTop1Payload(
+      {
+        intent: 'evolution_path',
+        status: 'ok',
+        total_solutions: 1,
+        solutions: [
+          {
+            kind: 'evolution_path',
+            dedupKey: 'ep:steenee>tsareena',
+            path: [steenee, tsareena],
+            edges: [
+              {
+                from: 'steenee',
+                fromName: 'Steenee',
+                to: 'tsareena',
+                toName: 'Tsareena',
+                trigger: 'level-up',
+                minLevel: null,
+                item: null,
+                requiresTrade: false,
+                requiresStone: false,
+                requiresItem: false,
+                requiresFriendship: false,
+                timeOfDay: null,
+                genderRequired: null,
+                conditionNote: 'knowing Stomp',
+              },
+            ],
+            sortKey: [0, 0, 0, 0, 1, 763],
+            notes: ['Evolution condition: Steenee -> Tsareena (knowing Stomp).'],
+          },
+        ],
+      },
+      evoIr
+    );
+    const evoXml = serializeBrainPayload(evoPayload, 'ev7631');
+    expect(evoXml).toContain('STEP 1 (Evolve): Steenee -> Tsareena (knowing Stomp)');
+    expect(evoXml).toContain('Evolution condition: Steenee -> Tsareena (knowing Stomp).');
+  });
 });

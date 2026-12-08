@@ -20,12 +20,35 @@ export function generateHexNonce(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const ITEM_NAME_OVERRIDES: Record<string, string> = {
+  'kings-rock': "King's Rock",
+  'up-grade': 'Upgrade',
+};
+
+export function formatItemDisplayName(slug: string): string {
+  const lower = slug.toLowerCase();
+  const override = ITEM_NAME_OVERRIDES[lower];
+  if (override) return override;
+  return lower
+    .split('-')
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 function formatEvoEdgeDetail(edge: EvolutionEdgeInfo): string {
   const parts: string[] = [];
   if (edge.minLevel !== null) parts.push(`Lv. ${edge.minLevel}`);
-  if (edge.item) parts.push(`use ${edge.item}`);
-  if (edge.requiresTrade) parts.push('trade');
-  else if (edge.trigger === 'use-item') parts.push('no trade required');
+  if (edge.requiresTrade && edge.item) {
+    parts.push(`trade holding ${formatItemDisplayName(edge.item)}`);
+  } else if (edge.requiresTrade) {
+    parts.push('trade');
+  } else if (edge.item && edge.trigger === 'level-up') {
+    parts.push(`hold ${formatItemDisplayName(edge.item)}`);
+  } else if (edge.item) {
+    parts.push(`use ${formatItemDisplayName(edge.item)}`);
+  }
+  if (!edge.requiresTrade && edge.trigger === 'use-item') parts.push('no trade required');
   if (edge.requiresFriendship) parts.push('high friendship');
   if (edge.timeOfDay) parts.push(edge.timeOfDay);
   if (edge.genderRequired) parts.push(`${edge.genderRequired} only`);
@@ -39,7 +62,7 @@ export function formatLearnDetail(
   learnLevel: number | null | undefined,
   specialItem: string | null | undefined
 ): string {
-  if (specialItem) return `holding ${specialItem}`;
+  if (specialItem) return `holding ${formatItemDisplayName(specialItem)}`;
   if (method === 'level-up') {
     // Explicit rule: learnLevel === 0 -> "(learns <Move> on evolution)", never "at lv 0"
     if (learnLevel === 0) return 'on evolution';
@@ -104,13 +127,35 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
 
   if (sol.subKind === 'partner_compat' && sol.partner) {
     const shared = sol.sharedEggGroups.map((g) => g.name).join(', ');
+    const breedTgt = sol.breedableTarget ?? sol.target;
+    const breedPrt = sol.breedablePartner ?? sol.partner;
+    const tgtLabel =
+      breedTgt.slug !== sol.target.slug
+        ? `${breedTgt.name} (evolved from ${sol.target.name})`
+        : sol.target.name;
+    const prtLabel =
+      breedPrt.slug !== sol.partner.slug
+        ? `${breedPrt.name} (evolved from ${sol.partner.name})`
+        : sol.partner.name;
+    const offspringNote =
+      breedTgt.slug !== sol.target.slug
+        ? breedTgt.canBeFemale
+          ? ` -> Offspring: ${sol.target.name} (when ${breedTgt.name} is female)`
+          : ` -> Offspring: ${prtLabel} (note: ${breedTgt.name} is male-only and produces ${prtLabel} eggs unless paired with Ditto)`
+        : ' -> Offspring species follows the female parent';
     const pairLabel = sol.usesDitto
-      ? `${sol.target.name} + Ditto [Ditto Pairing] -> Offspring species follows ${sol.target.name}`
-      : `${sol.target.name} + ${sol.partner.name} [Shared Egg Group: ${shared}] -> Offspring species follows the female parent`;
+      ? `${tgtLabel} + Ditto [Ditto Pairing] -> Offspring species follows ${sol.target.name}`
+      : `${tgtLabel} + ${prtLabel} [Shared Egg Group: ${shared}]${offspringNote}`;
+    const steps: string[] = [];
+    let stepNum = 1;
+    for (const evo of sol.requiredEvolutions) {
+      steps.push(`STEP ${stepNum++} (Evolve): ${formatEvoEdgeDetail(evo)}`);
+    }
+    steps.push(`PAIR: ${pairLabel}`);
     return {
       headline: 'BEST_OPTION [compatible pair]:',
       summaryTag: 'compatible pair',
-      steps: [`PAIR: ${pairLabel}`],
+      steps,
     };
   }
 
@@ -171,12 +216,28 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
     );
     if (sol.donorSpecialItem) {
       steps.push(
-        `STEP ${stepNum} (Breed): ${targetBreed.name} (holding ${sol.donorSpecialItem}) + ${sol.usesDitto ? 'Ditto' : `compatible mate`} -> Egg: ${sol.target.name} (${moveName})`
+        `STEP ${stepNum} (Breed): ${targetBreed.name} (holding ${formatItemDisplayName(sol.donorSpecialItem)}) + ${sol.usesDitto ? 'Ditto' : 'compatible mate'} -> Egg: ${sol.target.name} (${moveName})`
+      );
+    } else if (sol.usesDitto) {
+      const extras: string[] = [moveName];
+      if (sol.abilityResult) {
+        extras.push(
+          sol.abilityResult.isHidden ? `60% ${sol.abilityResult.name}` : sol.abilityResult.name
+        );
+      }
+      if (sol.natureResult) extras.push(sol.natureResult.name);
+      const breedParent = donor.canBreed ? donor : targetBreed;
+      steps.push(
+        `STEP ${stepNum} (Breed): ${breedParent.name} + Ditto -> Egg: ${sol.target.name} (${extras.join(', ')})`
       );
     }
+    const methodLabel =
+      sol.donorLearnMethod === 'light-ball'
+        ? 'Light Ball'
+        : (sol.donorLearnMethod ?? 'level-up');
     return {
-      headline: `BEST_OPTION [0-hop, ${sol.donorLearnMethod ?? 'level-up'}]:`,
-      summaryTag: `0-hop, ${sol.donorLearnMethod ?? 'level-up'}`,
+      headline: `BEST_OPTION [0-hop, ${methodLabel}]:`,
+      summaryTag: `0-hop, ${methodLabel}`,
       steps,
     };
   }
@@ -205,14 +266,18 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
     );
   }
   const motherLabel = sol.abilityResult?.isHidden
-    ? `Female ${targetBreed.name} (Hidden Ability: ${sol.abilityResult.name})`
+    ? `Female ${targetBreed.name} (Hidden Ability: ${sol.abilityResult.parentAbilityName ?? sol.abilityResult.name})`
     : `Female ${targetBreed.name}`;
 
   steps.push(
     `STEP ${stepNum} (Final Breed): Male ${prevMale} (${moveName}) + ${motherLabel} [Egg Group: ${finalEgName}] -> Egg: ${sol.target.name} (${targetSuffixParts.join(', ')})`
   );
 
-  const methodTag = sol.donorSpecialItem ?? sol.donorLearnMethod ?? 'level-up';
+  const methodTag = sol.donorSpecialItem
+    ? formatItemDisplayName(sol.donorSpecialItem)
+    : sol.donorLearnMethod === 'light-ball'
+      ? 'Light Ball'
+      : (sol.donorLearnMethod ?? 'level-up');
   return {
     headline: `BEST_OPTION [${sol.hopCount}-hop, ${methodTag}]:`,
     summaryTag: `${sol.hopCount}-hop, ${methodTag}`,
@@ -234,21 +299,25 @@ function buildActiveConstraintsList(ir: BreederQueryIR): string[] {
   items.push(`forbid_trade=${ir.constraints.forbidTrade}`);
   items.push(`forbid_evo_items=${ir.constraints.forbidEvoItems}`);
   if (ir.constraints.excludedFamilies.length > 0) {
-    items.push(`exclude=${ir.constraints.excludedFamilies.join(',')}`);
+    items.push(
+      `exclude=${ir.constraints.excludedFamilies
+        .map((slug) => getCanonicalEntityName('pokemon', slug))
+        .join(',')}`
+    );
   }
   if (ir.entities.ability) {
     items.push(
       ir.entities.ability.kind === 'hidden'
         ? 'target_ability=hidden'
-        : `target_ability=${ir.entities.ability.slug}`
+        : `target_ability=${getCanonicalEntityName('ability', ir.entities.ability.slug)}`
     );
   }
   if (ir.entities.nature) {
     items.push(`target_nature=${getCanonicalEntityName('nature', ir.entities.nature)}`);
   } else if (ir.entities.natureUp || ir.entities.natureDown) {
     const parts: string[] = [];
-    if (ir.entities.natureUp) parts.push(`+${ir.entities.natureUp}`);
-    if (ir.entities.natureDown) parts.push(`-${ir.entities.natureDown}`);
+    if (ir.entities.natureUp) parts.push(`+${formatNatureStatLabel(ir.entities.natureUp)}`);
+    if (ir.entities.natureDown) parts.push(`-${formatNatureStatLabel(ir.entities.natureDown)}`);
     items.push(`target_nature=${parts.join('/')}`);
   }
   return items;

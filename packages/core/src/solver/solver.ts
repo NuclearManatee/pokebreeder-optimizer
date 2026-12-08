@@ -11,6 +11,7 @@ import type {
   SolveResponse,
 } from '../contracts/solver-types.js';
 import { compileQueryToCypher, type CypherStepQuery } from '../compiler/cypher-compiler.js';
+import { getCanonicalEntityName } from '../dsl/entity-resolver.js';
 import { buildBrainTop1Payload } from './brain-payload.js';
 import { rankAndDeduplicate } from './dedup.js';
 import {
@@ -34,6 +35,25 @@ interface AbilityRow {
   name: string;
   slot: number;
   isHidden: boolean;
+}
+
+interface LineAbilityRow extends AbilityRow {
+  pokemonSlug: string;
+}
+
+function resolveParentAbilityName(
+  qMap: Map<string, Record<string, unknown>[]>,
+  parentSlug: string,
+  abilityResult: RankedBreedingPlanSolution['abilityResult']
+): string | undefined {
+  if (!abilityResult) return undefined;
+  const rows = (qMap.get('line_abilities') ?? []) as unknown as LineAbilityRow[];
+  const parentRows = rows.filter((r) => r.pokemonSlug === parentSlug);
+  if (parentRows.length === 0) return undefined;
+  if (abilityResult.isHidden) {
+    return parentRows.find((r) => r.isHidden)?.name;
+  }
+  return parentRows.find((r) => !r.isHidden && r.slot === abilityResult.slot)?.name;
 }
 
 function buildEmptyResponse(
@@ -80,26 +100,72 @@ function appendDomainNotes(params: {
   donor?: PokemonSnapshot;
   bridges?: PokemonSnapshot[];
   abilityResult?: RankedBreedingPlanSolution['abilityResult'];
+  parentAbilityName?: string;
   natureResult?: RankedBreedingPlanSolution['natureResult'];
   hatchSteps?: number;
   usesDitto?: boolean;
   includeHatchNote?: boolean;
 }): void {
-  const { notes, ir, target, breedableTarget, partner, donor, bridges, abilityResult, natureResult, hatchSteps, usesDitto, includeHatchNote } = params;
+  const {
+    notes,
+    ir,
+    target,
+    breedableTarget,
+    partner,
+    donor,
+    bridges,
+    abilityResult,
+    parentAbilityName,
+    natureResult,
+    hatchSteps,
+    usesDitto,
+    includeHatchNote,
+  } = params;
 
   if (abilityResult) {
+    const breedParent = breedableTarget ?? target;
+    const isMonoMaleOrGenderless = Boolean(
+      breedParent && (breedParent.isGenderless || !breedParent.canBeFemale)
+    );
+    const parentName = breedParent?.name ?? donor?.name ?? target?.name ?? '';
+    const abilityDesc =
+      parentAbilityName && parentAbilityName !== abilityResult.name
+        ? `${parentAbilityName} (producing ${abilityResult.name} on ${target?.name ?? 'offspring'})`
+        : abilityResult.name;
+
     if (abilityResult.isHidden) {
-      notes.push(
-        `Hidden Ability rule: Mother ${breedableTarget?.name ?? target?.name ?? ''} (or non-Ditto parent paired with Ditto) must already have ${abilityResult.name} (60% pass rate).`
-      );
+      if (isMonoMaleOrGenderless) {
+        const prefix = breedParent?.isGenderless ? 'Genderless' : 'Male-only';
+        notes.push(
+          `Hidden Ability rule: ${prefix} parent ${parentName} paired with Ditto must already have ${abilityDesc} (60% pass rate).`
+        );
+      } else {
+        notes.push(
+          `Hidden Ability rule: Mother ${parentName} (or non-Ditto parent paired with Ditto) must already have ${abilityDesc} (60% pass rate).`
+        );
+      }
     } else if (abilityResult.hasAlternateRegularSlot) {
-      notes.push(
-        `Regular Ability rule: Mother (or non-Ditto parent paired with Ditto) passes its regular slot (${abilityResult.name}) at ~80%, with ~20% chance for the alternate regular slot.`
-      );
+      if (isMonoMaleOrGenderless) {
+        const prefix = breedParent?.isGenderless ? 'Genderless' : 'Male-only';
+        notes.push(
+          `Regular Ability rule: ${prefix} parent ${parentName} paired with Ditto passes its regular slot (${abilityDesc}) at ~80%, with ~20% chance for the alternate regular slot.`
+        );
+      } else {
+        notes.push(
+          `Regular Ability rule: Mother (or non-Ditto parent paired with Ditto) passes its regular slot (${abilityDesc}) at ~80%, with ~20% chance for the alternate regular slot.`
+        );
+      }
     } else {
-      notes.push(
-        `Ability rule: Mother (or non-Ditto parent paired with Ditto) passes ${abilityResult.name} reliably.`
-      );
+      if (isMonoMaleOrGenderless) {
+        const prefix = breedParent?.isGenderless ? 'Genderless' : 'Male-only';
+        notes.push(
+          `Ability rule: ${prefix} parent ${parentName} paired with Ditto passes ${abilityDesc} reliably.`
+        );
+      } else {
+        notes.push(
+          `Ability rule: Mother (or non-Ditto parent paired with Ditto) passes ${abilityDesc} reliably.`
+        );
+      }
     }
   }
 
@@ -236,10 +302,16 @@ export async function solveBreederQuery(
 
     const ranked = rankAndDeduplicate(candidates);
     if (ranked.length === 0) {
+      const groupADisplay = ir.entities.groupA
+        ? getCanonicalEntityName('egg_group', ir.entities.groupA)
+        : '';
+      const groupBDisplay = ir.entities.groupB
+        ? getCanonicalEntityName('egg_group', ir.entities.groupB)
+        : '';
       return buildEmptyResponse(
         'egg_bridge',
         ir,
-        `No valid Pokémon bridge exists between ${ir.entities.groupA} and ${ir.entities.groupB} under active constraints.`
+        `No valid Pokémon bridge exists between ${groupADisplay} and ${groupBDisplay} under active constraints.`
       );
     }
     return buildOkResponse('egg_bridge', ir, ranked);
@@ -399,8 +471,10 @@ export async function solveBreederQuery(
     }
     const target = rows[0]!.target as PokemonSnapshot;
     const partner = rows[0]!.partner as PokemonSnapshot;
-    const targetBreed = (rows[0]!.targetBreedable as PokemonSnapshot | null) ?? target;
-    const partnerBreed = (rows[0]!.partnerBreedable as PokemonSnapshot | null) ?? partner;
+    const rawTargetBreed = (rows[0]!.targetBreedable as PokemonSnapshot | null) ?? target;
+    const rawPartnerBreed = (rows[0]!.partnerBreedable as PokemonSnapshot | null) ?? partner;
+    const targetBreed = target.canBreed ? target : rawTargetBreed;
+    const partnerBreed = partner.canBreed ? partner : rawPartnerBreed;
 
     const allEvolutions = (qMap.get('all_evolutions') ?? []).map((r) => r.edge as EvolutionEdgeInfo);
     const evoConstraints = {
@@ -451,6 +525,11 @@ export async function solveBreederQuery(
         );
       }
       const notes: string[] = [];
+      if (!nonDitto.canBreed && nonDittoBreed.slug !== nonDitto.slug) {
+        notes.push(
+          `Baby Pokémon rule: ${nonDitto.name} cannot breed directly — evolve ${nonDitto.name} to ${nonDittoBreed.name} first before pairing with Ditto.`
+        );
+      }
       appendDomainNotes({
         notes,
         ir,
@@ -528,12 +607,22 @@ export async function solveBreederQuery(
     }
 
     const notes = ['Both parents must have opposite genders (or pair one with Ditto).'];
+    if (!target.canBreed && targetBreed.slug !== target.slug) {
+      notes.push(
+        `Baby Pokémon rule: ${target.name} cannot breed directly — evolve ${target.name} to ${targetBreed.name} first before pairing with ${partnerBreed.name}.`
+      );
+    }
+    if (!partner.canBreed && partnerBreed.slug !== partner.slug) {
+      notes.push(
+        `Baby Pokémon rule: ${partner.name} cannot breed directly — evolve ${partner.name} to ${partnerBreed.name} first before breeding.`
+      );
+    }
     appendDomainNotes({
       notes,
       ir,
       target,
       breedableTarget: targetBreed,
-      partner,
+      partner: partnerBreed,
       hatchSteps: target.hatchCycles * 128,
       includeHatchNote: true,
     });
@@ -546,6 +635,7 @@ export async function solveBreederQuery(
         target,
         breedableTarget: targetBreed,
         partner,
+        breedablePartner: partnerBreed,
         bridges: [],
         sharedEggGroups,
         hopCount: 0,
@@ -662,10 +752,15 @@ export async function solveBreederQuery(
 
     const usesDitto = effectiveBreedTarget.isGenderless || !effectiveBreedTarget.canBeFemale;
     if (usesDitto && !ir.constraints.allowDitto) {
+      const kindTxt = effectiveBreedTarget.isGenderless ? 'genderless' : 'male-only';
+      const subject =
+        effectiveBreedTarget.slug !== target.slug
+          ? `${target.name}'s breedable stage (${effectiveBreedTarget.name})`
+          : target.name;
       return buildEmptyResponse(
         'breeding_plan',
         ir,
-        `${target.name} requires Ditto to breed (${effectiveBreedTarget.isGenderless ? 'genderless' : 'male-only'}), and allow_ditto=false is active.`
+        `${subject} is ${kindTxt} and requires Ditto (allow_ditto=false is active).`
       );
     }
 
@@ -685,12 +780,14 @@ export async function solveBreederQuery(
 
     const hatchSteps = target.hatchCycles * 128;
     const notes: string[] = [];
+    const parentAbilityName = resolveParentAbilityName(qMap, effectiveBreedTarget.slug, abilityResult);
     appendDomainNotes({
       notes,
       ir,
       target,
       breedableTarget: effectiveBreedTarget,
       abilityResult,
+      parentAbilityName,
       natureResult,
       hatchSteps,
       usesDitto,
@@ -755,6 +852,10 @@ export async function solveBreederQuery(
 
   const candidates: RankedBreedingPlanSolution[] = [];
   const hatchSteps = target.hatchCycles * 128;
+  const lineRequiresDitto = Boolean(
+    effectiveBreedTarget && (effectiveBreedTarget.isGenderless || !effectiveBreedTarget.canBeFemale)
+  );
+  let dittoBlockedNative = false;
 
   // 0-hop: Native learnset on target's evolutionary line
   const nativeRows = qMap.get('native_line_learners') ?? [];
@@ -766,21 +867,35 @@ export async function solveBreederQuery(
     });
     if (reqEvos === null) continue;
 
+    const breedParent = (donor.canBreed ? donor : effectiveBreedTarget) ?? undefined;
+    const nativeNeedsDitto = Boolean(
+      lineRequiresDitto || (breedParent && (breedParent.isGenderless || !breedParent.canBeFemale))
+    );
+    if (nativeNeedsDitto && !ir.constraints.allowDitto) {
+      dittoBlockedNative = true;
+      continue;
+    }
+
     const method = (row.bestDirectMethod as BreedingAcquireMethod) ?? 'level-up';
     const learnLevel = (row.learnLevel as number | null) ?? null;
     const specialItem = (row.specialItem as string | null) ?? null;
 
+    const parentAbilityName = breedParent
+      ? resolveParentAbilityName(qMap, breedParent.slug, abilityResult)
+      : undefined;
     const notes: string[] = [];
     appendDomainNotes({
       notes,
       ir,
       target,
-      breedableTarget: breedableTarget ?? undefined,
+      breedableTarget: breedParent,
       donor,
       abilityResult,
+      parentAbilityName,
       natureResult,
       hatchSteps,
-      includeHatchNote: false,
+      usesDitto: nativeNeedsDitto,
+      includeHatchNote: nativeNeedsDitto || !target.canBreed,
     });
 
     candidates.push({
@@ -788,7 +903,7 @@ export async function solveBreederQuery(
       subKind: 'egg_move',
       dedupKey: donor.baseStageSlug,
       target,
-      breedableTarget: breedableTarget ?? undefined,
+      breedableTarget: breedParent,
       move: moveObj,
       donor,
       donorLearnMethod: method,
@@ -800,19 +915,19 @@ export async function solveBreederQuery(
       requiredEvolutions: reqEvos,
       abilityResult,
       natureResult,
-      usesDitto: false,
+      usesDitto: nativeNeedsDitto,
       hatchSteps,
       hatchStepsBoosted: Math.floor(hatchSteps / 2),
       sortKey: buildBreedingMoveSortKey({
         hopCount: 0,
         donor,
         bridges: [],
-        targetBreedable: breedableTarget ?? target,
+        targetBreedable: breedParent ?? target,
         donorLearnMethod: method,
         donorLearnLevel: learnLevel,
         donorSpecialItem: specialItem,
         requiredEvolutions: reqEvos,
-        usesDitto: false,
+        usesDitto: nativeNeedsDitto,
       }),
       notes,
     });
@@ -880,7 +995,15 @@ export async function solveBreederQuery(
   }
 
   // 0-hop: Mirror Herb Picnic transfer (only if mirrorHerbTransferable === true on baseStageSlug)
-  if (ir.constraints.allowMirrorHerb && baseIsEggMove && mirrorHerbTransferable && baseSpecialItem === null) {
+  const mirrorHerbBlockedByDitto =
+    lineRequiresDitto && !ir.constraints.allowDitto && Boolean(!target.canBreed || abilityResult || natureResult);
+  if (
+    !mirrorHerbBlockedByDitto &&
+    ir.constraints.allowMirrorHerb &&
+    baseIsEggMove &&
+    mirrorHerbTransferable &&
+    baseSpecialItem === null
+  ) {
     const mhRows = qMap.get('mirror_herb_donors') ?? [];
     for (const row of mhRows) {
       const donor = row.donor as PokemonSnapshot;
@@ -899,13 +1022,17 @@ export async function solveBreederQuery(
       const notes = [
         'Mirror Herb Picnic rule: Give the target Pokémon a Mirror Herb with at least 1 empty move slot and start a Picnic with the donor (no Egg Group or gender match required).',
       ];
+      const mhParentAbilityName = effectiveBreedTarget
+        ? resolveParentAbilityName(qMap, effectiveBreedTarget.slug, abilityResult)
+        : undefined;
       appendDomainNotes({
         notes,
         ir,
         target,
-        breedableTarget: breedableTarget ?? undefined,
+        breedableTarget: effectiveBreedTarget ?? undefined,
         donor,
         abilityResult,
+        parentAbilityName: mhParentAbilityName,
         natureResult,
         hatchSteps,
         includeHatchNote: false,
@@ -916,7 +1043,7 @@ export async function solveBreederQuery(
         subKind: 'mirror_herb',
         dedupKey: donor.baseStageSlug,
         target,
-        breedableTarget: breedableTarget ?? undefined,
+        breedableTarget: effectiveBreedTarget ?? undefined,
         move: moveObj,
         donor,
         donorLearnMethod: method,
@@ -926,7 +1053,9 @@ export async function solveBreederQuery(
         sharedEggGroups: [],
         hopCount: 0,
         requiredEvolutions: reqEvos,
-        abilityResult,
+        abilityResult: abilityResult
+          ? { ...abilityResult, ...(mhParentAbilityName ? { parentAbilityName: mhParentAbilityName } : {}) }
+          : undefined,
         natureResult,
         usesDitto: false,
         hatchSteps,
@@ -981,6 +1110,7 @@ export async function solveBreederQuery(
       }
 
       const requiredEvolutions = [...donorEvos, ...bridgeEvos, ...babyUnlockEvos];
+      const classicParentAbilityName = resolveParentAbilityName(qMap, effectiveBreedTarget.slug, abilityResult);
       const notes: string[] = [];
       appendDomainNotes({
         notes,
@@ -990,6 +1120,7 @@ export async function solveBreederQuery(
         donor,
         bridges,
         abilityResult,
+        parentAbilityName: classicParentAbilityName,
         natureResult,
         hatchSteps,
         includeHatchNote: true,
@@ -1010,7 +1141,9 @@ export async function solveBreederQuery(
         sharedEggGroups,
         hopCount,
         requiredEvolutions,
-        abilityResult,
+        abilityResult: abilityResult
+          ? { ...abilityResult, ...(classicParentAbilityName ? { parentAbilityName: classicParentAbilityName } : {}) }
+          : undefined,
         natureResult,
         usesDitto: false,
         hatchSteps,
@@ -1080,6 +1213,21 @@ export async function solveBreederQuery(
     let reason = `No valid breeding chain satisfies all active constraints within ${ir.constraints.maxHops} hops for ${target.name} learning ${moveObj.name}.`;
     if (baseSpecialItem === 'light-ball') {
       reason = `No valid breeding chain satisfies all active constraints within ${ir.constraints.maxHops} hops (${target.name} line requires Light Ball for ${moveObj.name}; Mirror Herb cannot transfer ${moveObj.name}).`;
+    } else if (
+      dittoBlockedNative ||
+      (lineRequiresDitto && !ir.constraints.allowDitto && (baseIsEggMove || nativeRows.length > 0))
+    ) {
+      const kindTxt = effectiveBreedTarget?.isGenderless ? 'genderless' : 'male-only';
+      const breedLineNames = Array.from(
+        new Set([
+          ...(effectiveBreedTarget ? [effectiveBreedTarget.name] : []),
+          ...nativeRows
+            .map((r) => (r.donor as PokemonSnapshot).name)
+            .filter((name) => name !== target.name),
+        ])
+      );
+      const lineTxt = breedLineNames.length > 0 ? ` (${breedLineNames.join('/')})` : '';
+      reason = `${target.name}'s breedable line${lineTxt} is ${kindTxt} and requires Ditto (allow_ditto=false is active).`;
     } else if (!baseIsEggMove) {
       reason = `${target.name} cannot learn ${moveObj.name} as a Scarlet & Violet Egg Move or direct learnset move under active constraints.`;
     }

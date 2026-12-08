@@ -189,10 +189,20 @@ interface RawEvolutionDetail {
   min_level: number | null;
   item: NamedRef | null;
   held_item: NamedRef | null;
+  known_move: NamedRef | null;
+  known_move_type: NamedRef | null;
+  party_species: NamedRef | null;
+  party_type: NamedRef | null;
+  location: NamedRef | null;
   min_happiness: number | null;
   min_affection: number | null;
+  min_beauty: number | null;
   time_of_day: string;
   gender: number | null;
+  relative_physical_stats: number | null;
+  needs_overworld_rain: boolean;
+  turn_upside_down: boolean;
+  needs_multiplayer: boolean;
 }
 
 interface RawChainLink {
@@ -208,6 +218,66 @@ interface RawEvolutionChain {
 
 function hasExcludedSuffix(slug: string): boolean {
   return EXCLUDED_SUFFIXES.some((suffix) => slug.endsWith(suffix));
+}
+
+function formatPokeSlugDisplay(slug: string): string {
+  return slug
+    .split('-')
+    .filter(Boolean)
+    .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
+    .join(' ');
+}
+
+function buildEvolutionConditionNote(detail: RawEvolutionDetail | undefined): string | null {
+  if (!detail) return null;
+  const parts: string[] = [];
+  if (detail.known_move?.name) {
+    parts.push(`level up knowing ${formatPokeSlugDisplay(detail.known_move.name)}`);
+  }
+  if (detail.known_move_type?.name) {
+    parts.push(`knowing a ${formatPokeSlugDisplay(detail.known_move_type.name)}-type move`);
+  }
+  if (detail.party_species?.name) {
+    parts.push(`with ${formatPokeSlugDisplay(detail.party_species.name)} in party`);
+  }
+  if (detail.party_type?.name) {
+    parts.push(`with a ${formatPokeSlugDisplay(detail.party_type.name)}-type Pokemon in party`);
+  }
+  if (detail.needs_overworld_rain) {
+    parts.push('while raining in overworld');
+  }
+  if (detail.turn_upside_down) {
+    parts.push('hold console upside down');
+  }
+  if (detail.relative_physical_stats === 1) {
+    parts.push('Attack > Defense');
+  } else if (detail.relative_physical_stats === -1) {
+    parts.push('Attack < Defense');
+  } else if (detail.relative_physical_stats === 0) {
+    parts.push('Attack == Defense');
+  }
+  if (detail.needs_multiplayer) {
+    parts.push('in Union Circle multiplayer');
+  }
+  if (detail.location?.name) {
+    parts.push(`at ${formatPokeSlugDisplay(detail.location.name)}`);
+  }
+  return parts.length > 0 ? parts.join('; ') : null;
+}
+
+function pickPrimaryEvolutionDetail(
+  details: RawEvolutionDetail[],
+  toSlug: string
+): RawEvolutionDetail | undefined {
+  if (details.length <= 1) return details[0];
+  // In SV there are no Contest Beauty stats; Feebas -> Milotic requires trading with Prism Scale.
+  if (toSlug === 'milotic') {
+    return details.find((d) => d.trigger?.name === 'trade' && d.held_item) ?? details[0];
+  }
+  return (
+    details.find((d) => d.known_move || d.known_move_type || d.item || d.held_item) ??
+    details[0]
+  );
 }
 
 function mapTrigger(name: string | undefined): 'level-up' | 'trade' | 'use-item' | 'other' {
@@ -511,7 +581,7 @@ export function extractStrictSvGraph(
     for (const child of link.evolves_to) {
       const toSlug = speciesDefaultSlug.get(child.species.name);
       if (fromSlug && toSlug) {
-        const detail = child.evolution_details[0];
+        const detail = pickPrimaryEvolutionDetail(child.evolution_details, toSlug);
         const trigger = mapTrigger(detail?.trigger?.name);
         const itemSlug = detail?.item?.name ?? detail?.held_item?.name ?? null;
         const requiresTrade = trigger === 'trade';
@@ -534,7 +604,7 @@ export function extractStrictSvGraph(
             requiresFriendship,
             timeOfDay: mapTimeOfDay(detail?.time_of_day),
             genderRequired: mapGenderRequired(detail?.gender),
-            conditionNote: null,
+            conditionNote: buildEvolutionConditionNote(detail),
           },
         });
       }

@@ -52,6 +52,7 @@ export interface RankedBreedingPlanSolution {
   target: PokemonSnapshot;
   breedableTarget?: PokemonSnapshot;
   partner?: PokemonSnapshot;
+  breedablePartner?: PokemonSnapshot;
   move?: { slug: string; name: string };
   donor?: PokemonSnapshot;
   donorLearnMethod?: BreedingAcquireMethod;
@@ -64,6 +65,7 @@ export interface RankedBreedingPlanSolution {
   abilityResult?: {
     slug: string;
     name: string;
+    parentAbilityName?: string;
     isHidden: boolean;
     slot: number;
     hasAlternateRegularSlot: boolean;

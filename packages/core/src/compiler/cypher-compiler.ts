@@ -355,6 +355,17 @@ ORDER BY ha.slot, a.slug
       `.trim(),
       params: { target: targetSlug },
     });
+    queries.push({
+      name: 'line_abilities',
+      cypher: `
+MATCH (t:Pokemon { slug: $target })
+MATCH (p:Pokemon)-[ha:HAS_ABILITY]->(a:Ability)
+WHERE p.baseStageSlug = t.baseStageSlug
+RETURN p.slug AS pokemonSlug, a.slug AS slug, a.name AS name, ha.slot AS slot, ha.isHidden AS isHidden
+ORDER BY p.slug, ha.slot, a.slug
+      `.trim(),
+      params: { target: targetSlug },
+    });
   }
 
   if (ir.entities.nature || ir.entities.natureUp || ir.entities.natureDown) {

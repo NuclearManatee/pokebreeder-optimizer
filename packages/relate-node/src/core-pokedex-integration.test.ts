@@ -297,4 +297,64 @@ describe('B02 QG3 · Real data/pokedex.rl Integration & Edge-Case Gate', () => {
     expect(hop3Families).toEqual(expect.arrayContaining(['impidimp', 'makuhita', 'sableye']));
     expect(hop3Families.length).toBe(4);
   });
+
+  it('11. Baby Pokemon partner: resolution and special evolution condition notes (data/pokedex.rl)', async () => {
+    const azurillPartner = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Azurill\npartner: Milotic'),
+      runner
+    );
+    expect(azurillPartner.status).toBe('ok');
+    const azXml = serializeBrainPayload(azurillPartner.brainPayload, 'b10001');
+    expect(azXml).toContain('STEP 1 (Evolve):');
+    expect(azXml).toContain('Marill (evolved from Azurill) + Milotic');
+    expect(azXml).toContain('Offspring: Azurill');
+    expect(azXml).toContain('Baby Pokémon rule:');
+
+    const miloticBabyPartner = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Milotic\npartner: Azurill'),
+      runner
+    );
+    expect(miloticBabyPartner.status).toBe('ok');
+    const mbXml = serializeBrainPayload(miloticBabyPartner.brainPayload, 'b10004');
+    expect(mbXml).toContain('STEP 1 (Evolve):');
+    expect(mbXml).toContain('Milotic + Marill (evolved from Azurill)');
+    expect(mbXml).toContain('Baby Pokémon rule:');
+
+    const pichuPartner = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Pichu\npartner: Eevee'),
+      runner
+    );
+    expect(pichuPartner.status).toBe('ok');
+    const piXml = serializeBrainPayload(pichuPartner.brainPayload, 'b10002');
+    expect(piXml).toContain('STEP 1 (Evolve):');
+    expect(piXml).toContain('Pikachu (evolved from Pichu) + Eevee');
+    expect(piXml).toContain('Offspring: Pichu');
+
+    const rioluPartner = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Riolu\npartner: Buizel'),
+      runner
+    );
+    expect(rioluPartner.status).toBe('ok');
+    const riXml = serializeBrainPayload(rioluPartner.brainPayload, 'b10003');
+    expect(riXml).toContain('STEP 1 (Evolve):');
+    expect(riXml).toContain('Lucario (evolved from Riolu) + Buizel');
+    expect(riXml).toContain('Offspring: Riolu');
+
+    const evoCases: Array<[string, RegExp]> = [
+      ['Tsareena', /Stomp/i],
+      ['Mamoswine', /Ancient Power/i],
+      ['Yanmega', /Ancient Power/i],
+      ['Sylveon', /Fairy/i],
+      ['Kingambit', /Leader'?s Crest|Bisharp/i],
+    ];
+    for (const [toMon, expectedPattern] of evoCases) {
+      const evoRes = await solveBreederQuery(
+        parseDsl(`intent: evolution_path\nto: ${toMon}`),
+        runner
+      );
+      expect(evoRes.status, `evolution_path to ${toMon} failed`).toBe('ok');
+      const evoXml = serializeBrainPayload(evoRes.brainPayload, 'e10001');
+      expect(evoXml).toMatch(expectedPattern);
+    }
+  }, 30_000);
 });
