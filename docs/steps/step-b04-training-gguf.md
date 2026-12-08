@@ -53,7 +53,7 @@ elevator_pitch: >
   - **Sole Python Zone / Zero Domain Logic (`domain-ml-training-gguf` §1):** `ml/` is the only Python directory in the monorepo and consumes `artifacts/datasets/*` strictly read-only (ignoring `teacher_model`), with zero Pokémon domain or solver logic.
   - **Zero Vendored Copyleft & Zero Tracked Binaries (`domain-licensing-and-ip` §1):** Never vendor or copy source files from `unsloth` or `unsloth-zoo` into `ml/`; install dynamically via `ml/requirements-training.txt`. Keep all `.gguf`, `.safetensors`, `imatrix.dat`, and `merged_bf16/` artifacts gitignored. Derived weights carry `Apache-2.0`.
   - **Full BF16 & K-Quant Only:** Load `Qwen/Qwen3.5-0.8B` in full BF16 (no QLoRA double-quantization) and export strictly K-quant variants (`Q4_K_M`, optional `Q4_K_S`, conditional `Q3_K_M`; zero `IQ*` quants).
-  - **1:1 Stateless `wllama` Parity:** Enforce `enable_thinking=False` (`<think>\n\n</think>\n` prefix), `temperature = 0`, and disabled prompt cache in all parity and smoke probes.
+  - **1:1 Stateless `wllama` Parity:** Enforce `enable_thinking=False` (`<think>\n\n</think>\n\n` prefix), `temperature = 0`, and disabled prompt cache in all parity and smoke probes.
   - **Zero Idle Cloud Cost:** Always **Terminate** (never leave *Stopped*) the RunPod instance immediately after staging upload.
 
 ### 2.2 Architecture, Data Flow & Integration Notes

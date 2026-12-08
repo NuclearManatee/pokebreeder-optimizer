@@ -1,0 +1,19 @@
+# Exact == pins for ephemeral RunPod training (1x RTX 4090 24 GB, CUDA 12.4+, Python 3.11+)
+# Hard Invariant (docs/domains/licensing-and-ip.md): install dynamically on the Pod only;
+# NEVER vendor unsloth* or unsloth-zoo source files into ml/.
+
+unsloth==2026.12.5
+unsloth-zoo==2026.12.4
+torchao==0.18.0
+transformers==5.27.0
+trl==1.19.0
+peft==0.22.0
+accelerate==1.16.0
+datasets==5.2.0
+huggingface-hub==2.6.0
+jinja2==3.1.6
+jsonschema==4.26.0
+boto3==1.44.21
+safetensors==0.8.0
+sentencepiece==0.2.3
+protobuf==7.36.2

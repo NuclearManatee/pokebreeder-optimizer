@@ -10,4 +10,4 @@ The distributed *Brain Plus* weights are fine-tuned and quantized derivatives of
 2. **Quantization-Aware Training:** Late-stage TorchAO QAT.
 3. **GGUF Export & Quantization:** `llama.cpp` conversion and `llama-imatrix` K-quantization (`Q4_K_M`, optional `Q4_K_S` / `Q3_K_M`).
 
-> *Note: Upstream `NOTICE` inspection and final training run/quantization metadata are populated in `B04`.*
+> *Note: Upstream `Qwen/Qwen3.5-0.8B` repository verified (`LICENSE` Apache-2.0 present; no separate upstream `NOTICE` file). Final training run and GGUF hashes are populated after `B04` RunPod execution.*

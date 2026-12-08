@@ -48,7 +48,7 @@
       "properties": {
         "enable_thinking": { "type": "boolean", "const": false },
         "disable_prompt_cache": { "type": "boolean", "const": true },
-        "assistant_prefix": { "type": "string", "const": "<think>\n\n</think>\n" },
+        "assistant_prefix": { "type": "string", "const": "<think>\n\n</think>\n\n" },
         "stop_sequences": {
           "type": "array",
           "minItems": 1,

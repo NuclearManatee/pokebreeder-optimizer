@@ -7,7 +7,7 @@
   "chat_template": {
     "enable_thinking": false,
     "disable_prompt_cache": true,
-    "assistant_prefix": "<think>\n\n</think>\n",
+    "assistant_prefix": "<think>\n\n</think>\n\n",
     "stop_sequences": ["<|im_end|>", "<|endoftext|>"]
   },
   "settings_defaults": {

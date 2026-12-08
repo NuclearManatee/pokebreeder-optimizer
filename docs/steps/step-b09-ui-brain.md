@@ -72,7 +72,7 @@ elevator_pitch: >
      - On `CONTRACT_VERSION_MISMATCH`, `R2_UNREACHABLE`, `OOM_GUARD`/`WASM_TRAP`, or WebGPU fallback, renders typed recovery cards/toasts keeping *Eyes* operational.
    - Switching between **Silly Brain** and **Brain Plus** displays `"Purging stale OPFS model hash..."` before streaming the target GGUF (`domain-infra-wasm-r2` §3.2).
 2. **End-to-End Orchestration Pipeline (`D3` — `WorkerBreederEngine.askNaturalLanguage`):**
-   - **Step 1 (Task A — `NL -> DSL`):** Dispatches `[tasks.dsl.system_prompt, prompt]` (formatted with ChatML + `<think>\n\n</think>\n` assistant prefix) + `contracts/dsl.gbnf` to `wllama.worker.ts` with `AbortSignal`, emitting `ProgressBus` `stage: 'ir_parsed'` upon DSL parse (`paused={true}` on `GraphViewer` during `BrainExecutionProfile.pauseGraphDuringInference`).
+   - **Step 1 (Task A — `NL -> DSL`):** Dispatches `[tasks.dsl.system_prompt, prompt]` (formatted with ChatML + `<think>\n\n</think>\n\n` assistant prefix) + `contracts/dsl.gbnf` to `wllama.worker.ts` with `AbortSignal`, emitting `ProgressBus` `stage: 'ir_parsed'` upon DSL parse (`paused={true}` on `GraphViewer` during `BrainExecutionProfile.pauseGraphDuringInference`).
    - **Step 2 (Parse & Settings Overlay):** Runs `parseDsl()` + `catalog.ts` fuzzy matcher + `mergeQueryWithSettings(patch, sessionSettings)` -> `BreederQueryIR` + `activeOverrides`.
    - **Step 3 (`abstain` Short-Circuit):** If `ir.intent === "abstain"`, returns `kind: "abstained"` with `staticMessage` immediately.
    - **Step 4 (RelateDB Solve):** Compiles read-only Cypher, executes on `relate.worker.ts`, runs `CORE.3-R` deduplication + 5-key ranking -> `SolveResponse` (100% solutions for *Eyes*) and `BrainTop1Payload` (`shown: 0 | 1` with fresh 6-hex nonce).
