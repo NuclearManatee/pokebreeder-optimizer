@@ -1,0 +1,3308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PokéBreeder — An Unofficial Offline Breeding-Graph Terminal for Pokémon</title>
+  <style>
+    /* ==========================================================================
+       1. DESIGN TOKENS (illustrative; canonical Tailwind CSS v4 @theme values live in domain-ui-design-system §2.1)
+       COEP: require-corp safe — ZERO external CDN <link> or @import requests.
+       Production apps/web bundles:
+         - Display / Hardware labels: @fontsource/chakra-petch (SIL OFL 1.1)
+         - Body / CRT / Cypher / Tables / Footer (11-14px): @fontsource/ibm-plex-mono (SIL OFL 1.1)
+       ========================================================================== */
+    :root {
+      /* @theme --color-chassis & cel-shaded borders */
+      --color-chassis: #0B111A;
+      --color-chassis-elevated: #111927;
+      --color-cel-border: #070B12;
+      --shadow-cel: 3px 3px 0 #070B12;
+      --shadow-cel-sm: 2px 2px 0 #070B12;
+
+      /* @theme --color-deck-cyan (Left Deck — WCAG AA dark ink #07131A >= 7.2:1) */
+      --color-cyan-casing: #00A8B8;
+      --color-cyan-casing-dark: #007C8A;
+      --color-cyan-ink: #07131A;
+
+      /* @theme --color-deck-cobalt (Right Deck — WCAG AA light ink #F1F5F9 >= 9.5:1) */
+      --color-cobalt-casing: #1B3B82;
+      --color-cobalt-casing-dark: #13295C;
+      --color-cobalt-ink: #F1F5F9;
+
+      /* @theme --color-crt (Left Amber CRT — #FFB833 on #140E04 = 10.6:1) */
+      --color-crt-bg: #140E04;
+      --color-crt-amber: #FFB833;
+      --color-crt-amber-dim: #D99626;
+      --color-crt-border: #664510;
+
+      /* @theme --color-scope (Right Oscilloscope — #4ADE80 on #06160E = 11.4:1) */
+      --color-scope-bg: #06160E;
+      --color-scope-green: #4ADE80;
+      --color-scope-green-dim: #86EFAC;
+      --color-scope-grid: #133824;
+
+      /* @theme semantic LEDs, overrides & micro-accents (NO primary red surfaces) */
+      --color-led-online: #22C55E;
+      --color-warn-override: #FACC15;
+      --color-error-micro: #F43F5E;
+      --color-inactive: #64748B;
+      --color-ink-light: #F1F5F9;
+      --color-ink-muted: #CBD5E1;
+      --color-ink-dark: #070B12;
+
+      /* Self-hosted COEP-safe font stacks */
+      --font-display: "Chakra Petch", "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+      --font-mono: "IBM Plex Mono", ui-monospace, "Cascadia Code", Menlo, Consolas, monospace;
+
+      /* Geometry & Touch */
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+      --touch-min: 44px;
+      --focus-ring: #FACC15;
+
+      /* Canonical aliases (domain-ui-design-system §2.1 is the SSOT) */
+      --color-crt-text: var(--color-crt-amber);
+      --color-crt-muted: var(--color-crt-amber-dim);
+      --color-scope-text: var(--color-scope-green);
+      --color-scope-secondary: var(--color-scope-green-dim);
+      --color-status-online: var(--color-led-online);
+      --color-status-warn: var(--color-warn-override);
+      --color-status-error: var(--color-error-micro);
+      --color-status-off: var(--color-inactive);
+      --color-ink-on-warn: var(--color-ink-dark);
+      --color-deck-cyan-deep: #005f6b; /* canonical deep cyan where white text needs AA (~6.7:1) */
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background-color: var(--color-chassis);
+      background-image:
+        linear-gradient(to right, rgba(0, 168, 184, 0.05) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 168, 184, 0.05) 1px, transparent 1px);
+      background-size: 28px 28px;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-size: 13px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* High-Contrast Keyboard Focus Ring (WCAG 2.2 AA) */
+    :focus-visible {
+      outline: 3px solid var(--focus-ring) !important;
+      outline-offset: 2px !important;
+    }
+
+    .skip-link {
+      position: absolute;
+      top: -100px;
+      left: 12px;
+      z-index: 3000;
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      font-family: var(--font-display);
+      font-weight: 700;
+      padding: 10px 16px;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--color-cel-border);
+      text-decoration: none;
+      box-shadow: var(--shadow-cel);
+    }
+    .skip-link:focus {
+      top: 12px;
+    }
+
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* Reduced Motion (Native OS + Manual Toggle) */
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+      }
+      .crt-scanlines::after { display: none !important; }
+    }
+    body.reduced-motion *,
+    body.reduced-motion *::before,
+    body.reduced-motion *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+    body.reduced-motion .crt-scanlines::after { display: none !important; }
+
+    /* ==========================================================================
+       2. TOP SYSTEM BANNER RAIL (0px when healthy) & RICH HEADER
+       ========================================================================== */
+    .system-banner-rail {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 16px;
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      border-bottom: 3px solid var(--color-cel-border);
+      font-weight: 700;
+    }
+    .system-banner-rail[hidden] {
+      display: none;
+    }
+    .system-banner-rail.is-critical {
+      background: #3F101D;
+      color: #FFE4E6;
+      border-bottom-color: var(--color-error-micro);
+    }
+    .banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .app-header {
+      background: var(--color-chassis-elevated);
+      border-bottom: 3px solid var(--color-cel-border);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    }
+
+    .header-inner {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 10px 16px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .brand-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: clamp(1.25rem, 2.2vw, 1.6rem);
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--color-warn-override);
+    }
+
+    .brand-subtitle {
+      margin: 0;
+      font-size: 0.85rem;
+      color: var(--color-ink-muted);
+    }
+
+    .header-tools {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    /* ==========================================================================
+       3. SHARED RETRO-ANIME BUTTONS & PILLS (All >= 44px touch on mobile)
+       ========================================================================== */
+    .btn, .pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 38px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--color-cel-border);
+      box-shadow: var(--shadow-cel-sm);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      text-decoration: none;
+      transition: transform 0.1s ease, filter 0.1s ease;
+    }
+    @media (max-width: 767px) {
+      .btn, .pill-btn { min-height: var(--touch-min); }
+    }
+    .btn:hover:not(:disabled), .pill-btn:hover:not(:disabled) {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+    .btn:disabled, .pill-btn:disabled {
+      opacity: 0.48;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-amber { background: var(--color-warn-override); color: var(--color-ink-dark); }
+    .btn-emerald { background: #10B981; color: var(--color-ink-dark); }
+    .btn-cyan { background: var(--color-cyan-casing); color: var(--color-cyan-ink); }
+    .btn-cobalt { background: var(--color-cobalt-casing); color: var(--color-cobalt-ink); }
+    .btn-slate { background: #1E293B; color: var(--color-ink-light); border-color: #475569; }
+    .btn-stop { background: #3F101D; color: #FFE4E6; border-color: var(--color-error-micro); }
+
+    /* ==========================================================================
+       4. MOBILE UNIFIED VIEW SWITCHER (< 768px prevents double scroll)
+       ========================================================================== */
+    .mobile-switcher {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 6px;
+      padding: 10px 12px 0;
+      max-width: 1600px;
+      margin: 0 auto;
+    }
+    @media (min-width: 768px) {
+      .mobile-switcher { display: none; }
+    }
+    .mobile-switch-btn {
+      min-height: var(--touch-min);
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--color-cel-border);
+      background: #1E293B;
+      color: var(--color-ink-muted);
+      font-family: var(--font-display);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      cursor: pointer;
+    }
+    .mobile-switch-btn[aria-pressed="true"] {
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      box-shadow: var(--shadow-cel-sm);
+    }
+
+    /* ==========================================================================
+       5. 3-BREAKPOINT HARDWARE WORKBENCH GRID
+          Desktop (>=1024px): minmax(360px, 44%) 1fr
+          Tablet (768-1023px): vertical stack
+          Mobile (<768px): single active deck view
+       ========================================================================== */
+    .workbench {
+      max-width: 1600px;
+      margin: 0 auto;
+      padding: 14px 16px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (min-width: 1024px) {
+      .workbench {
+        grid-template-columns: minmax(360px, 44%) 1fr;
+      }
+    }
+
+    @media (max-width: 767px) {
+      body[data-mobile-view="terminal"] .deck-right { display: none; }
+      body[data-mobile-view="graph"] .deck-left,
+      body[data-mobile-view="guided"] .deck-left,
+      body[data-mobile-view="cypher"] .deck-left { display: none; }
+    }
+
+    /* Cel-Shaded Hardware Decks */
+    .deck {
+      border-radius: var(--radius-lg);
+      border: 3px solid var(--color-cel-border);
+      box-shadow: var(--shadow-cel);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .deck-left {
+      background: linear-gradient(165deg, var(--color-cyan-casing) 0%, var(--color-cyan-casing-dark) 100%);
+      color: var(--color-cyan-ink);
+    }
+
+    .deck-right {
+      background: linear-gradient(165deg, var(--color-cobalt-casing) 0%, var(--color-cobalt-casing-dark) 100%);
+      color: var(--color-cobalt-ink);
+    }
+
+    .deck-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 4px;
+    }
+
+    .deck-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.95rem;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+    }
+    .deck-left .deck-title { color: var(--color-cyan-ink); }
+    .deck-right .deck-title { color: var(--color-cobalt-ink); }
+
+    .deck-tag {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--color-chassis);
+      color: var(--color-ink-light);
+      border: 2px solid var(--color-cel-border);
+    }
+
+    .inner-bezel {
+      background: var(--color-chassis);
+      color: var(--color-ink-light);
+      border: 3px solid var(--color-cel-border);
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* ==========================================================================
+       6. 1-CLICK HERO ONBOARDING (Initial Cold Landing: MEM-A EJECTED)
+       ========================================================================== */
+    .hero-cold-overlay {
+      background: linear-gradient(180deg, #071E14 0%, #06160E 100%);
+      border: 2px dashed var(--color-scope-green);
+      border-radius: var(--radius-md);
+      padding: 20px 16px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .hero-cold-overlay[hidden] { display: none; }
+    .hero-cold-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 1.05rem;
+      font-weight: 800;
+      color: var(--color-scope-green);
+      letter-spacing: 0.04em;
+    }
+    .hero-cold-desc {
+      margin: 0;
+      max-width: 48ch;
+      font-size: 0.82rem;
+      color: var(--color-scope-green-dim);
+    }
+    .hero-cta-btn {
+      min-height: 48px;
+      padding: 10px 20px;
+      font-family: var(--font-display);
+      font-size: 0.92rem;
+      letter-spacing: 0.05em;
+    }
+
+    /* ==========================================================================
+       7. LEFT DECK — SINGLE-SHOT AMBER CRT, INTERIM STT & SLIM 4-SLOT BAY
+       ========================================================================== */
+    .quick-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+    .chip-btn {
+      min-height: 34px;
+      padding: 4px 9px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid #475569;
+      background: #1E293B;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip-btn:hover {
+      border-color: var(--color-warn-override);
+      color: var(--color-warn-override);
+    }
+
+    .crt-screen {
+      position: relative;
+      background: var(--color-crt-bg);
+      border: 3px solid var(--color-crt-border);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      min-height: 210px;
+      color: var(--color-crt-amber);
+      box-shadow: inset 0 0 24px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .crt-scanlines::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(255, 184, 51, 0.03) 0px,
+        rgba(255, 184, 51, 0.03) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      pointer-events: none;
+    }
+
+    .crt-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed rgba(255, 184, 51, 0.35);
+    }
+
+    .trace-pill {
+      display: inline-block;
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(255, 184, 51, 0.14);
+      color: var(--color-crt-amber);
+      border: 1px solid rgba(255, 184, 51, 0.45);
+    }
+    .trace-pill.is-override {
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      border-color: var(--color-cel-border);
+    }
+    .trace-pill.is-abstain {
+      background: #312E81;
+      color: #E0E7FF;
+      border-color: #818CF8;
+    }
+
+    .crt-label {
+      display: block;
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: var(--color-crt-amber-dim);
+      margin-bottom: 2px;
+    }
+    .crt-text {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--color-crt-amber);
+      white-space: pre-wrap;
+    }
+
+    .crt-trace-details {
+      border-top: 1px dotted rgba(255, 184, 51, 0.35);
+      padding-top: 8px;
+      font-size: 0.74rem;
+      color: var(--color-crt-amber-dim);
+    }
+    .crt-trace-details summary {
+      cursor: pointer;
+      font-weight: 700;
+      color: var(--color-crt-amber);
+    }
+    .crt-trace-code {
+      margin: 6px 0 0;
+      padding: 8px;
+      background: #0A0702;
+      border: 1px solid var(--color-crt-border);
+      border-radius: 4px;
+      color: #FDE68A;
+      overflow-x: auto;
+      font-size: 0.72rem;
+    }
+
+    .crt-footer-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.72rem;
+      color: var(--color-crt-amber-dim);
+    }
+
+    /* Phase 3 Inline Cloud STT Consent & Interim Transcript Strip */
+    .stt-consent-box {
+      background: #1E293B;
+      border: 2px solid var(--color-warn-override);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-size: 0.78rem;
+      color: var(--color-ink-light);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .stt-consent-box[hidden] { display: none; }
+
+    .stt-interim-strip {
+      background: #0F172A;
+      border: 2px solid var(--color-cyan-casing);
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      font-size: 0.78rem;
+      color: #BAE6FD;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stt-interim-strip[hidden] { display: none; }
+
+    /* Single-Shot Prompt Form */
+    .prompt-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: stretch;
+    }
+    .prompt-input {
+      flex: 1 1 200px;
+      min-height: var(--touch-min);
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      border: 2px solid #475569;
+      background: #070B12;
+      color: var(--color-crt-amber);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+    }
+    .prompt-input::placeholder { color: #94A3B8; }
+
+    /* SLIM 4-SLOT HARDWARE MODULE BAY (Zero Nested Buttons!) */
+    .module-bay-label {
+      font-family: var(--font-display);
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      color: var(--color-ink-muted);
+      text-transform: uppercase;
+    }
+
+    .module-bay-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (min-width: 768px) {
+      .module-bay-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .module-slot {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--color-cel-border);
+      background: #131D2E;
+      box-shadow: var(--shadow-cel-sm);
+    }
+    .module-slot[data-state="online"] {
+      border-color: var(--color-led-online);
+      background: #082319;
+    }
+    .module-slot[data-state="downloading"] {
+      border-color: var(--color-warn-override);
+      background: #231C06;
+    }
+
+    .slot-controls {
+      display: flex;
+      align-items: stretch;
+      gap: 6px;
+    }
+
+    /* Sibling Button A: Primary Toggle / Status */
+    .slot-main-btn {
+      flex: 1;
+      min-height: var(--touch-min);
+      padding: 6px 8px;
+      border-radius: 5px;
+      border: 1.5px solid #334155;
+      background: rgba(11, 17, 26, 0.75);
+      color: var(--color-ink-light);
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      font-family: var(--font-mono);
+    }
+    .slot-main-btn:hover:not(:disabled) {
+      border-color: var(--color-warn-override);
+    }
+    .slot-main-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .slot-code {
+      font-family: var(--font-display);
+      font-size: 0.76rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .slot-name {
+      font-size: 0.7rem;
+      color: var(--color-ink-muted);
+    }
+
+    /* Sibling Button B: Service Manual [i] */
+    .slot-info-btn {
+      width: 36px;
+      min-width: 36px;
+      min-height: var(--touch-min);
+      border-radius: 5px;
+      border: 1.5px solid #64748B;
+      background: #0B111A;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-weight: 800;
+      font-size: 0.8rem;
+      cursor: pointer;
+    }
+    .slot-info-btn:hover {
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      border-color: var(--color-cel-border);
+    }
+
+    .led-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1px solid var(--color-cel-border);
+      display: inline-block;
+      flex-shrink: 0;
+    }
+    .led-online { background: var(--color-led-online); }
+    .led-warn { background: var(--color-warn-override); }
+    .led-error { background: var(--color-error-micro); }
+    .led-inactive { background: var(--color-inactive); }
+
+    .slot-status-text {
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: var(--color-ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* ==========================================================================
+       8. RIGHT DECK — OSCILLOSCOPE M1.3, GUIDED BREEDER, CYPHER & SETTINGS BAR
+       ========================================================================== */
+    .scope-tablist {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      border-bottom: 2px solid #1E293B;
+      padding-bottom: 8px;
+    }
+    @media (max-width: 767px) {
+      .scope-tablist { display: none; }
+    }
+
+    .tab-btn {
+      min-height: var(--touch-min);
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 2px solid var(--color-cel-border);
+      background: #1E293B;
+      color: var(--color-ink-muted);
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+    }
+    .tab-btn[aria-selected="true"] {
+      background: #064E3B;
+      color: var(--color-scope-green);
+      border-color: var(--color-scope-green);
+      box-shadow: var(--shadow-cel-sm);
+    }
+
+    .tab-panel[hidden] { display: none; }
+
+    /* Oscilloscope Phosphor Viewport */
+    .scope-viewport-wrap {
+      position: relative;
+      background-color: var(--color-scope-bg);
+      background-image:
+        linear-gradient(to right, var(--color-scope-grid) 1px, transparent 1px),
+        linear-gradient(to bottom, var(--color-scope-grid) 1px, transparent 1px);
+      background-size: 24px 24px;
+      border: 3px solid #065F46;
+      border-radius: var(--radius-md);
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      overflow: hidden;
+    }
+
+    .scope-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .scope-intent-badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--color-scope-green-dim);
+      background: rgba(6, 78, 59, 0.55);
+      border: 1px solid #065F46;
+      padding: 3px 8px;
+      border-radius: 4px;
+    }
+
+    .zoom-controls {
+      display: flex;
+      gap: 4px;
+    }
+    .zoom-btn {
+      min-width: 36px;
+      min-height: 36px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1.5px solid #065F46;
+      background: #041A10;
+      color: var(--color-scope-green);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .zoom-btn:hover {
+      background: var(--color-scope-green);
+      color: var(--color-ink-dark);
+    }
+
+    .scope-svg-stage {
+      position: relative;
+      width: 100%;
+      height: 220px;
+      border: 1px solid rgba(74, 222, 128, 0.25);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      cursor: grab;
+      touch-action: none;
+    }
+    .scope-svg-stage:active { cursor: grabbing; }
+
+    .scope-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .graph-node { cursor: pointer; }
+    .graph-node:hover .node-shape,
+    .graph-node:focus-visible .node-shape {
+      stroke: var(--color-warn-override);
+      stroke-width: 3.5;
+    }
+
+    /* Anchored Node Context Menu (Renders ONLY node.capabilities) */
+    .node-context-menu {
+      position: absolute;
+      z-index: 50;
+      min-width: 190px;
+      background: var(--color-chassis-elevated);
+      border: 2px solid var(--color-warn-override);
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-cel);
+      padding: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .node-context-menu[hidden] { display: none; }
+    .ctx-menu-title {
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--color-warn-override);
+      padding: 4px 6px;
+      border-bottom: 1px solid #334155;
+    }
+    .ctx-menu-btn {
+      min-height: 36px;
+      padding: 6px 8px;
+      text-align: left;
+      border-radius: 4px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ctx-menu-btn:hover {
+      background: #1E293B;
+      border-color: var(--color-scope-green);
+      color: var(--color-scope-green);
+    }
+
+    /* Empty [] State Banner */
+    .empty-state-box {
+      background: #1E1605;
+      border: 2px solid var(--color-warn-override);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      color: #FEF3C7;
+      font-size: 0.78rem;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .empty-state-box[hidden] { display: none; }
+
+    /* Multi-Path ResultCard[] Selector Bar */
+    .result-cards-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--color-scope-green-dim);
+    }
+    .result-cards-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .result-card-btn {
+      flex: 1 1 140px;
+      min-height: var(--touch-min);
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid #065F46;
+      background: rgba(6, 78, 59, 0.35);
+      color: var(--color-scope-green-dim);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      text-align: left;
+      cursor: pointer;
+    }
+    .result-card-btn[aria-pressed="true"] {
+      background: var(--color-scope-green);
+      color: var(--color-ink-dark);
+      border-color: #D1FAE5;
+      font-weight: 700;
+    }
+
+    .node-inspector-bar {
+      background: #03100A;
+      border: 1px solid #065F46;
+      border-radius: var(--radius-sm);
+      padding: 8px 10px;
+      font-size: 0.76rem;
+      color: var(--color-scope-green-dim);
+    }
+
+    /* Guided Breeder Form & ARIA 1.2 Combobox */
+    .guided-form {
+      background: #0F172A;
+      border: 2px solid #334155;
+      border-radius: var(--radius-md);
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .guided-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+    @media (min-width: 640px) {
+      .guided-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .field-group {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      position: relative;
+      transition: opacity 0.12s ease;
+    }
+    .field-group[hidden] { display: none; }
+
+    .field-label {
+      font-size: 0.74rem;
+      font-weight: 700;
+      color: #BAE6FD;
+    }
+
+    .field-control {
+      min-height: var(--touch-min);
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 2px solid #475569;
+      background: #070B12;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      width: 100%;
+    }
+
+    .combobox-listbox {
+      position: absolute;
+      top: 100%;
+      left: 0;
+      right: 0;
+      z-index: 80;
+      margin: 4px 0 0;
+      padding: 4px;
+      list-style: none;
+      max-height: 220px;
+      overflow-y: auto;
+      background: #0B111A;
+      border: 2px solid var(--color-warn-override);
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow-cel);
+    }
+    .combobox-listbox[hidden] { display: none; }
+
+    .combobox-option {
+      padding: 8px 10px;
+      border-radius: 4px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.78rem;
+      color: var(--color-ink-light);
+    }
+    .combobox-option[aria-selected="true"],
+    .combobox-option:hover {
+      background: #1E3A8A;
+      color: #FFFFFF;
+    }
+    .combobox-option mark {
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      padding: 0 2px;
+      border-radius: 2px;
+      font-weight: 700;
+    }
+    .option-tag {
+      font-size: 0.68rem;
+      padding: 2px 6px;
+      border-radius: 4px;
+      background: #1E293B;
+      color: #93C5FD;
+      border: 1px solid #334155;
+      white-space: nowrap;
+    }
+
+    /* Cypher Console */
+    .cypher-textarea {
+      width: 100%;
+      min-height: 88px;
+      padding: 10px;
+      border-radius: var(--radius-sm);
+      border: 2px solid #065F46;
+      background: var(--color-scope-bg);
+      color: var(--color-scope-green);
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      resize: vertical;
+    }
+    .cypher-error {
+      background: #3F101D;
+      border: 2px solid var(--color-error-micro);
+      color: #FFE4E6;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .cypher-error[hidden] { display: none; }
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.76rem;
+    }
+    .data-table th, .data-table td {
+      padding: 7px 10px;
+      border: 1px solid #1E293B;
+      text-align: left;
+    }
+    .data-table th { background: #064E3B; color: #D1FAE5; }
+    .data-table td { background: #0B111A; color: var(--color-ink-light); }
+
+    /* Compact Machine Settings Bar */
+    .settings-bar {
+      background: #0F172A;
+      border: 2px solid #3B82F6;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .settings-bar-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .settings-bar-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.8rem;
+      font-weight: 800;
+      color: #93C5FD;
+      letter-spacing: 0.04em;
+    }
+    .settings-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .constraint-pill {
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 4px;
+      background: #1E293B;
+      color: var(--color-ink-light);
+      border: 1px solid #475569;
+    }
+    .constraint-pill.is-override {
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      border-color: var(--color-cel-border);
+    }
+
+    /* ==========================================================================
+       9. RICH FOOTER & NON-AFFILIATION DISCLAIMER (11-12px IBM Plex Mono)
+       ========================================================================== */
+    .app-footer {
+      margin-top: 12px;
+      background: var(--color-chassis-elevated);
+      border-top: 3px solid var(--color-cel-border);
+      padding: 14px 16px 20px;
+    }
+    .footer-inner {
+      max-width: 1600px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .telemetry-strip {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 0.74rem;
+      color: var(--color-ink-muted);
+      padding-bottom: 8px;
+      border-bottom: 1px solid #1E293B;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .disclaimer-box {
+      margin: 0;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--color-ink-muted);
+      background: var(--color-chassis);
+      border: 1px solid #334155;
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+
+    /* ==========================================================================
+       10. TOAST & ACCESSIBLE FOCUS-TRAPPED MODALS
+       ========================================================================== */
+    .toast-region {
+      position: fixed;
+      bottom: 16px;
+      right: 16px;
+      z-index: 2000;
+      max-width: 360px;
+    }
+    .toast-card {
+      background: #1E293B;
+      color: var(--color-ink-light);
+      border: 2px solid var(--color-warn-override);
+      border-radius: var(--radius-sm);
+      padding: 10px 14px;
+      box-shadow: var(--shadow-cel);
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .toast-card[hidden] { display: none; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 1500;
+      background: rgba(7, 11, 18, 0.84);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop[hidden] { display: none; }
+
+    .modal-dialog {
+      width: 100%;
+      max-width: 680px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: var(--color-chassis-elevated);
+      border: 3px solid var(--color-warn-override);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85);
+      display: flex;
+      flex-direction: column;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 16px;
+      background: var(--color-warn-override);
+      color: var(--color-ink-dark);
+      border-bottom: 3px solid var(--color-cel-border);
+    }
+    .modal-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 0.96rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .modal-close-btn {
+      min-width: 38px;
+      min-height: 38px;
+      border-radius: 5px;
+      border: 2px solid var(--color-cel-border);
+      background: var(--color-chassis);
+      color: var(--color-warn-override);
+      font-family: var(--font-mono);
+      font-weight: 800;
+      cursor: pointer;
+    }
+
+    .modal-body {
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      font-size: 0.82rem;
+    }
+    .manual-box {
+      background: var(--color-chassis);
+      border: 1.5px solid #334155;
+      border-radius: var(--radius-sm);
+      padding: 12px;
+    }
+    .manual-box h3 {
+      margin: 0 0 6px;
+      font-family: var(--font-display);
+      font-size: 0.82rem;
+      color: var(--color-warn-override);
+      text-transform: uppercase;
+    }
+    .manual-box p { margin: 0 0 6px; }
+    .manual-box p:last-child { margin-bottom: 0; }
+
+    .telemetry-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+      gap: 8px;
+    }
+    .telemetry-cell {
+      background: #131D2E;
+      border: 1px solid #334155;
+      border-radius: 4px;
+      padding: 8px;
+      font-size: 0.74rem;
+    }
+    .telemetry-cell strong {
+      display: block;
+      color: #93C5FD;
+      margin-bottom: 2px;
+    }
+
+    .progress-track {
+      width: 100%;
+      height: 16px;
+      background: #070B12;
+      border: 2px solid #334155;
+      border-radius: 999px;
+      overflow: hidden;
+      margin-top: 8px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--color-led-online), var(--color-cyan-casing));
+      transition: width 0.15s linear;
+    }
+
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 10px;
+      background: var(--color-chassis);
+      border: 1px solid #334155;
+      border-radius: var(--radius-sm);
+    }
+    .switch-btn {
+      min-width: 66px;
+      min-height: 36px;
+      border-radius: 999px;
+      border: 2px solid #64748B;
+      background: #1E293B;
+      color: var(--color-ink-light);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .switch-btn[aria-checked="true"] {
+      background: var(--color-led-online);
+      color: var(--color-ink-dark);
+      border-color: #BBF7D0;
+    }
+
+    .diag-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 8px;
+    }
+
+    .modal-footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 8px;
+      padding: 12px 16px;
+      border-top: 1px solid #334155;
+      background: var(--color-chassis);
+    }
+  </style>
+</head>
+<body data-mobile-view="terminal">
+  <a href="#main-workbench" class="skip-link">Skip to main terminal</a>
+
+  <!-- ========================================================================
+       1. TOP SYSTEM BANNER RAIL (Collapsed 0px when healthy)
+       ======================================================================== -->
+  <div id="system-banner" class="system-banner-rail" role="alert" aria-live="assertive" hidden>
+    <span id="system-banner-msg"></span>
+    <div id="system-banner-actions" class="banner-actions"></div>
+  </div>
+
+  <!-- ========================================================================
+       2. RICH HEADER
+       ======================================================================== -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <h1 class="brand-title">POKÉBREEDER</h1>
+        <p class="brand-subtitle">An Unofficial Offline Breeding-Graph Terminal for Pokémon</p>
+      </div>
+      <div class="header-tools">
+        <button type="button" class="pill-btn btn-emerald" id="btn-header-storage" data-manual="storage">
+          <span aria-hidden="true">■</span>
+          <span id="header-storage-label">LOCAL-ONLY · OPFS</span>
+        </button>
+        <button type="button" class="pill-btn btn-cobalt" id="btn-header-model" data-manual="cpu-b">
+          <span aria-hidden="true">◆</span>
+          <span id="header-model-label">Brain Plus · Q4_K_M</span>
+        </button>
+        <button type="button" class="pill-btn btn-slate" id="btn-reduced-motion" aria-pressed="false">
+          Reduced Motion: OFF
+        </button>
+        <button type="button" class="pill-btn btn-amber" id="btn-open-diag">
+          [ Diag / State Lab ]
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile (<768px) Unified View Switcher -->
+  <nav class="mobile-switcher" aria-label="Mobile workspace view switcher">
+    <button type="button" class="mobile-switch-btn" data-mobile-tab="terminal" aria-pressed="true">Terminal</button>
+    <button type="button" class="mobile-switch-btn" data-mobile-tab="graph" aria-pressed="false">Graph</button>
+    <button type="button" class="mobile-switch-btn" data-mobile-tab="guided" aria-pressed="false">Guided</button>
+    <button type="button" class="mobile-switch-btn" data-mobile-tab="cypher" aria-pressed="false">Cypher</button>
+  </nav>
+
+  <!-- ========================================================================
+       3. MAIN 2-COLUMN HARDWARE WORKBENCH
+       ======================================================================== -->
+  <main id="main-workbench" class="workbench">
+    <!-- ==================== LEFT DECK (SINGLE-SHOT TERMINAL + 4-SLOT BAY) ==================== -->
+    <section class="deck deck-left" aria-labelledby="left-deck-title">
+      <div class="deck-header">
+        <h2 id="left-deck-title" class="deck-title">BREEDER TERMINAL · SINGLE-SHOT</h2>
+        <span class="deck-tag" id="left-deck-tag">LEFT DECK · MEM-A STANDBY</span>
+      </div>
+
+      <div class="inner-bezel">
+        <!-- Quick Scenario Chips -->
+        <div class="quick-chips" role="group" aria-label="Quick test scenarios">
+          <button type="button" class="chip-btn" data-scenario="breeding-multihop">1. Solved Multi-Hop</button>
+          <button type="button" class="chip-btn" data-scenario="mirror-herb">2. Mirror Herb 0-Hop</button>
+          <button type="button" class="chip-btn" data-scenario="empty-volt-tackle">3. Empty [] Constraints</button>
+          <button type="button" class="chip-btn" data-scenario="abstain-ev">4. Abstain Out-of-Scope</button>
+        </div>
+
+        <!-- Single-Shot Amber CRT Output -->
+        <div id="crt-screen" class="crt-screen crt-scanlines" role="region" aria-label="Single-shot terminal output" aria-live="polite">
+          <div class="crt-meta-row" id="crt-meta-row">
+            <span class="trace-pill">SYSTEM STANDBY · MEM-A EJECTED</span>
+            <span class="trace-pill">CPU-B LAZY (0 MB DOWNLOADED)</span>
+          </div>
+
+          <!-- Cold Landing 1-Click Hero CTA inside Left Deck -->
+          <div id="left-hero-cta" class="hero-cold-overlay">
+            <h3 class="hero-cold-title">BREEDER UNIT MK-I READY</h3>
+            <p class="hero-cold-desc">Insert the offline RelateDB WASM ROM (~4.2 MB seed) to inspect full Gen 9 breeding chains immediately. Local 0.8B AI weights (533 MB) remain strictly lazy until you click CPU-B.</p>
+            <button type="button" class="btn btn-emerald hero-cta-btn" data-boot-eyes-cta>
+              [ BOOT EYES + RUN SAMPLE CHAIN ]
+            </button>
+          </div>
+
+          <!-- Active Single-Shot Turn Output -->
+          <div id="crt-turn-content" hidden>
+            <div style="margin-bottom:8px;">
+              <span class="crt-label">USER PROMPT:</span>
+              <p class="crt-text" id="crt-user-text"></p>
+            </div>
+            <div>
+              <span class="crt-label" id="crt-ai-label">LOCAL AI:</span>
+              <p class="crt-text" id="crt-ai-text"></p>
+            </div>
+
+            <!-- Collapsible DSL -> Cypher Transparency Trace -->
+            <details class="crt-trace-details" id="crt-trace-details">
+              <summary>Live Trace: Compiled DSL -> Read-Only Cypher 25</summary>
+              <pre class="crt-trace-code" id="crt-trace-code"></pre>
+            </details>
+
+            <div class="crt-footer-actions">
+              <span id="crt-timings">RelateDB: 12ms · 0 Network Calls</span>
+              <div style="display:flex;gap:6px;">
+                <button type="button" id="btn-read-aloud" class="btn btn-amber" hidden>[ Read aloud ]</button>
+                <button type="button" id="btn-stop-voice" class="btn btn-stop" hidden>[ Stop Voice ]</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Phase 3 Inline Browser Cloud STT Consent Panel -->
+        <div id="stt-consent-box" class="stt-consent-box" role="region" aria-label="Browser Cloud STT privacy disclosure" hidden>
+          <strong>BROWSER CLOUD STT DISCLOSURE</strong>
+          <span>Your browser routes speech recognition through its cloud service. Graph and LLM stay 100% local.</span>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" id="btn-stt-consent-accept" class="btn btn-emerald">Confirm &amp; Open Mic</button>
+            <button type="button" id="btn-stt-consent-cancel" class="btn btn-slate">Cancel</button>
+          </div>
+        </div>
+
+        <!-- Phase 3 Interim Transcript Strip -->
+        <div id="stt-interim-strip" class="stt-interim-strip" aria-live="polite" hidden>
+          <span id="stt-interim-text"><em>Listening...</em></span>
+          <button type="button" id="btn-stt-stop-inline" class="btn btn-stop">Stop Mic</button>
+        </div>
+
+        <!-- Single-Shot Input Form (ASK / CLEAR / STOP / ?) -->
+        <form id="terminal-form" class="prompt-row" novalidate>
+          <label for="terminal-input" class="sr-only">Ask a Gen 9 breeding question (Press / to focus, Ctrl+Enter to submit)</label>
+          <input
+            id="terminal-input"
+            type="text"
+            class="prompt-input"
+            placeholder="Ask a Gen 9 breeding question... ( / to focus )"
+            autocomplete="off"
+          >
+          <button type="submit" id="btn-ask" class="btn btn-amber">[ ASK ]</button>
+          <button type="button" id="btn-clear" class="btn btn-slate">[ CLEAR ]</button>
+          <button type="button" id="btn-stop" class="btn btn-stop" disabled>[ STOP ]</button>
+          <button type="button" class="btn btn-slate" data-manual="terminal-pipeline" aria-label="Explain single-shot terminal pipeline">[ ? ]</button>
+        </form>
+
+        <!-- SLIM 4-SLOT HARDWARE BAY (Zero Nested Buttons — Sibling Buttons inside role="group") -->
+        <div>
+          <div class="module-bay-label" style="margin-bottom:6px;">HARDWARE MODULE BAY · CLICK TO ENGAGE · [i] FOR SERVICE MANUAL</div>
+          <div class="module-bay-grid">
+            <!-- MEM-A -->
+            <div class="module-slot" id="slot-mem-a" data-state="ejected" role="group" aria-labelledby="title-mem-a">
+              <div class="slot-controls">
+                <button type="button" class="slot-main-btn" id="btn-mem-a" aria-pressed="false" aria-describedby="desc-mem-a">
+                  <span class="slot-code" id="title-mem-a"><span class="led-dot led-inactive" aria-hidden="true"></span>MEM-A</span>
+                  <span class="slot-name">Breeder ROM</span>
+                </button>
+                <button type="button" class="slot-info-btn" data-manual="mem-a" aria-label="Technical Service Manual for MEM-A Breeder ROM">i</button>
+              </div>
+              <div class="slot-status-text" id="desc-mem-a" aria-live="polite">EJECTED</div>
+            </div>
+
+            <!-- CPU-B -->
+            <div class="module-slot" id="slot-cpu-b" data-state="ejected" role="group" aria-labelledby="title-cpu-b">
+              <div class="slot-controls">
+                <button type="button" class="slot-main-btn" id="btn-cpu-b" aria-pressed="false" aria-describedby="desc-cpu-b">
+                  <span class="slot-code" id="title-cpu-b"><span class="led-dot led-inactive" aria-hidden="true"></span>CPU-B</span>
+                  <span class="slot-name">Wise-Core</span>
+                </button>
+                <button type="button" class="slot-info-btn" data-manual="cpu-b" aria-label="Technical Service Manual for CPU-B Wise-Core">i</button>
+              </div>
+              <div class="slot-status-text" id="desc-cpu-b" aria-live="polite">EJECTED (533 MB)</div>
+            </div>
+
+            <!-- OUT-C -->
+            <div class="module-slot" id="slot-out-c" data-state="ejected" role="group" aria-labelledby="title-out-c">
+              <div class="slot-controls">
+                <button type="button" class="slot-main-btn" id="btn-out-c" aria-pressed="false" aria-describedby="desc-out-c">
+                  <span class="slot-code" id="title-out-c"><span class="led-dot led-inactive" aria-hidden="true"></span>OUT-C</span>
+                  <span class="slot-name">Synth-Out</span>
+                </button>
+                <button type="button" class="slot-info-btn" data-manual="out-c" aria-label="Technical Service Manual for OUT-C Synth-Out Voice">i</button>
+              </div>
+              <div class="slot-status-text" id="desc-out-c" aria-live="polite">MUTED · OS VOICE</div>
+            </div>
+
+            <!-- IN-D -->
+            <div class="module-slot" id="slot-in-d" data-state="ejected" role="group" aria-labelledby="title-in-d">
+              <div class="slot-controls">
+                <button type="button" class="slot-main-btn" id="btn-in-d" aria-pressed="false" aria-describedby="desc-in-d">
+                  <span class="slot-code" id="title-in-d"><span class="led-dot led-inactive" aria-hidden="true"></span>IN-D</span>
+                  <span class="slot-name">Field Mic</span>
+                </button>
+                <button type="button" class="slot-info-btn" data-manual="in-d" aria-label="Technical Service Manual for IN-D Field Mic Ears">i</button>
+              </div>
+              <div class="slot-status-text" id="desc-in-d" aria-live="polite">UNPLUGGED · STT</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== RIGHT DECK (OSCILLOSCOPE M1.3 + SETTINGS BAR) ==================== -->
+    <section class="deck deck-right" aria-labelledby="right-deck-title">
+      <div class="deck-header">
+        <h2 id="right-deck-title" class="deck-title">OSCILLOSCOPE / EYES WORKSPACE</h2>
+        <span class="deck-tag">RIGHT DECK · @xyflow/react + dagre</span>
+      </div>
+
+      <div class="inner-bezel">
+        <!-- WAI-ARIA Tablist (ArrowLeft / ArrowRight / Home / End) -->
+        <div class="scope-tablist" role="tablist" aria-label="Oscilloscope workspace tabs">
+          <button type="button" role="tab" id="tab-graph" class="tab-btn" aria-selected="true" aria-controls="panel-graph" tabindex="0">[ GRAPH VIEW ]</button>
+          <button type="button" role="tab" id="tab-guided" class="tab-btn" aria-selected="false" aria-controls="panel-guided" tabindex="-1">[ GUIDED BREEDER ]</button>
+          <button type="button" role="tab" id="tab-cypher" class="tab-btn" aria-selected="false" aria-controls="panel-cypher" tabindex="-1">[ CYPHER CONSOLE ]</button>
+        </div>
+
+        <!-- TAB 1: GRAPH VIEW (M1.3) -->
+        <div id="panel-graph" class="tab-panel" role="tabpanel" aria-labelledby="tab-graph">
+          <!-- Cold Landing Hero inside Graph Panel -->
+          <div id="right-hero-cta" class="hero-cold-overlay">
+            <h3 class="hero-cold-title">OSCILLOSCOPE STANDBY · ZERO WEIGHTS LOADED</h3>
+            <p class="hero-cold-desc">Boot MEM-A (RelateDB WASM) to render deterministic multi-hop DAGs, evolution trees, and Egg Group bridges in 2D SVG (zero WebGL VRAM contention).</p>
+            <button type="button" class="btn btn-emerald hero-cta-btn" data-boot-eyes-cta>
+              [ BOOT EYES + RUN SAMPLE CHAIN ]
+            </button>
+          </div>
+
+          <div id="graph-active-area" class="scope-viewport-wrap" hidden>
+            <div class="scope-toolbar">
+              <span class="scope-intent-badge" id="scope-layout-badge">LAYOUT: breeding_plan · Horizontal DAG</span>
+              <div class="zoom-controls" role="group" aria-label="Graph viewport controls">
+                <button type="button" class="zoom-btn" id="btn-zoom-in" aria-label="Zoom in">[+]</button>
+                <button type="button" class="zoom-btn" id="btn-zoom-out" aria-label="Zoom out">[-]</button>
+                <button type="button" class="zoom-btn" id="btn-zoom-fit" aria-label="Fit graph to screen">[FIT]</button>
+                <button type="button" class="zoom-btn" id="btn-zoom-reset" aria-label="Reset pan and zoom">[RESET]</button>
+              </div>
+            </div>
+
+            <!-- Interactive Pan & Zoom SVG Stage -->
+            <div class="scope-svg-stage" id="scope-svg-stage">
+              <svg id="scope-svg" class="scope-svg" viewBox="0 0 640 220" role="img" aria-label="Interactive Gen 9 breeding graph">
+                <g id="scope-viewport-g"></g>
+              </svg>
+
+              <!-- Anchored Node Context Menu (Renders ONLY node.capabilities) -->
+              <div id="node-context-menu" class="node-context-menu" role="menu" aria-label="Node actions" hidden></div>
+            </div>
+
+            <!-- Empty [] State (Zero dynamic pruned edges in v1) -->
+            <div id="empty-state-box" class="empty-state-box" hidden>
+              <strong id="empty-reason-text"></strong>
+              <div id="empty-relax-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+            </div>
+
+            <!-- Multi-Path ResultCard[] Selector -->
+            <div id="result-cards-section">
+              <div class="result-cards-header">
+                <span id="result-cards-summary">Full in Eyes (3 ranked routes) · Top-1 (K=1) in Brain</span>
+                <span>Click route to highlight locally</span>
+              </div>
+              <div class="result-cards-row" id="result-cards-row" role="group" aria-label="Ranked breeding routes"></div>
+            </div>
+
+            <!-- Node Inspector Readout -->
+            <div id="node-inspector" class="node-inspector-bar" aria-live="polite">
+              NODE INSPECTOR: Click or press Enter on any node to open its capability menu.
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: GUIDED BREEDER (Zero-LLM Eyes Form + ARIA 1.2 Combobox) -->
+        <div id="panel-guided" class="tab-panel" role="tabpanel" aria-labelledby="tab-guided" hidden>
+          <form id="guided-form" class="guided-form" novalidate>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <span class="field-label" style="color:var(--color-warn-override);">ZERO-LLM EYES STRUCTURED FORM · SYNCED WITH BreederQueryIR</span>
+              <button type="button" class="slot-info-btn" style="min-height:34px;height:34px;" data-manual="guided-breeder" aria-label="Service Manual for Guided Breeder">i</button>
+            </div>
+
+            <div class="guided-grid">
+              <!-- Intent Selector -->
+              <div class="field-group">
+                <label for="gb-intent" class="field-label">Intent (visibleWhen / disabledWhen)</label>
+                <select id="gb-intent" class="field-control">
+                  <option value="breeding_plan">breeding_plan (Horizontal DAG)</option>
+                  <option value="evolution_path">evolution_path (Evolution Tree)</option>
+                  <option value="egg_bridge">egg_bridge (3-Column Tripartite)</option>
+                </select>
+              </div>
+
+              <!-- ARIA 1.2 Combobox: Target Species -->
+              <div class="field-group" id="fg-target">
+                <label for="cb-target-input" class="field-label">Target Pokémon (ARIA 1.2 Combobox)</label>
+                <input
+                  id="cb-target-input"
+                  type="text"
+                  class="field-control"
+                  role="combobox"
+                  aria-expanded="false"
+                  aria-autocomplete="list"
+                  aria-controls="cb-target-listbox"
+                  aria-activedescendant=""
+                  value="Squirtle"
+                  placeholder="Type Vulpix, Wooper, Indeedee, Squirtle..."
+                  autocomplete="off"
+                >
+                <ul id="cb-target-listbox" class="combobox-listbox" role="listbox" aria-label="Target Pokémon suggestions" hidden></ul>
+              </div>
+
+              <!-- Conditional: Move (breeding_plan) -->
+              <div class="field-group" id="fg-move">
+                <label for="gb-move" class="field-label">Target Egg Move / Trait</label>
+                <select id="gb-move" class="field-control">
+                  <option value="Dragon Dance">Dragon Dance (Egg Move)</option>
+                  <option value="Volt Tackle">Volt Tackle (Light Ball Exclusive)</option>
+                  <option value="Freeze-Dry">Freeze-Dry (Egg Move)</option>
+                  <option value="Hidden Ability">Hidden Ability (Species Check)</option>
+                </select>
+              </div>
+
+              <!-- Conditional: From Stage (evolution_path) -->
+              <div class="field-group" id="fg-evo-from" hidden>
+                <label for="gb-evo-from" class="field-label">From Stage (evolution_path)</label>
+                <select id="gb-evo-from" class="field-control">
+                  <option value="Scyther">Scyther -> Scizor / Kleavor</option>
+                  <option value="Squirtle">Squirtle -> Wartortle -> Blastoise</option>
+                </select>
+              </div>
+
+              <!-- Conditional: Egg Group A (egg_bridge) -->
+              <div class="field-group" id="fg-eg-a" hidden>
+                <label for="gb-eg-a" class="field-label">Egg Group A</label>
+                <select id="gb-eg-a" class="field-control">
+                  <option value="Monster">Monster</option>
+                  <option value="Dragon">Dragon</option>
+                  <option value="Field">Field</option>
+                </select>
+              </div>
+
+              <!-- Conditional: Egg Group B (egg_bridge) -->
+              <div class="field-group" id="fg-eg-b" hidden>
+                <label for="gb-eg-b" class="field-label">Egg Group B</label>
+                <select id="gb-eg-b" class="field-control">
+                  <option value="Water 1">Water 1</option>
+                  <option value="Dragon">Dragon</option>
+                  <option value="Field">Field</option>
+                </select>
+              </div>
+            </div>
+
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button type="submit" class="btn btn-emerald">[ Solve in Eyes (0 LLM) ]</button>
+              <button type="button" class="btn btn-slate" data-reset-overrides>[ Reset to Settings ]</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- TAB 3: CYPHER CONSOLE -->
+        <div id="panel-cypher" class="tab-panel" role="tabpanel" aria-labelledby="tab-cypher" hidden>
+          <div style="display:flex;flex-direction:column;gap:8px;">
+            <div class="quick-chips">
+              <button type="button" class="chip-btn" data-cypher-preset="egg-groups">Preset: Squirtle Egg Groups</button>
+              <button type="button" class="chip-btn" data-cypher-preset="donors">Preset: Dragon Dance Donors</button>
+              <button type="button" class="chip-btn" data-cypher-preset="write-guard">Test Write Guard (CREATE)</button>
+            </div>
+            <label for="cypher-editor" class="field-label">READ-ONLY CYPHER 25 CONSOLE (@relate/relate-wasm)</label>
+            <textarea id="cypher-editor" class="cypher-textarea" spellcheck="false">MATCH (p:Pokemon {slug: 'squirtle'})-[:IN_EGG_GROUP]->(eg:EggGroup)
+RETURN p.name AS Species, eg.name AS EggGroup, p.genderRate AS GenderRate;</textarea>
+            <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <button type="button" id="btn-run-cypher" class="btn btn-emerald">[ Run Read-Only ]</button>
+              <button type="button" class="btn btn-slate" data-manual="cypher-console">[ i ] Read-Only Guard</button>
+            </div>
+            <div id="cypher-error" class="cypher-error" role="alert" aria-live="assertive" hidden></div>
+            <div style="overflow-x:auto;">
+              <table class="data-table" aria-label="Cypher query result table">
+                <thead id="cypher-thead">
+                  <tr><th>Species</th><th>EggGroup</th><th>GenderRate</th></tr>
+                </thead>
+                <tbody id="cypher-tbody">
+                  <tr><td>Squirtle</td><td>Monster</td><td>1 (87.5% M / 12.5% F)</td></tr>
+                  <tr><td>Squirtle</td><td>Water 1</td><td>1 (87.5% M / 12.5% F)</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- COMPACT MACHINE SETTINGS BAR (Expands into Modal) -->
+        <div class="settings-bar" aria-label="Machine settings and active constraints">
+          <div class="settings-bar-head">
+            <h3 class="settings-bar-title">MACHINE SETTINGS &amp; ACTIVE CONSTRAINTS</h3>
+            <div style="display:flex;gap:6px;">
+              <button type="button" id="btn-reset-overrides-bar" class="btn btn-slate" style="min-height:34px;padding:4px 8px;" data-reset-overrides hidden>[ Reset to Settings ]</button>
+              <button type="button" class="slot-info-btn" style="min-height:34px;height:34px;" data-manual="machine-settings" aria-label="Explain SessionSettings versus Turn Overrides">i</button>
+            </div>
+          </div>
+          <div class="settings-pills" id="settings-pills"></div>
+          <button type="button" id="btn-open-settings" class="btn btn-amber" style="width:100%;">
+            [ Configure Settings ]
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ========================================================================
+       4. RICH FOOTER
+       ======================================================================== -->
+  <footer class="app-footer">
+    <div class="footer-inner">
+      <div class="telemetry-strip">
+        <span id="footer-telemetry">wllama v4.0 · Qwen3.5-0.8B Q4_K_M · @xyflow/react + dagre · RelateDB WASM · 0 Net during inference</span>
+        <span>COOP: same-origin · COEP: require-corp · Self-hosted Fonts</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/" target="_blank" rel="noopener noreferrer" class="pill-btn btn-cobalt">GitHub Repo</a>
+        <a href="https://devpost.com/" target="_blank" rel="noopener noreferrer" class="pill-btn btn-slate">Relate Hackathon</a>
+        <a href="https://relatedb.ai/" target="_blank" rel="noopener noreferrer" class="pill-btn btn-emerald">RelateDB</a>
+        <a href="https://pokeapi.co/" target="_blank" rel="noopener noreferrer" class="pill-btn btn-slate">PokéAPI</a>
+        <button type="button" class="pill-btn btn-amber" data-manual="licenses">Licenses (MIT / Apache 2.0)</button>
+      </div>
+      <p class="disclaimer-box">
+        Unofficial, non-commercial fan project built for educational and hackathon purposes. Pokémon and all related names and trademarks are the property of Nintendo, Creatures Inc., and GAME FREAK inc. This project is not affiliated with, endorsed by, or sponsored by Nintendo or The Pokémon Company. Structured game data is sourced from the community-maintained PokéAPI project.
+      </p>
+    </div>
+  </footer>
+
+  <!-- Non-blocking Toast (e.g. WebGPU -> WASM SIMD fallback) -->
+  <div class="toast-region" aria-live="polite">
+    <div id="toast-card" class="toast-card" hidden></div>
+  </div>
+
+  <!-- ========================================================================
+       5. FOCUS-TRAPPED MODALS (MACHINE SETTINGS · SERVICE MANUAL · DIAG LAB)
+       ======================================================================== -->
+  <!-- Modal A: Machine Settings (Persistent SessionSettings Defaults) -->
+  <div id="modal-settings" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title">
+      <div class="modal-header">
+        <h2 id="modal-settings-title" class="modal-title">MACHINE SETTINGS · SESSION DEFAULTS</h2>
+        <button type="button" class="modal-close-btn" data-close-modal aria-label="Close Machine Settings">X</button>
+      </div>
+      <div class="modal-body">
+        <div class="manual-box">
+          <h3>SessionSettings (localStorage) vs. ActiveQueryDraft</h3>
+          <p>Defaults saved here persist in <code>localStorage</code> and are <strong>never mutated</strong> by per-turn chat or Guided Breeder overrides.</p>
+        </div>
+
+        <div class="field-group">
+          <label for="set-max-hops" class="field-label">Max Hops (1–3 · Settings-only): <strong id="set-max-hops-val">3</strong></label>
+          <input id="set-max-hops" type="range" min="1" max="3" step="1" value="3" style="accent-color:#FACC15;min-height:36px;">
+        </div>
+
+        <div class="switch-row">
+          <div><strong>Allow Mirror Herb (Picnic 0-hop)</strong><div style="font-size:0.74rem;color:#CBD5E1;">Default OFF to showcase multi-hop Egg Group chains.</div></div>
+          <button type="button" class="switch-btn" role="switch" id="sw-mirror" aria-checked="false">OFF</button>
+        </div>
+        <div class="switch-row">
+          <div><strong>Allow Ditto Pairings</strong><div style="font-size:0.74rem;color:#CBD5E1;">Allows Ditto as a universal breeding partner (Ditto+Ditto always blocked).</div></div>
+          <button type="button" class="switch-btn" role="switch" id="sw-ditto" aria-checked="true">ON</button>
+        </div>
+        <div class="switch-row">
+          <div><strong>Forbid Trade Evolutions</strong><div style="font-size:0.74rem;color:#CBD5E1;">Blocks :EVOLVES_TO edges with requiresTrade = true.</div></div>
+          <button type="button" class="switch-btn" role="switch" id="sw-trade" aria-checked="false">OFF</button>
+        </div>
+        <div class="switch-row">
+          <div><strong>Forbid Evolution Items / Stones</strong><div style="font-size:0.74rem;color:#CBD5E1;">Blocks item/stone evolution requirements.</div></div>
+          <button type="button" class="switch-btn" role="switch" id="sw-items" aria-checked="false">OFF</button>
+        </div>
+
+        <div class="field-group">
+          <label for="set-brain-tier" class="field-label">CPU-B Checkpoint (Triggers OPFS Stale-Hash GC on Switch)</label>
+          <select id="set-brain-tier" class="field-control">
+            <option value="plus">Brain Plus · Fine-Tuned Q4_K_M</option>
+            <option value="silly">Silly Brain · Untuned Base Q4_K_M</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btn-settings-reset" class="btn btn-slate">Reset Defaults</button>
+        <button type="button" class="btn btn-slate" data-close-modal>Cancel</button>
+        <button type="button" id="btn-settings-save" class="btn btn-amber">Save SessionSettings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal B: Service Manual / Technical Inspector (Dynamic) -->
+  <div id="modal-manual" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-manual-title">
+      <div class="modal-header">
+        <h2 id="modal-manual-title" class="modal-title">SERVICE MANUAL</h2>
+        <button type="button" class="modal-close-btn" data-close-modal aria-label="Close Service Manual">X</button>
+      </div>
+      <div class="modal-body" id="modal-manual-body"></div>
+      <div class="modal-footer" id="modal-manual-footer"></div>
+    </div>
+  </div>
+
+  <!-- Modal C: Diag / State Lab (Preview all INFRA-WASM & Phase 3 states live) -->
+  <div id="modal-diag" class="modal-backdrop" hidden>
+    <div class="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-diag-title">
+      <div class="modal-header">
+        <h2 id="modal-diag-title" class="modal-title">DIAG / STATE LAB · INFRA-WASM PREVIEW</h2>
+        <button type="button" class="modal-close-btn" data-close-modal aria-label="Close Diag State Lab">X</button>
+      </div>
+      <div class="modal-body">
+        <div class="manual-box">
+          <h3>Live Runtime State Simulator</h3>
+          <p>Use these presets to inspect every INFRA-WASM banner, recovery modal, Mobile Guard, and Phase 3 feature-flag state directly in the mockup.</p>
+        </div>
+        <div class="diag-grid">
+          <button type="button" class="btn btn-emerald" data-diag-state="healthy">Healthy (Desktop FULL · OPFS)</button>
+          <button type="button" class="btn btn-cyan" data-diag-state="cold-landing">Cold Landing (1-Click Hero CTA)</button>
+          <button type="button" class="btn btn-amber" data-diag-state="webview">In-App WebView (Copy URL)</button>
+          <button type="button" class="btn btn-amber" data-diag-state="iframe">Iframe Single-Thread (Full Tab)</button>
+          <button type="button" class="btn btn-amber" data-diag-state="multi-tab">Multi-Tab Lock (Ephemeral RAM)</button>
+          <button type="button" class="btn btn-cobalt" data-diag-state="ios-safeguard">iOS SAFE_GUARD (+ Read Aloud)</button>
+          <button type="button" class="btn btn-stop" data-diag-state="crash-sentinel">Crash-Sentinel (Post-Jetsam)</button>
+          <button type="button" class="btn btn-stop" data-diag-state="r2-unreachable">R2_UNREACHABLE (Eyes Fallback)</button>
+          <button type="button" class="btn btn-stop" data-diag-state="contract-mismatch">CONTRACT_VERSION_MISMATCH</button>
+          <button type="button" class="btn btn-slate" data-diag-state="webgpu-fallback">WebGPU Fallback Toast (SIMD)</button>
+          <button type="button" class="btn btn-slate" data-diag-state="phase3-standby">Toggle Phase 3 Standby Flag</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-amber" data-close-modal>Close Lab</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* ======================================================================
+         1. GEN 9 SAMPLE CATALOG (Regional & Dimorphism Disambiguation)
+         ====================================================================== */
+      const CATALOG = [
+        { id: "squirtle", label: "Squirtle", tag: "Water 1 / Monster" },
+        { id: "vulpix", label: "Vulpix", tag: "Fire · Field" },
+        { id: "vulpix-alola", label: "Vulpix (Alola)", tag: "Ice · Field · Everstone" },
+        { id: "wooper", label: "Wooper", tag: "Water/Ground · Water 1" },
+        { id: "wooper-paldea", label: "Wooper (Paldea)", tag: "Poison/Ground · Field" },
+        { id: "indeedee-m", label: "Indeedee (Male)", tag: "Psychic/Normal · Fairy" },
+        { id: "indeedee-f", label: "Indeedee (Female)", tag: "Psychic/Normal · Fairy" },
+        { id: "horsea", label: "Horsea", tag: "Water 1 / Dragon" },
+        { id: "seadra", label: "Seadra", tag: "Water 1 / Dragon" },
+        { id: "totodile", label: "Totodile", tag: "Monster / Water 1" },
+        { id: "ditto", label: "Ditto", tag: "Ditto Group (No Ditto+Ditto)" },
+        { id: "pichu", label: "Pichu", tag: "Baby · Undiscovered" },
+        { id: "gengar", label: "Gengar", tag: "Amorphous · No HA" },
+        { id: "scyther", label: "Scyther", tag: "Bug · Split Evo" },
+        { id: "kleavor", label: "Kleavor", tag: "Bug · Black Augurite" },
+        { id: "scizor", label: "Scizor", tag: "Bug · Trade + Metal Coat" },
+        { id: "ursaluna-bloodmoon", label: "Ursaluna-Bloodmoon", tag: "Non-Breedable (canBreed=false)" }
+      ];
+
+      /* ======================================================================
+         2. APPLICATION STATE
+         ====================================================================== */
+      const DEFAULT_SETTINGS = {
+        maxHops: 3,
+        allowMirrorHerb: false,
+        allowDitto: true,
+        forbidTrade: false,
+        forbidEvoItems: false,
+        brainTier: "plus" // "plus" | "silly"
+      };
+
+      const state = {
+        settings: { ...DEFAULT_SETTINGS },
+        draft: {
+          intent: "breeding_plan",
+          target: "Squirtle",
+          move: "Dragon Dance",
+          allowMirrorHerb: false,
+          allowDitto: true,
+          forbidTrade: false,
+          forbidEvoItems: false,
+          excluded: []
+        },
+        modules: {
+          "mem-a": false, // Starts EJECTED for 1-Click Hero CTA
+          "cpu-b": false, // Strictly lazy
+          "out-c": false,
+          "in-d": false
+        },
+        // CPU-B 533 MB resumable download state
+        cpuDownload: {
+          active: false,
+          bytesMB: 0,
+          totalMB: 533,
+          stage: "idle",
+          timer: null
+        },
+        // INFRA-WASM / Phase 3 runtime flags
+        runtime: {
+          deviceTier: "FULL",       // "FULL" | "SAFE_GUARD"
+          storageMode: "OPFS",      // "OPFS" | "RAM"
+          bannerKind: null,
+          crashSentinel: false,
+          phase3Standby: false,
+          sttConsented: false,
+          sttListening: false,
+          brainBusy: false
+        },
+        // Oscilloscope viewport pan/zoom
+        view: { x: 0, y: 0, scale: 1, dragging: false, startX: 0, startY: 0 },
+        currentScene: null,
+        selectedPathIdx: 0,
+        activeModal: null,
+        lastFocused: null,
+        inferTimer: null
+      };
+
+      /* ======================================================================
+         3. DETERMINISTIC SCENES (3 Intent Layouts + Empty [] + Abstain)
+         ====================================================================== */
+      const SCENES = {
+        "breeding-multihop": {
+          kind: "solved",
+          intent: "breeding_plan",
+          layoutLabel: "LAYOUT: breeding_plan · Horizontal DAG (@xyflow/react + dagre)",
+          userPrompt: "Pass Dragon Dance to Squirtle, no trade evolutions.",
+          draftPatch: { intent: "breeding_plan", target: "Squirtle", move: "Dragon Dance", forbidTrade: true, allowMirrorHerb: false },
+          dsl: "intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance\nforbid_trade: true",
+          cypher: "MATCH (d:Pokemon)-[:LEARNS_MOVE {name:'Dragon Dance'}]->(m:Move), (d)-[:IN_EGG_GROUP]->(eg:EggGroup)<-[:IN_EGG_GROUP]-(t:Pokemon {slug:'squirtle'}) WHERE NOT EXISTS { (d)-[:EVOLVES_TO {requiresTrade:true}]->() } RETURN d, eg, t LIMIT 25",
+          aiPlus: "Top-1 Route (2 hops, no trades): Breed a male Horsea (Water 1 / Dragon, learns Dragon Dance at Lv. 45) with a female Squirtle (Water 1 / Monster). Showing Top-1 (K=1) in Brain; inspect all 3 ranked routes in Eyes.",
+          aiSilly: "[UNTUNED BASE] Teach Squirtle TM084 Dragon Dance directly or trade a Charizard. (Hallucinated TM — switch to Brain Plus for RelateDB-grounded chains.)",
+          timings: "Task A (GBNF): 310ms · RelateDB: 12ms · Task B (K=1): 620ms · 0 Net",
+          paths: [
+            {
+              id: "p1",
+              title: "Route #1 · Horsea -> Seadra -> Squirtle [Top-1]",
+              nodes: [
+                { id: "n1", x: 90, y: 105, code: "D", label: "Horsea", sub: "Water 1 / Dragon", meta: "Donor · Learns Dragon Dance (Lv. 45)", capabilities: ["inspect", "exclude-pokemon", "set-as-target"] },
+                { id: "n2", x: 260, y: 105, code: "EG", label: "Water 1", sub: "Egg Group", meta: "Shared Egg Group connecting Horsea & Squirtle", capabilities: ["inspect"] },
+                { id: "n3", x: 430, y: 105, code: "B", label: "Seadra", sub: "Bridge (Lv. 32)", meta: "No-Trade Stage · Water 1 / Dragon", capabilities: ["inspect", "exclude-pokemon"] },
+                { id: "n4", x: 565, y: 105, code: "T", label: "Squirtle", sub: "Target + Move", meta: "Target Offspring · Egg Move: Dragon Dance", capabilities: ["inspect"] }
+              ],
+              edges: [
+                { from: 0, to: 1, label: "IN_EGG_GROUP" },
+                { from: 1, to: 2, label: "Lv. 32" },
+                { from: 2, to: 3, label: "Egg Move" }
+              ]
+            },
+            {
+              id: "p2",
+              title: "Route #2 · Totodile -> Squirtle (1 hop)",
+              nodes: [
+                { id: "n1", x: 130, y: 105, code: "D", label: "Totodile", sub: "Monster / Water 1", meta: "Donor · Learns Dragon Dance (Egg)", capabilities: ["inspect", "exclude-pokemon", "set-as-target"] },
+                { id: "n2", x: 320, y: 105, code: "EG", label: "Monster", sub: "Egg Group", meta: "Shared Monster Egg Group", capabilities: ["inspect"] },
+                { id: "n3", x: 510, y: 105, code: "T", label: "Squirtle", sub: "Target + Move", meta: "Target Offspring · Egg Move: Dragon Dance", capabilities: ["inspect"] }
+              ],
+              edges: [
+                { from: 0, to: 1, label: "IN_EGG_GROUP" },
+                { from: 1, to: 2, label: "Direct Pair" }
+              ]
+            },
+            {
+              id: "p3",
+              title: "Route #3 · Axew -> Monster -> Squirtle",
+              nodes: [
+                { id: "n1", x: 130, y: 105, code: "D", label: "Axew", sub: "Monster / Dragon", meta: "Donor · Learns Dragon Dance (Lv. 33)", capabilities: ["inspect", "exclude-pokemon", "set-as-target"] },
+                { id: "n2", x: 320, y: 105, code: "EG", label: "Monster", sub: "Egg Group", meta: "Shared Monster Egg Group", capabilities: ["inspect"] },
+                { id: "n3", x: 510, y: 105, code: "T", label: "Squirtle", sub: "Target + Move", meta: "Target Offspring · Egg Move: Dragon Dance", capabilities: ["inspect"] }
+              ],
+              edges: [
+                { from: 0, to: 1, label: "Lv. 33" },
+                { from: 1, to: 2, label: "Egg Move" }
+              ]
+            }
+          ]
+        },
+        "mirror-herb": {
+          kind: "solved",
+          intent: "breeding_plan",
+          layoutLabel: "LAYOUT: breeding_plan · 0-Hop Picnic Mirror Herb",
+          userPrompt: "Pass Dragon Dance to Squirtle with Mirror Herb.",
+          draftPatch: { intent: "breeding_plan", target: "Squirtle", move: "Dragon Dance", allowMirrorHerb: true, forbidTrade: false },
+          dsl: "intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance\nallow_mirror_herb: true",
+          cypher: "MATCH (t:Pokemon {slug:'squirtle'})-[r:LEARNS_MOVE {mirrorHerbTransferable:true}]->(m:Move {name:'Dragon Dance'}) RETURN t, r, m LIMIT 5",
+          aiPlus: "Top-1 Route (0 hops · Picnic Mirror Herb): Give Squirtle a Mirror Herb with 1 empty move slot and start a Picnic alongside any Pokémon knowing Dragon Dance. No Egg Group match required.",
+          aiSilly: "[UNTUNED BASE] Mirror Herb only copies battle stat boosts, not Egg Moves.",
+          timings: "Task A (GBNF): 270ms · RelateDB: 8ms · Task B (K=1): 490ms · 0 Net",
+          paths: [
+            {
+              id: "mh1",
+              title: "Route #1 · 0-Hop Picnic Mirror Herb [Top-1]",
+              nodes: [
+                { id: "n1", x: 180, y: 105, code: "D", label: "Any Donor", sub: "Knows Dragon Dance", meta: "Any species knowing Dragon Dance in Picnic", capabilities: ["inspect"] },
+                { id: "n2", x: 460, y: 105, code: "T", label: "Squirtle", sub: "Holding Mirror Herb", meta: "Target · 1 Empty Move Slot · 0 Hops", capabilities: ["inspect"] }
+              ],
+              edges: [{ from: 0, to: 1, label: "Mirror Herb (0-Hop)" }]
+            }
+          ]
+        },
+        "empty-volt-tackle": {
+          kind: "empty",
+          intent: "breeding_plan",
+          layoutLabel: "LAYOUT: empty [] · Zero Silent Constraint Relaxation",
+          userPrompt: "Breed Volt Tackle onto Pichu using Mirror Herb.",
+          draftPatch: { intent: "breeding_plan", target: "Pichu", move: "Volt Tackle", allowMirrorHerb: true, forbidTrade: true, forbidEvoItems: true },
+          dsl: "intent: breeding_plan\ntarget: Pichu\nmove: Volt Tackle\nallow_mirror_herb: true",
+          cypher: "MATCH (t:Pokemon {slug:'pichu'})-[r:LEARNS_MOVE {mirrorHerbTransferable:true}]->(m:Move {name:'Volt Tackle'}) RETURN t, r, m",
+          emptyReason: "Volt Tackle is a Light Ball-exclusive move for Pichu (mirrorHerbTransferable = false). Solver returned [] with zero silent constraint relaxation.",
+          aiPlus: "No valid route found (0 solutions). Volt Tackle cannot be transferred via Mirror Herb in Gen 9 — it requires breeding Pikachu/Raichu holding a Light Ball. Click a constraint chip in Eyes to relax manually.",
+          aiSilly: "[UNTUNED BASE] Put a Mirror Herb on Pichu in a Picnic with Pikachu to copy Volt Tackle!",
+          timings: "Task A (GBNF): 290ms · RelateDB: 9ms · Task B (K=0): 440ms · 0 Net",
+          paths: []
+        },
+        "abstain-ev": {
+          kind: "abstained",
+          intent: "abstain",
+          layoutLabel: "LAYOUT: abstain · Static Refusal Pool Short-Circuit",
+          userPrompt: "Best EV spread and damage calc for Garchomp?",
+          draftPatch: {},
+          dsl: "intent: abstain\nreason: battle_stats",
+          cypher: "// ABSTAIN SHORT-CIRCUIT: Zero Cypher executed against RelateDB",
+          aiPlus: "[STATIC REFUSAL POOL · reason: battle_stats] PokéBreeder covers Generation 9 breeding chains, Egg Groups, evolution paths, abilities, and natures. Competitive EV spreads and damage calculations are outside my offline graph scope.",
+          aiSilly: "[STATIC REFUSAL POOL · reason: battle_stats] Out of scope: bypassed deterministically before RelateDB.",
+          timings: "Task A (GBNF): 230ms · RelateDB: 0ms (Skipped) · Task B: 0ms (Static Pool)",
+          paths: []
+        },
+        "evolution-tree": {
+          kind: "solved",
+          intent: "evolution_path",
+          layoutLabel: "LAYOUT: evolution_path · Horizontal Tree (From -> Stages -> To)",
+          userPrompt: "Guided Eyes: Evolution path from Scyther (Split Tree).",
+          draftPatch: { intent: "evolution_path", target: "Scizor" },
+          dsl: "intent: evolution_path\nfrom: Scyther",
+          cypher: "MATCH p=(a:Pokemon {slug:'scyther'})-[:EVOLVES_TO*1..2]->(b:Pokemon) RETURN p",
+          aiPlus: "Guided Eyes (Zero-LLM): Scyther branches into Kleavor (Black Augurite, no trade) or Scizor (Trade + Metal Coat).",
+          aiSilly: "Guided Eyes (Zero-LLM): Evolution tree resolved directly in RelateDB WASM.",
+          timings: "Zero-LLM Guided Eyes · RelateDB: 7ms · 0 Net",
+          paths: [
+            {
+              id: "evo1",
+              title: "Branch #1 · Scyther -> Kleavor (No Trade)",
+              nodes: [
+                { id: "e1", x: 140, y: 110, code: "S", label: "Scyther", sub: "Base Stage", meta: "Bug/Flying · Split Evolution", capabilities: ["inspect", "set-as-target"] },
+                { id: "e2", x: 470, y: 62, code: "T1", label: "Kleavor", sub: "No Trade", meta: "Requires Black Augurite (requiresTrade=false)", capabilities: ["inspect", "set-as-target"] },
+                { id: "e3", x: 470, y: 158, code: "T2", label: "Scizor", sub: "Trade Evo", meta: "Requires Trade + Metal Coat (requiresTrade=true)", capabilities: ["inspect", "exclude-pokemon"] }
+              ],
+              edges: [
+                { from: 0, to: 1, label: "Black Augurite" },
+                { from: 0, to: 2, label: "Trade + Metal Coat", alt: true }
+              ]
+            }
+          ]
+        },
+        "egg-bridge": {
+          kind: "solved",
+          intent: "egg_bridge",
+          layoutLabel: "LAYOUT: egg_bridge · 3-Column Tripartite (Group A | Bridges | Group B)",
+          userPrompt: "Guided Eyes: Egg Group Bridge (Monster <-> Water 1).",
+          draftPatch: { intent: "egg_bridge" },
+          dsl: "intent: egg_bridge\ngroup_a: Monster\ngroup_b: Water 1",
+          cypher: "MATCH (a:EggGroup {name:'Monster'})<-[:IN_EGG_GROUP]-(p:Pokemon)-[:IN_EGG_GROUP]->(b:EggGroup {name:'Water 1'}) RETURN p LIMIT 10",
+          aiPlus: "Guided Eyes (Zero-LLM): Top ranked bridges between Monster and Water 1 ordered by Evolutionary Friction: Squirtle, Totodile, Slowpoke.",
+          aiSilly: "Guided Eyes (Zero-LLM): Tripartite bridge resolved directly in RelateDB WASM.",
+          timings: "Zero-LLM Guided Eyes · RelateDB: 10ms · 0 Net",
+          paths: [
+            {
+              id: "eb1",
+              title: "Tripartite View · 3 Ranked Bridges",
+              nodes: [
+                { id: "gA", x: 110, y: 110, code: "A", label: "Monster", sub: "Egg Group A", meta: "Source Egg Group", capabilities: ["inspect"] },
+                { id: "b1", x: 320, y: 50, code: "#1", label: "Squirtle", sub: "Friction: 1.0", meta: "Bridge #1 · Monster / Water 1", capabilities: ["inspect", "set-as-target", "exclude-pokemon"] },
+                { id: "b2", x: 320, y: 110, code: "#2", label: "Totodile", sub: "Friction: 1.0", meta: "Bridge #2 · Monster / Water 1", capabilities: ["inspect", "set-as-target", "exclude-pokemon"] },
+                { id: "b3", x: 320, y: 170, code: "#3", label: "Slowpoke", sub: "Friction: 1.2", meta: "Bridge #3 · Monster / Water 1", capabilities: ["inspect", "exclude-pokemon"] },
+                { id: "gB", x: 530, y: 110, code: "B", label: "Water 1", sub: "Egg Group B", meta: "Target Egg Group", capabilities: ["inspect"] }
+              ],
+              edges: [
+                { from: 0, to: 1, label: "" }, { from: 1, to: 4, label: "" },
+                { from: 0, to: 2, label: "", alt: true }, { from: 2, to: 4, label: "", alt: true },
+                { from: 0, to: 3, label: "", alt: true }, { from: 3, to: 4, label: "", alt: true }
+              ]
+            }
+          ]
+        }
+      };
+
+      /* ======================================================================
+         4. PROCEDURAL WEB AUDIO EARCONS & TTS (OUT-C)
+         ====================================================================== */
+      function playEarcon(freq = 660, dur = 0.08) {
+        if (!state.modules["out-c"]) return;
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          const ctx = new AC();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "triangle";
+          osc.frequency.setValueAtTime(freq, ctx.currentTime);
+          gain.gain.setValueAtTime(0.06, ctx.currentTime);
+          gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + dur);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + dur);
+        } catch (_) {}
+      }
+
+      function speakText(text, forceManual = false) {
+        if (!("speechSynthesis" in window)) return;
+        if (!forceManual && (!state.modules["out-c"] || state.runtime.deviceTier === "SAFE_GUARD")) return;
+        try {
+          window.speechSynthesis.cancel();
+          const clean = text.replace(/\[.*?\]/g, "").slice(0, 180);
+          const u = new SpeechSynthesisUtterance(clean);
+          u.lang = "en-US";
+          u.onstart = () => { document.getElementById("btn-stop-voice").hidden = false; };
+          u.onend = () => { document.getElementById("btn-stop-voice").hidden = true; };
+          window.speechSynthesis.speak(u);
+        } catch (_) {}
+      }
+
+      function showToast(msg) {
+        const el = document.getElementById("toast-card");
+        el.textContent = msg;
+        el.hidden = false;
+        setTimeout(() => { el.hidden = true; }, 4500);
+      }
+
+      /* ======================================================================
+         5. RENDERING: SCENE, OSCILLOSCOPE SVG, PAN/ZOOM & NODE CONTEXT MENU
+         ====================================================================== */
+      function loadScene(key) {
+        const sc = SCENES[key] || SCENES["breeding-multihop"];
+        state.currentScene = sc;
+        state.selectedPathIdx = 0;
+
+        // Apply per-turn draft overrides WITHOUT mutating SessionSettings
+        state.draft = {
+          ...state.draft,
+          allowMirrorHerb: state.settings.allowMirrorHerb,
+          allowDitto: state.settings.allowDitto,
+          forbidTrade: state.settings.forbidTrade,
+          forbidEvoItems: state.settings.forbidEvoItems,
+          ...(sc.draftPatch || {})
+        };
+
+        // Ensure Hero CTAs are hidden once Eyes is active
+        document.getElementById("left-hero-cta").hidden = true;
+        document.getElementById("right-hero-cta").hidden = true;
+        document.getElementById("crt-turn-content").hidden = false;
+        document.getElementById("graph-active-area").hidden = false;
+
+        // Update CRT Header Pills
+        const metaRow = document.getElementById("crt-meta-row");
+        metaRow.innerHTML = "";
+        const addPill = (txt, cls = "") => {
+          const s = document.createElement("span");
+          s.className = "trace-pill " + cls;
+          s.textContent = txt;
+          metaRow.appendChild(s);
+        };
+        addPill("INTENT: " + sc.intent, sc.kind === "abstained" ? "is-abstain" : "");
+        addPill(state.modules["cpu-b"] ? "BRAIN: " + (state.settings.brainTier === "plus" ? "PLUS" : "SILLY") : "EYES-ONLY (0 LLM)");
+        if (state.draft.forbidTrade !== state.settings.forbidTrade) addPill("TURN OVERRIDE: forbidTrade", "is-override");
+        if (state.draft.allowMirrorHerb !== state.settings.allowMirrorHerb) addPill("TURN OVERRIDE: allowMirrorHerb", "is-override");
+
+        // Update CRT Text
+        document.getElementById("crt-user-text").textContent = sc.userPrompt;
+        const isPlus = state.settings.brainTier === "plus";
+        document.getElementById("crt-ai-label").textContent = state.modules["cpu-b"]
+          ? `LOCAL AI [${isPlus ? "Brain Plus · Q4_K_M" : "Silly Brain · Untuned"}] (100% Offline):`
+          : "GUIDED EYES SOLVER (RelateDB WASM · Zero-LLM):";
+        const reply = isPlus ? sc.aiPlus : sc.aiSilly;
+        document.getElementById("crt-ai-text").textContent = reply;
+        document.getElementById("crt-trace-code").textContent = `DSL:    ${sc.dsl}\nCYPHER: ${sc.cypher}`;
+        document.getElementById("crt-timings").textContent = sc.timings;
+
+        // iOS SAFE_GUARD explicit Read Aloud button
+        document.getElementById("btn-read-aloud").hidden = state.runtime.deviceTier !== "SAFE_GUARD";
+
+        renderOscilloscope();
+        syncSettingsBar();
+        speakText(reply, false);
+      }
+
+      function applySvgTransform() {
+        const g = document.getElementById("scope-viewport-g");
+        g.setAttribute("transform", `translate(${state.view.x}, ${state.view.y}) scale(${state.view.scale})`);
+      }
+
+      function renderOscilloscope() {
+        const sc = state.currentScene;
+        if (!sc) return;
+
+        document.getElementById("scope-layout-badge").textContent = sc.layoutLabel;
+        const g = document.getElementById("scope-viewport-g");
+        const emptyBox = document.getElementById("empty-state-box");
+        const cardsSec = document.getElementById("result-cards-section");
+        const cardsRow = document.getElementById("result-cards-row");
+        const ctxMenu = document.getElementById("node-context-menu");
+        ctxMenu.hidden = true;
+        g.innerHTML = "";
+        cardsRow.innerHTML = "";
+
+        if (sc.kind === "empty") {
+          emptyBox.hidden = false;
+          cardsSec.hidden = true;
+          document.getElementById("empty-reason-text").textContent = "EMPTY RESULT ([]): " + sc.emptyReason;
+          const chips = document.getElementById("empty-relax-chips");
+          chips.innerHTML = "";
+          const relaxActions = [
+            { label: "[× Disable Mirror Herb]", fn: () => { state.draft.allowMirrorHerb = false; loadScene("breeding-multihop"); } },
+            { label: "[× No Trade]", fn: () => { state.draft.forbidTrade = false; loadScene("breeding-multihop"); } },
+            { label: "[× No Evo Items]", fn: () => { state.draft.forbidEvoItems = false; loadScene("breeding-multihop"); } }
+          ];
+          relaxActions.forEach((a) => {
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "btn btn-amber";
+            b.textContent = a.label;
+            b.addEventListener("click", a.fn);
+            chips.appendChild(b);
+          });
+
+          g.innerHTML = `
+            <g class="graph-node" tabindex="0" role="button" aria-label="Target Pichu: 0 solutions">
+              <circle class="node-shape" cx="320" cy="110" r="36" fill="#1E1605" stroke="#FACC15" stroke-width="3" stroke-dasharray="6 4"></circle>
+              <text x="320" y="106" text-anchor="middle" fill="#FACC15" font-family="monospace" font-size="14" font-weight="bold">Pichu</text>
+              <text x="320" y="124" text-anchor="middle" fill="#FEF3C7" font-family="monospace" font-size="11">0 ROUTES</text>
+            </g>`;
+          document.getElementById("node-inspector").textContent = "EMPTY []: Click any active constraint chip above to relax manually and re-solve in Eyes.";
+          return;
+        }
+
+        emptyBox.hidden = true;
+
+        if (sc.kind === "abstained" || !sc.paths.length) {
+          cardsSec.hidden = true;
+          g.innerHTML = `
+            <rect x="140" y="65" width="360" height="90" rx="10" fill="#1E1B4B" stroke="#818CF8" stroke-width="2.5"></rect>
+            <text x="320" y="104" text-anchor="middle" fill="#E0E7FF" font-family="monospace" font-size="14" font-weight="bold">ABSTAIN SHORT-CIRCUIT</text>
+            <text x="320" y="126" text-anchor="middle" fill="#C7D2FE" font-family="monospace" font-size="11">Zero RelateDB Queries Executed</text>`;
+          document.getElementById("node-inspector").textContent = "ABSTAIN: Out-of-scope query handled deterministically by static refusal pool.";
+          return;
+        }
+
+        // Render Multi-Path ResultCard[] Selector
+        cardsSec.hidden = false;
+        document.getElementById("result-cards-summary").textContent =
+          `Full in Eyes (${sc.paths.length} ranked route${sc.paths.length > 1 ? "s" : ""}) · Top-1 (K=1) in Brain`;
+        sc.paths.forEach((p, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "result-card-btn";
+          btn.textContent = p.title;
+          btn.setAttribute("aria-pressed", String(idx === state.selectedPathIdx));
+          btn.addEventListener("click", () => {
+            state.selectedPathIdx = idx;
+            renderOscilloscope();
+          });
+          cardsRow.appendChild(btn);
+        });
+
+        const path = sc.paths[state.selectedPathIdx] || sc.paths[0];
+
+        // Draw Edges
+        path.edges.forEach((e) => {
+          const n1 = path.nodes[e.from];
+          const n2 = path.nodes[e.to];
+          const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+          line.setAttribute("x1", String(n1.x));
+          line.setAttribute("y1", String(n1.y));
+          line.setAttribute("x2", String(n2.x));
+          line.setAttribute("y2", String(n2.y));
+          line.setAttribute("stroke", "#4ADE80");
+          line.setAttribute("stroke-width", e.alt ? "1.8" : "2.8");
+          line.setAttribute("opacity", e.alt ? "0.3" : "1");
+          g.appendChild(line);
+
+          if (e.label) {
+            const mx = (n1.x + n2.x) / 2;
+            const my = (n1.y + n2.y) / 2 - 10;
+            const txt = document.createElementNS("http://www.w3.org/2000/svg", "text");
+            txt.setAttribute("x", String(mx));
+            txt.setAttribute("y", String(my));
+            txt.setAttribute("text-anchor", "middle");
+            txt.setAttribute("fill", "#86EFAC");
+            txt.setAttribute("opacity", e.alt ? "0.45" : "1");
+            txt.setAttribute("font-family", "monospace");
+            txt.setAttribute("font-size", "10.5");
+            txt.textContent = e.label;
+            g.appendChild(txt);
+          }
+        });
+
+        // Draw Interactive Nodes (>= 44x44px hit target)
+        path.nodes.forEach((n) => {
+          const ng = document.createElementNS("http://www.w3.org/2000/svg", "g");
+          ng.setAttribute("class", "graph-node");
+          ng.setAttribute("tabindex", "0");
+          ng.setAttribute("role", "button");
+          ng.setAttribute("aria-label", `${n.label} (${n.sub}). Press Enter for node actions.`);
+
+          const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+          circle.setAttribute("class", "node-shape");
+          circle.setAttribute("cx", String(n.x));
+          circle.setAttribute("cy", String(n.y));
+          circle.setAttribute("r", "26");
+          circle.setAttribute("fill", "#064E3B");
+          circle.setAttribute("stroke", "#4ADE80");
+          circle.setAttribute("stroke-width", "2.5");
+          ng.appendChild(circle);
+
+          const code = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          code.setAttribute("x", String(n.x));
+          code.setAttribute("y", String(n.y + 5));
+          code.setAttribute("text-anchor", "middle");
+          code.setAttribute("fill", "#F1F5F9");
+          code.setAttribute("font-family", "monospace");
+          code.setAttribute("font-size", "13");
+          code.setAttribute("font-weight", "bold");
+          code.textContent = n.code;
+          ng.appendChild(code);
+
+          const lbl = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          lbl.setAttribute("x", String(n.x));
+          lbl.setAttribute("y", String(n.y + 42));
+          lbl.setAttribute("text-anchor", "middle");
+          lbl.setAttribute("fill", "#FACC15");
+          lbl.setAttribute("font-family", "monospace");
+          lbl.setAttribute("font-size", "12");
+          lbl.setAttribute("font-weight", "bold");
+          lbl.textContent = n.label;
+          ng.appendChild(lbl);
+
+          const sub = document.createElementNS("http://www.w3.org/2000/svg", "text");
+          sub.setAttribute("x", String(n.x));
+          sub.setAttribute("y", String(n.y + 56));
+          sub.setAttribute("text-anchor", "middle");
+          sub.setAttribute("fill", "#86EFAC");
+          sub.setAttribute("font-family", "monospace");
+          sub.setAttribute("font-size", "10");
+          sub.textContent = n.sub;
+          ng.appendChild(sub);
+
+          const openMenu = (ev) => {
+            ev.stopPropagation();
+            openNodeContextMenu(n);
+          };
+          ng.addEventListener("click", openMenu);
+          ng.addEventListener("keydown", (e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openNodeContextMenu(n);
+            }
+          });
+          g.appendChild(ng);
+        });
+
+        applySvgTransform();
+      }
+
+      function openNodeContextMenu(node) {
+        const menu = document.getElementById("node-context-menu");
+        menu.innerHTML = `<div class="ctx-menu-title">${node.label} · Capabilities</div>`;
+        const labels = {
+          "inspect": "Inspect Gen 9 Metadata",
+          "set-as-target": "Set as Target (Re-solve)",
+          "exclude-pokemon": "Exclude Pokémon (Re-solve)",
+          "include-pokemon": "Include Pokémon"
+        };
+
+        node.capabilities.forEach((cap) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ctx-menu-btn";
+          btn.setAttribute("role", "menuitem");
+          btn.textContent = labels[cap] || cap;
+          btn.addEventListener("click", () => {
+            menu.hidden = true;
+            if (cap === "inspect") {
+              document.getElementById("node-inspector").textContent = `INSPECT [${node.label}]: ${node.meta}`;
+            } else if (cap === "set-as-target") {
+              state.draft.target = node.label;
+              document.getElementById("cb-target-input").value = node.label;
+              showToast(`GraphAction: SET_TARGET(${node.label}) -> Re-solved in Eyes`);
+              loadScene(node.label === "Scyther" ? "evolution-tree" : "breeding-multihop");
+            } else if (cap === "exclude-pokemon") {
+              state.draft.excluded.push(node.label);
+              showToast(`GraphAction: EXCLUDE_POKEMON(${node.label}) -> Switched to next ranked route`);
+              if (state.currentScene.paths.length > 1) {
+                state.selectedPathIdx = (state.selectedPathIdx + 1) % state.currentScene.paths.length;
+                renderOscilloscope();
+              }
+            }
+          });
+          menu.appendChild(btn);
+        });
+
+        menu.style.left = Math.min(Math.max(node.x - 40, 12), 420) + "px";
+        menu.style.top = Math.min(Math.max(node.y - 20, 12), 110) + "px";
+        menu.hidden = false;
+        const firstBtn = menu.querySelector("button");
+        if (firstBtn) firstBtn.focus();
+      }
+
+      /* ======================================================================
+         6. SVG PAN & ZOOM CONTROLS
+         ====================================================================== */
+      const svgStage = document.getElementById("scope-svg-stage");
+      svgStage.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".graph-node") || e.target.closest(".node-context-menu")) return;
+        document.getElementById("node-context-menu").hidden = true;
+        state.view.dragging = true;
+        state.view.startX = e.clientX - state.view.x;
+        state.view.startY = e.clientY - state.view.y;
+      });
+      window.addEventListener("pointermove", (e) => {
+        if (!state.view.dragging) return;
+        state.view.x = e.clientX - state.view.startX;
+        state.view.y = e.clientY - state.view.startY;
+        applySvgTransform();
+      });
+      window.addEventListener("pointerup", () => { state.view.dragging = false; });
+
+      document.getElementById("btn-zoom-in").addEventListener("click", () => {
+        state.view.scale = Math.min(2.0, +(state.view.scale + 0.2).toFixed(2));
+        applySvgTransform();
+      });
+      document.getElementById("btn-zoom-out").addEventListener("click", () => {
+        state.view.scale = Math.max(0.6, +(state.view.scale - 0.2).toFixed(2));
+        applySvgTransform();
+      });
+      document.getElementById("btn-zoom-fit").addEventListener("click", () => {
+        state.view = { ...state.view, x: 0, y: 0, scale: 1 };
+        applySvgTransform();
+      });
+      document.getElementById("btn-zoom-reset").addEventListener("click", () => {
+        state.view = { ...state.view, x: 0, y: 0, scale: 1 };
+        applySvgTransform();
+      });
+
+      /* ======================================================================
+         7. SYNC UI: MODULE SLOTS, SETTINGS BAR & SYSTEM BANNER
+         ====================================================================== */
+      function syncSettingsBar() {
+        const s = state.settings;
+        const d = state.draft;
+        const pills = document.getElementById("settings-pills");
+        pills.innerHTML = "";
+
+        let hasOverride = false;
+        const items = [
+          { label: `Max Hops: ${s.maxHops}`, diff: false },
+          { label: `Mirror Herb: ${d.allowMirrorHerb ? "ON" : "OFF"}`, diff: d.allowMirrorHerb !== s.allowMirrorHerb },
+          { label: `Allow Ditto: ${d.allowDitto ? "ON" : "OFF"}`, diff: d.allowDitto !== s.allowDitto },
+          { label: `Forbid Trade: ${d.forbidTrade ? "YES" : "NO"}`, diff: d.forbidTrade !== s.forbidTrade },
+          { label: `Forbid Evo Items: ${d.forbidEvoItems ? "YES" : "NO"}`, diff: d.forbidEvoItems !== s.forbidEvoItems }
+        ];
+
+        items.forEach((it) => {
+          if (it.diff) hasOverride = true;
+          const el = document.createElement("span");
+          el.className = "constraint-pill" + (it.diff ? " is-override" : "");
+          el.textContent = it.diff ? `${it.label} · TURN OVERRIDE` : it.label;
+          pills.appendChild(el);
+        });
+
+        document.getElementById("btn-reset-overrides-bar").hidden = !hasOverride;
+      }
+
+      function syncHardwareBay() {
+        const setSlot = (id, stateStr, ledCls, statusTxt, pressed, disabled = false) => {
+          const slot = document.getElementById("slot-" + id);
+          const btn = document.getElementById("btn-" + id);
+          const led = slot.querySelector(".led-dot");
+          const desc = document.getElementById("desc-" + id);
+          slot.setAttribute("data-state", stateStr);
+          btn.setAttribute("aria-pressed", String(pressed));
+          btn.disabled = disabled;
+          led.className = "led-dot " + ledCls;
+          desc.textContent = statusTxt;
+        };
+
+        // MEM-A
+        setSlot(
+          "mem-a",
+          state.modules["mem-a"] ? "online" : "ejected",
+          state.modules["mem-a"] ? "led-online" : "led-inactive",
+          state.modules["mem-a"] ? `ONLINE · ${state.runtime.storageMode}` : "EJECTED",
+          state.modules["mem-a"]
+        );
+
+        // CPU-B
+        if (state.cpuDownload.active) {
+          setSlot("cpu-b", "downloading", "led-warn", `DL ${state.cpuDownload.bytesMB}/533 MB`, false);
+        } else if (state.cpuDownload.bytesMB > 0 && !state.modules["cpu-b"]) {
+          setSlot("cpu-b", "ejected", "led-warn", `PAUSED (${state.cpuDownload.bytesMB} MB .part)`, false);
+        } else if (state.modules["cpu-b"]) {
+          setSlot("cpu-b", "online", "led-online", `ONLINE · ${state.settings.brainTier.toUpperCase()}`, true);
+        } else {
+          setSlot("cpu-b", "ejected", "led-inactive", "EJECTED (533 MB)", false);
+        }
+
+        // OUT-C & IN-D (Phase 3 Standby Flag aware)
+        if (state.runtime.phase3Standby) {
+          setSlot("out-c", "ejected", "led-inactive", "OPTIONAL HARDWARE · STANDBY", false, true);
+          setSlot("in-d", "ejected", "led-inactive", "OPTIONAL HARDWARE · STANDBY", false, true);
+        } else {
+          setSlot(
+            "out-c",
+            state.modules["out-c"] ? "online" : "ejected",
+            state.modules["out-c"] ? "led-online" : "led-warn",
+            state.modules["out-c"] ? "ACTIVE · LOCAL OS VOICE" : "MUTED · OS VOICE",
+            state.modules["out-c"]
+          );
+
+          const micDisabled = state.runtime.brainBusy;
+          const micStatus = micDisabled
+            ? "LOCKED · BRAIN BUSY"
+            : state.runtime.sttListening
+              ? "LISTENING (CLOUD STT)"
+              : state.modules["in-d"]
+                ? "READY · TAP TO TALK"
+                : "UNPLUGGED · STT";
+          setSlot(
+            "in-d",
+            state.runtime.sttListening ? "downloading" : state.modules["in-d"] ? "online" : "ejected",
+            micDisabled ? "led-error" : state.runtime.sttListening ? "led-warn" : state.modules["in-d"] ? "led-online" : "led-inactive",
+            micStatus,
+            state.modules["in-d"],
+            micDisabled
+          );
+        }
+
+        document.getElementById("header-storage-label").textContent =
+          state.runtime.storageMode === "OPFS" ? "LOCAL-ONLY · OPFS" : "EPHEMERAL RAM STORE";
+        document.getElementById("header-model-label").textContent =
+          state.settings.brainTier === "plus" ? "Brain Plus · Q4_K_M" : "Silly Brain · Untuned";
+        document.getElementById("left-deck-tag").textContent =
+          state.modules["mem-a"] ? `LEFT DECK · ${state.runtime.deviceTier}` : "LEFT DECK · MEM-A STANDBY";
+      }
+
+      /* ======================================================================
+         8. 1-CLICK HERO BOOT (MEM-A) & CPU-B 533 MB DOWNLOAD SIMULATOR
+         ====================================================================== */
+      function bootEyesAndSample() {
+        showToast("Hydrating RelateDB WASM seed (4.2 MB) into OPFS...");
+        setTimeout(() => {
+          state.modules["mem-a"] = true;
+          syncHardwareBay();
+          loadScene("breeding-multihop");
+          playEarcon(740, 0.08);
+        }, 380);
+      }
+
+      document.querySelectorAll("[data-boot-eyes-cta]").forEach((btn) => {
+        btn.addEventListener("click", bootEyesAndSample);
+      });
+
+      function startCpuDownload() {
+        if (state.cpuDownload.timer) clearInterval(state.cpuDownload.timer);
+        state.cpuDownload.active = true;
+        state.cpuDownload.stage = "Streaming to OPFS (Range 206)";
+        syncHardwareBay();
+        renderCpuModalBody();
+
+        state.cpuDownload.timer = setInterval(() => {
+          state.cpuDownload.bytesMB = Math.min(533, state.cpuDownload.bytesMB + 48);
+          if (state.cpuDownload.bytesMB >= 480 && state.cpuDownload.bytesMB < 533) {
+            state.cpuDownload.stage = "Verifying GGUF 0x47475546 header";
+          } else if (state.cpuDownload.bytesMB >= 533) {
+            state.cpuDownload.stage = "Warming up wllama v4.0 worker";
+            clearInterval(state.cpuDownload.timer);
+            state.cpuDownload.timer = null;
+            setTimeout(() => {
+              state.cpuDownload.active = false;
+              state.modules["cpu-b"] = true;
+              syncHardwareBay();
+              if (state.modules["mem-a"] && state.currentScene) loadScene("breeding-multihop");
+              closeModal();
+              showToast("CPU-B Wise-Core ONLINE (533 MB cached in OPFS).");
+            }, 350);
+          }
+          syncHardwareBay();
+          renderCpuModalBody();
+        }, 260);
+      }
+
+      function abortCpuDownload() {
+        if (state.cpuDownload.timer) {
+          clearInterval(state.cpuDownload.timer);
+          state.cpuDownload.timer = null;
+        }
+        state.cpuDownload.active = false;
+        state.cpuDownload.stage = "Paused (.part retained in OPFS)";
+        syncHardwareBay();
+        renderCpuModalBody();
+      }
+
+      /* ======================================================================
+         9. PHASE 3 VOICE (OUT-C) & EARS (IN-D) INTERACTIONS
+         ====================================================================== */
+      document.getElementById("btn-mem-a").addEventListener("click", () => {
+        if (!state.modules["mem-a"]) {
+          bootEyesAndSample();
+        } else {
+          openManual("mem-a");
+        }
+      });
+
+      document.getElementById("btn-cpu-b").addEventListener("click", () => openManual("cpu-b"));
+
+      document.getElementById("btn-out-c").addEventListener("click", () => {
+        state.modules["out-c"] = !state.modules["out-c"];
+        if (state.modules["out-c"]) playEarcon(880, 0.08);
+        syncHardwareBay();
+      });
+
+      document.getElementById("btn-in-d").addEventListener("click", () => {
+        if (state.runtime.brainBusy) return;
+        if (!state.runtime.sttConsented) {
+          document.getElementById("stt-consent-box").hidden = false;
+          return;
+        }
+        toggleSttListening();
+      });
+
+      document.getElementById("btn-stt-consent-accept").addEventListener("click", () => {
+        state.runtime.sttConsented = true;
+        state.modules["in-d"] = true;
+        document.getElementById("stt-consent-box").hidden = true;
+        toggleSttListening();
+      });
+
+      document.getElementById("btn-stt-consent-cancel").addEventListener("click", () => {
+        document.getElementById("stt-consent-box").hidden = true;
+      });
+
+      function toggleSttListening() {
+        const strip = document.getElementById("stt-interim-strip");
+        const txt = document.getElementById("stt-interim-text");
+        if (state.runtime.sttListening) {
+          state.runtime.sttListening = false;
+          strip.hidden = true;
+          syncHardwareBay();
+          return;
+        }
+        state.modules["in-d"] = true;
+        state.runtime.sttListening = true;
+        strip.hidden = false;
+        txt.innerHTML = "<em>Interim STT: \"Pass Dragon Dance to...\"</em>";
+        syncHardwareBay();
+        setTimeout(() => {
+          if (!state.runtime.sttListening) return;
+          document.getElementById("terminal-input").value = "Pass Dragon Dance to Squirtle, no trade evolutions.";
+          state.runtime.sttListening = false;
+          strip.hidden = true;
+          syncHardwareBay();
+          document.getElementById("terminal-input").focus();
+        }, 1600);
+      }
+
+      document.getElementById("btn-stt-stop-inline").addEventListener("click", toggleSttListening);
+      document.getElementById("btn-read-aloud").addEventListener("click", () => {
+        speakText(document.getElementById("crt-ai-text").textContent, true);
+      });
+      document.getElementById("btn-stop-voice").addEventListener("click", () => {
+        if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        document.getElementById("btn-stop-voice").hidden = true;
+      });
+
+      /* ======================================================================
+         10. SINGLE-SHOT TERMINAL FORM (ASK / CLEAR / STOP)
+         ====================================================================== */
+      function runSingleShot(promptText, presetKey = null) {
+        if (!state.modules["mem-a"]) {
+          state.modules["mem-a"] = true;
+        }
+        state.runtime.brainBusy = true;
+        syncHardwareBay();
+        document.getElementById("btn-ask").disabled = true;
+        document.getElementById("btn-stop").disabled = false;
+        document.getElementById("left-hero-cta").hidden = true;
+        document.getElementById("crt-turn-content").hidden = false;
+        document.getElementById("crt-user-text").textContent = promptText;
+        document.getElementById("crt-ai-text").textContent = "Running stateless single-shot pipeline (GBNF -> BreederQueryIR -> RelateDB WASM)...";
+
+        let target = presetKey;
+        if (!target) {
+          const l = promptText.toLowerCase();
+          if (l.includes("ev") || l.includes("garchomp")) target = "abstain-ev";
+          else if (l.includes("volt tackle") || l.includes("pichu")) target = "empty-volt-tackle";
+          else if (l.includes("mirror herb")) target = "mirror-herb";
+          else target = "breeding-multihop";
+        }
+
+        state.inferTimer = setTimeout(() => {
+          state.inferTimer = null;
+          state.runtime.brainBusy = false;
+          document.getElementById("btn-ask").disabled = false;
+          document.getElementById("btn-stop").disabled = true;
+          syncHardwareBay();
+          loadScene(target);
+          if (!presetKey) document.getElementById("crt-user-text").textContent = promptText;
+        }, 480);
+      }
+
+      document.getElementById("terminal-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        const inp = document.getElementById("terminal-input");
+        const val = inp.value.trim();
+        if (!val) { inp.focus(); return; }
+        runSingleShot(val);
+      });
+
+      document.getElementById("btn-clear").addEventListener("click", () => {
+        if (state.inferTimer) clearTimeout(state.inferTimer);
+        state.runtime.brainBusy = false;
+        document.getElementById("btn-ask").disabled = false;
+        document.getElementById("btn-stop").disabled = true;
+        document.getElementById("terminal-input").value = "";
+        document.getElementById("crt-user-text").textContent = "(Cleared — ready for next single-shot query.)";
+        document.getElementById("crt-ai-text").textContent = "Stateless terminal reset. RelateDB OPFS remains warm.";
+        syncHardwareBay();
+        document.getElementById("terminal-input").focus();
+      });
+
+      document.getElementById("btn-stop").addEventListener("click", () => {
+        if (state.inferTimer) clearTimeout(state.inferTimer);
+        state.runtime.brainBusy = false;
+        document.getElementById("btn-ask").disabled = false;
+        document.getElementById("btn-stop").disabled = true;
+        document.getElementById("crt-ai-text").textContent = "[ABORTED] Inference canceled cleanly via AbortSignal.";
+        syncHardwareBay();
+      });
+
+      document.querySelectorAll("[data-scenario]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const key = btn.getAttribute("data-scenario");
+          const sc = SCENES[key];
+          document.getElementById("terminal-input").value = sc.userPrompt;
+          runSingleShot(sc.userPrompt, key);
+        });
+      });
+
+      /* ======================================================================
+         11. ARIA 1.2 COMBOBOX & GUIDED BREEDER CONDITIONAL FIELDS
+         ====================================================================== */
+      const cbInput = document.getElementById("cb-target-input");
+      const cbList = document.getElementById("cb-target-listbox");
+      let cbActiveIdx = -1;
+      let cbFiltered = [];
+
+      function renderCombobox(query) {
+        const q = query.trim().toLowerCase();
+        cbFiltered = CATALOG.filter((item) => item.label.toLowerCase().includes(q) || item.tag.toLowerCase().includes(q)).slice(0, 8);
+        cbList.innerHTML = "";
+        cbActiveIdx = -1;
+
+        if (!cbFiltered.length) {
+          cbList.hidden = true;
+          cbInput.setAttribute("aria-expanded", "false");
+          cbInput.setAttribute("aria-activedescendant", "");
+          return;
+        }
+
+        cbFiltered.forEach((item, idx) => {
+          const li = document.createElement("li");
+          li.id = "cb-opt-" + item.id;
+          li.className = "combobox-option";
+          li.setAttribute("role", "option");
+          li.setAttribute("aria-selected", "false");
+
+          let highlighted = item.label;
+          if (q) {
+            const pos = item.label.toLowerCase().indexOf(q);
+            if (pos >= 0) {
+              highlighted = item.label.slice(0, pos) + "<mark>" + item.label.slice(pos, pos + q.length) + "</mark>" + item.label.slice(pos + q.length);
+            }
+          }
+          li.innerHTML = `<span>${highlighted}</span><span class="option-tag">${item.tag}</span>`;
+          li.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            selectComboboxItem(item);
+          });
+          cbList.appendChild(li);
+        });
+
+        cbList.hidden = false;
+        cbInput.setAttribute("aria-expanded", "true");
+      }
+
+      function selectComboboxItem(item) {
+        cbInput.value = item.label;
+        cbList.hidden = true;
+        cbInput.setAttribute("aria-expanded", "false");
+        cbInput.setAttribute("aria-activedescendant", "");
+      }
+
+      cbInput.addEventListener("input", () => renderCombobox(cbInput.value));
+      cbInput.addEventListener("focus", () => renderCombobox(cbInput.value));
+      cbInput.addEventListener("blur", () => { setTimeout(() => { cbList.hidden = true; cbInput.setAttribute("aria-expanded", "false"); }, 120); });
+      cbInput.addEventListener("keydown", (e) => {
+        if (cbList.hidden) return;
+        const opts = Array.from(cbList.querySelectorAll('[role="option"]'));
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          cbActiveIdx = (cbActiveIdx + 1) % opts.length;
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          cbActiveIdx = (cbActiveIdx - 1 + opts.length) % opts.length;
+        } else if (e.key === "Enter" && cbActiveIdx >= 0) {
+          e.preventDefault();
+          selectComboboxItem(cbFiltered[cbActiveIdx]);
+          return;
+        } else if (e.key === "Escape") {
+          cbList.hidden = true;
+          cbInput.setAttribute("aria-expanded", "false");
+          return;
+        } else {
+          return;
+        }
+        opts.forEach((o, i) => o.setAttribute("aria-selected", String(i === cbActiveIdx)));
+        if (opts[cbActiveIdx]) {
+          cbInput.setAttribute("aria-activedescendant", opts[cbActiveIdx].id);
+          opts[cbActiveIdx].scrollIntoView({ block: "nearest" });
+        }
+      });
+
+      // Conditional fields (visibleWhen / disabledWhen)
+      document.getElementById("gb-intent").addEventListener("change", (e) => {
+        const v = e.target.value;
+        document.getElementById("fg-target").hidden = v === "egg_bridge";
+        document.getElementById("fg-move").hidden = v !== "breeding_plan";
+        document.getElementById("fg-evo-from").hidden = v !== "evolution_path";
+        document.getElementById("fg-eg-a").hidden = v !== "egg_bridge";
+        document.getElementById("fg-eg-b").hidden = v !== "egg_bridge";
+      });
+
+      document.getElementById("guided-form").addEventListener("submit", (e) => {
+        e.preventDefault();
+        state.modules["mem-a"] = true;
+        syncHardwareBay();
+        const intent = document.getElementById("gb-intent").value;
+        const target = cbInput.value;
+        const move = document.getElementById("gb-move").value;
+        if (intent === "evolution_path") loadScene("evolution-tree");
+        else if (intent === "egg_bridge") loadScene("egg-bridge");
+        else if (target === "Pichu" && move === "Volt Tackle") loadScene("empty-volt-tackle");
+        else if (state.draft.allowMirrorHerb) loadScene("mirror-herb");
+        else loadScene("breeding-multihop");
+        activateTab(document.getElementById("tab-graph"));
+      });
+
+      document.querySelectorAll("[data-reset-overrides]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          state.draft.allowMirrorHerb = state.settings.allowMirrorHerb;
+          state.draft.allowDitto = state.settings.allowDitto;
+          state.draft.forbidTrade = state.settings.forbidTrade;
+          state.draft.forbidEvoItems = state.settings.forbidEvoItems;
+          syncSettingsBar();
+          showToast("ActiveQueryDraft reset to persistent SessionSettings.");
+        });
+      });
+
+      /* ======================================================================
+         12. WAI-ARIA TABS, MOBILE SWITCHER & CYPHER CONSOLE
+         ====================================================================== */
+      const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
+      function activateTab(tab) {
+        tabs.forEach((t) => {
+          const sel = t === tab;
+          t.setAttribute("aria-selected", String(sel));
+          t.tabIndex = sel ? 0 : -1;
+          document.getElementById(t.getAttribute("aria-controls")).hidden = !sel;
+        });
+      }
+      tabs.forEach((tab, idx) => {
+        tab.addEventListener("click", () => activateTab(tab));
+        tab.addEventListener("keydown", (e) => {
+          if (e.key === "ArrowRight") { e.preventDefault(); const n = tabs[(idx + 1) % tabs.length]; activateTab(n); n.focus(); }
+          else if (e.key === "ArrowLeft") { e.preventDefault(); const n = tabs[(idx - 1 + tabs.length) % tabs.length]; activateTab(n); n.focus(); }
+          else if (e.key === "Home") { e.preventDefault(); activateTab(tabs[0]); tabs[0].focus(); }
+          else if (e.key === "End") { e.preventDefault(); activateTab(tabs[tabs.length - 1]); tabs[tabs.length - 1].focus(); }
+        });
+      });
+
+      document.querySelectorAll("[data-mobile-tab]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const view = btn.getAttribute("data-mobile-tab");
+          document.body.setAttribute("data-mobile-view", view);
+          document.querySelectorAll("[data-mobile-tab]").forEach((b) => b.setAttribute("aria-pressed", String(b === btn)));
+          if (view === "graph") activateTab(document.getElementById("tab-graph"));
+          if (view === "guided") activateTab(document.getElementById("tab-guided"));
+          if (view === "cypher") activateTab(document.getElementById("tab-cypher"));
+        });
+      });
+
+      const cypherEditor = document.getElementById("cypher-editor");
+      const cypherErr = document.getElementById("cypher-error");
+      document.querySelectorAll("[data-cypher-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = btn.getAttribute("data-cypher-preset");
+          if (p === "egg-groups") cypherEditor.value = "MATCH (p:Pokemon {slug: 'squirtle'})-[:IN_EGG_GROUP]->(eg:EggGroup)\nRETURN p.name AS Species, eg.name AS EggGroup, p.genderRate AS GenderRate;";
+          else if (p === "donors") cypherEditor.value = "MATCH (d:Pokemon)-[r:LEARNS_MOVE]->(m:Move {name: 'Dragon Dance'})\nRETURN d.name AS Donor, r.bestDirectMethod AS Method, r.learnLevel AS Level LIMIT 5;";
+          else cypherEditor.value = "CREATE (p:Pokemon {name: 'MissingNo'}) RETURN p;";
+        });
+      });
+      document.getElementById("btn-run-cypher").addEventListener("click", () => {
+        if (/\b(CREATE|MERGE|SET|DELETE|DETACH|DROP|REMOVE)\b/i.test(cypherEditor.value)) {
+          cypherErr.hidden = false;
+          cypherErr.textContent = "CompilerReadOnlyError: Write clauses are strictly blocked in @relate/relate-wasm read-only mode.";
+          return;
+        }
+        cypherErr.hidden = true;
+        showToast("Read-only Cypher 25 executed locally in RelateDB WASM (9 ms).");
+      });
+
+      /* ======================================================================
+         13. FOCUS-TRAPPED MODALS & SERVICE MANUALS
+         ====================================================================== */
+      function getFocusables(el) {
+        return Array.from(el.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+      }
+      function openModal(el) {
+        state.lastFocused = document.activeElement;
+        state.activeModal = el;
+        el.hidden = false;
+        const f = getFocusables(el);
+        if (f.length) f[0].focus();
+      }
+      function closeModal() {
+        if (!state.activeModal) return;
+        state.activeModal.hidden = true;
+        state.activeModal = null;
+        if (state.lastFocused && state.lastFocused.focus) state.lastFocused.focus();
+      }
+
+      document.addEventListener("keydown", (e) => {
+        if (state.activeModal) {
+          if (e.key === "Escape") { e.preventDefault(); closeModal(); return; }
+          if (e.key === "Tab") {
+            const f = getFocusables(state.activeModal);
+            if (!f.length) return;
+            if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+            else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+          }
+          return;
+        }
+        // Safe global shortcuts outside inputs
+        const tag = document.activeElement && document.activeElement.tagName;
+        const inField = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
+        if (e.key === "/" && !inField) {
+          e.preventDefault();
+          document.getElementById("terminal-input").focus();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          document.getElementById("terminal-form").requestSubmit();
+        } else if (e.key === "Escape") {
+          document.getElementById("node-context-menu").hidden = true;
+          if (state.inferTimer) document.getElementById("btn-stop").click();
+        }
+      });
+
+      document.querySelectorAll(".modal-backdrop").forEach((b) => b.addEventListener("click", (e) => { if (e.target === b) closeModal(); }));
+      document.querySelectorAll("[data-close-modal]").forEach((b) => b.addEventListener("click", closeModal));
+
+      function renderCpuModalBody() {
+        if (!state.activeModal || state.activeModal.id !== "modal-manual") return;
+        const pct = Math.round((state.cpuDownload.bytesMB / state.cpuDownload.totalMB) * 100);
+        const isSafe = state.runtime.deviceTier === "SAFE_GUARD" || state.runtime.crashSentinel;
+        document.getElementById("modal-manual-title").textContent = "SERVICE MANUAL · CPU-B WISE-CORE (Qwen3.5-0.8B)";
+        document.getElementById("modal-manual-body").innerHTML = `
+          <div class="manual-box">
+            <h3>1. Under the Hood</h3>
+            <p>Lazy-loaded local 0.8B GGUF (<code>Q4_K_M</code>, 533 MB) running inside a dedicated <code>wllama v4.0</code> Web Worker with GBNF-constrained Task A and Top-1 (<code>K=1</code>) Task B prose. Supports live <strong>Silly Brain</strong> &lt;-&gt; <strong>Brain Plus</strong> switching with automatic OPFS stale-hash GC.</p>
+          </div>
+          <div class="manual-box">
+            <h3>2. Live Preflight &amp; Download Telemetry</h3>
+            <div class="telemetry-grid">
+              <div class="telemetry-cell"><strong>Device Tier</strong><span>${state.runtime.deviceTier}</span></div>
+              <div class="telemetry-cell"><strong>Active Checkpoint</strong><span>${state.settings.brainTier === "plus" ? "Brain Plus Q4_K_M" : "Silly Brain Untuned"}</span></div>
+              <div class="telemetry-cell"><strong>Stream Progress</strong><span>${state.cpuDownload.bytesMB} / 533 MB (${pct}%)</span></div>
+              <div class="telemetry-cell"><strong>Stage</strong><span>${state.cpuDownload.stage}</span></div>
+            </div>
+            <div class="progress-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+              <div class="progress-fill" style="width:${pct}%"></div>
+            </div>
+          </div>`;
+
+        const foot = document.getElementById("modal-manual-footer");
+        foot.innerHTML = "";
+        if (state.cpuDownload.active) {
+          const ab = document.createElement("button");
+          ab.type = "button";
+          ab.className = "btn btn-stop";
+          ab.textContent = "[ ABORT ]";
+          ab.addEventListener("click", abortCpuDownload);
+          foot.appendChild(ab);
+        } else if (!state.modules["cpu-b"]) {
+          if (isSafe) {
+            const stay = document.createElement("button");
+            stay.type = "button";
+            stay.className = "btn btn-emerald";
+            stay.textContent = "[ STAY IN GUIDED EYES MODE ]";
+            stay.addEventListener("click", closeModal);
+            foot.appendChild(stay);
+          }
+          const boot = document.createElement("button");
+          boot.type = "button";
+          boot.className = isSafe ? "btn btn-slate" : "btn btn-emerald";
+          boot.textContent = state.cpuDownload.bytesMB > 0
+            ? `[ RESUME (${state.cpuDownload.bytesMB} / 533 MB · Range 206) ]`
+            : isSafe ? "[ BOOT ANYWAY (EXPERIMENTAL) ]" : "[ INSERT & BOOT MODULE ]";
+          boot.addEventListener("click", startCpuDownload);
+          foot.appendChild(boot);
+        } else {
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "btn btn-cobalt";
+          sw.textContent = state.settings.brainTier === "plus"
+            ? "Switch to Silly Brain (OPFS Stale-Hash GC)"
+            : "Switch to Brain Plus (OPFS Stale-Hash GC)";
+          sw.addEventListener("click", () => {
+            state.settings.brainTier = state.settings.brainTier === "plus" ? "silly" : "plus";
+            syncHardwareBay();
+            if (state.currentScene) loadScene("breeding-multihop");
+            showToast("OPFS stale-hash GC purged previous checkpoint; switched model.");
+            closeModal();
+          });
+          foot.appendChild(sw);
+        }
+        const cl = document.createElement("button");
+        cl.type = "button";
+        cl.className = "btn btn-amber";
+        cl.textContent = "Close";
+        cl.addEventListener("click", closeModal);
+        foot.appendChild(cl);
+      }
+
+      function openManual(key) {
+        if (key === "cpu-b") {
+          openModal(document.getElementById("modal-manual"));
+          renderCpuModalBody();
+          return;
+        }
+        const map = {
+          "mem-a": {
+            title: "MEM-A · BREEDER ROM (@relate/relate-wasm)",
+            desc: "Hydrates the Strict Gen 9 RelateDB graph from a 4.2 MB gzipped seed into OPFS inside a dedicated Web Worker. Unlocks Graph View, Guided Breeder, and Read-Only Cypher Console with zero LLM weights.",
+            cells: [["Status", state.modules["mem-a"] ? "ONLINE" : "EJECTED"], ["Storage", state.runtime.storageMode], ["Seed", "pokedex-seed.json.gz (4.2 MB)"]]
+          },
+          "out-c": {
+            title: "OUT-C · SYNTH-OUT (Voice TTS + Procedural Earcons)",
+            desc: "Zero-RAM localService-first SpeechSynthesis with <=180-char anti-stall chunking and procedural Web Audio API earcons. On iOS SAFE_GUARD, auto-speak is disabled in favor of the tap-triggered [ Read aloud ] button.",
+            cells: [["Badge", "LOCAL OS VOICE"], ["Audio IP", "0 Game Rips (Procedural)"], ["Chunk Limit", "<= 180 chars"]]
+          },
+          "in-d": {
+            title: "IN-D · FIELD MIC (Push-to-Talk STT)",
+            desc: "Accessible tap-to-toggle (WCAG 2.5.7) SpeechRecognition with inline BROWSER CLOUD STT consent disclosure, aria-live interim transcript strip, and automatic LOCKED · BRAIN BUSY guard during inference.",
+            cells: [["Mode", "Tap-to-Toggle (continuous=false)"], ["Privacy", "Browser Cloud STT Disclosed"], ["Lock", "Auto-mutes OUT-C & locks on Brain busy"]]
+          },
+          "storage": {
+            title: "LOCAL-ONLY STORAGE & OPFS CACHE",
+            desc: "All graph data and optional GGUF weights live exclusively in your browser's Origin Private File System (OPFS). Zero API keys, zero telemetry, zero network calls during inference.",
+            cells: [["Mode", state.runtime.storageMode], ["Estimated Usage", state.modules["cpu-b"] ? "537.2 MB" : state.modules["mem-a"] ? "4.2 MB" : "0 MB"], ["Multi-Tab Lock", "navigator.locks('pokebreeder-storage')"]],
+            clearAction: true
+          },
+          "terminal-pipeline": {
+            title: "SINGLE-SHOT PIPELINE · UNDER THE HOOD",
+            desc: "Stateless dual-turn orchestration (disablePromptCache=true, enable_thinking=False): Task A (GBNF) -> parseDsl -> BreederQueryIR -> RelateDB WASM -> CORE.3-R ranking (Full in Eyes, Top-1 K=1 in Brain).",
+            cells: [["Mode", "Single-Shot (ASK / CLEAR)"], ["Abstain", "Static Refusal Pool (0 DB calls)"], ["No Relaxation", "[] preserves all constraints"]]
+          },
+          "guided-breeder": {
+            title: "GUIDED BREEDER · ZERO-LLM EYES FORM",
+            desc: "Declarative structured query builder with ARIA 1.2 Combobox disambiguating regional forms and gender dimorphisms. Syncs bidirectionally with BreederQueryIR.",
+            cells: [["LLM Needed", "NO (0 MB)"], ["Combobox", "ARIA 1.2 Listbox"], ["Layouts", "DAG / Tree / Tripartite"]]
+          },
+          "cypher-console": {
+            title: "CYPHER CONSOLE · READ-ONLY GUARD",
+            desc: "Executes parameterized Cypher 25 queries against @relate/relate-wasm while rejecting CREATE, MERGE, SET, DELETE, DROP, and REMOVE with CompilerReadOnlyError.",
+            cells: [["Store", "@relate/relate-wasm"], ["Guard", "Read-Only Enforced"]]
+          },
+          "machine-settings": {
+            title: "MACHINE SETTINGS · SESSION vs TURN OVERRIDES",
+            desc: "SessionSettings persist in localStorage and are edited only in the Machine Settings modal. Per-turn chat/form overrides highlight in yellow (TURN OVERRIDE) with a 1-click Reset to Settings button.",
+            cells: [["Persistence", "localStorage"], ["Precedence", "Turn Override > SessionSettings"]]
+          },
+          "licenses": {
+            title: "4-TIER OPEN-SOURCE LICENSES & IP COMPLIANCE",
+            desc: "Code: MIT · Qwen3.5-0.8B weights: Apache 2.0 · PokéAPI factual mechanics: BSD-3-Clause (zero sprites, zero cries, zero Pokédex flavor text) · Fonts: self-hosted SIL OFL 1.1.",
+            cells: [["Code", "MIT"], ["Weights", "Apache 2.0"], ["Data", "PokéAPI (BSD-3-Clause)"]]
+          }
+        };
+
+        const info = map[key];
+        if (!info) return;
+        document.getElementById("modal-manual-title").textContent = "SERVICE MANUAL · " + info.title;
+        document.getElementById("modal-manual-body").innerHTML = `
+          <div class="manual-box"><h3>Architecture</h3><p>${info.desc}</p></div>
+          <div class="manual-box"><h3>Live Telemetry</h3><div class="telemetry-grid">${info.cells.map(([k, v]) => `<div class="telemetry-cell"><strong>${k}</strong><span>${v}</span></div>`).join("")}</div></div>`;
+        const foot = document.getElementById("modal-manual-footer");
+        foot.innerHTML = "";
+        if (info.clearAction) {
+          const clr = document.createElement("button");
+          clr.type = "button";
+          clr.className = "btn btn-stop";
+          clr.textContent = "Clear OPFS Cache";
+          clr.addEventListener("click", () => {
+            state.modules["mem-a"] = false;
+            state.modules["cpu-b"] = false;
+            state.cpuDownload.bytesMB = 0;
+            document.getElementById("left-hero-cta").hidden = false;
+            document.getElementById("right-hero-cta").hidden = false;
+            document.getElementById("crt-turn-content").hidden = true;
+            document.getElementById("graph-active-area").hidden = true;
+            syncHardwareBay();
+            showToast("OPFS cache cleared cleanly.");
+            closeModal();
+          });
+          foot.appendChild(clr);
+        }
+        const cl = document.createElement("button");
+        cl.type = "button";
+        cl.className = "btn btn-amber";
+        cl.textContent = "Close";
+        cl.addEventListener("click", closeModal);
+        foot.appendChild(cl);
+        openModal(document.getElementById("modal-manual"));
+      }
+
+      document.querySelectorAll("[data-manual]").forEach((el) => el.addEventListener("click", () => openManual(el.getAttribute("data-manual"))));
+
+      /* ======================================================================
+         14. MACHINE SETTINGS MODAL & DIAG / STATE LAB
+         ====================================================================== */
+      const bindSw = (id) => {
+        const b = document.getElementById(id);
+        b.addEventListener("click", () => {
+          const next = b.getAttribute("aria-checked") !== "true";
+          b.setAttribute("aria-checked", String(next));
+          b.textContent = next ? "ON" : "OFF";
+        });
+      };
+      ["sw-mirror", "sw-ditto", "sw-trade", "sw-items"].forEach(bindSw);
+
+      const hopsRange = document.getElementById("set-max-hops");
+      hopsRange.addEventListener("input", () => { document.getElementById("set-max-hops-val").textContent = hopsRange.value; });
+
+      document.getElementById("btn-open-settings").addEventListener("click", () => {
+        const s = state.settings;
+        hopsRange.value = String(s.maxHops);
+        document.getElementById("set-max-hops-val").textContent = String(s.maxHops);
+        const setSw = (id, v) => { const b = document.getElementById(id); b.setAttribute("aria-checked", String(v)); b.textContent = v ? "ON" : "OFF"; };
+        setSw("sw-mirror", s.allowMirrorHerb);
+        setSw("sw-ditto", s.allowDitto);
+        setSw("sw-trade", s.forbidTrade);
+        setSw("sw-items", s.forbidEvoItems);
+        document.getElementById("set-brain-tier").value = s.brainTier;
+        openModal(document.getElementById("modal-settings"));
+      });
+
+      document.getElementById("btn-settings-save").addEventListener("click", () => {
+        const prevTier = state.settings.brainTier;
+        state.settings.maxHops = Number(hopsRange.value);
+        state.settings.allowMirrorHerb = document.getElementById("sw-mirror").getAttribute("aria-checked") === "true";
+        state.settings.allowDitto = document.getElementById("sw-ditto").getAttribute("aria-checked") === "true";
+        state.settings.forbidTrade = document.getElementById("sw-trade").getAttribute("aria-checked") === "true";
+        state.settings.forbidEvoItems = document.getElementById("sw-items").getAttribute("aria-checked") === "true";
+        state.settings.brainTier = document.getElementById("set-brain-tier").value;
+        if (prevTier !== state.settings.brainTier) showToast("OPFS stale-hash GC triggered for Brain checkpoint switch.");
+        syncHardwareBay();
+        syncSettingsBar();
+        closeModal();
+      });
+
+      document.getElementById("btn-settings-reset").addEventListener("click", () => {
+        state.settings = { ...DEFAULT_SETTINGS };
+        syncHardwareBay();
+        syncSettingsBar();
+        closeModal();
+      });
+
+      // Diag / State Lab
+      function setSystemBanner(msg, critical = false, actions = []) {
+        const bar = document.getElementById("system-banner");
+        const act = document.getElementById("system-banner-actions");
+        if (!msg) { bar.hidden = true; return; }
+        bar.hidden = false;
+        bar.className = "system-banner-rail" + (critical ? " is-critical" : "");
+        document.getElementById("system-banner-msg").textContent = msg;
+        act.innerHTML = "";
+        actions.forEach(([label, fn]) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "btn btn-slate";
+          b.textContent = label;
+          b.addEventListener("click", fn);
+          act.appendChild(b);
+        });
+      }
+
+      document.getElementById("btn-open-diag").addEventListener("click", () => openModal(document.getElementById("modal-diag")));
+      document.querySelectorAll("[data-diag-state]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const st = btn.getAttribute("data-diag-state");
+          closeModal();
+          if (st === "healthy") {
+            state.runtime.deviceTier = "FULL";
+            state.runtime.storageMode = "OPFS";
+            state.runtime.crashSentinel = false;
+            setSystemBanner(null);
+            showToast("State Lab: Healthy Desktop FULL · OPFS active.");
+          } else if (st === "cold-landing") {
+            state.modules["mem-a"] = false;
+            state.modules["cpu-b"] = false;
+            document.getElementById("left-hero-cta").hidden = false;
+            document.getElementById("right-hero-cta").hidden = false;
+            document.getElementById("crt-turn-content").hidden = true;
+            document.getElementById("graph-active-area").hidden = true;
+            setSystemBanner(null);
+          } else if (st === "webview") {
+            setSystemBanner("IN-APP BROWSER DETECTED — OPEN IN SYSTEM BROWSER FOR LOCAL AI", false, [["Copy URL", () => showToast("URL copied to clipboard.")]]);
+          } else if (st === "iframe") {
+            setSystemBanner("SINGLE-THREAD MODE (COOP/COEP ISOLATION ABSENT IN IFRAME)", false, [["Open Full Tab", () => showToast("Opening full isolated tab...")]]);
+          } else if (st === "multi-tab") {
+            state.runtime.storageMode = "RAM";
+            setSystemBanner("TERMINAL ACTIVE IN ANOTHER TAB — RUNNING IN EPHEMERAL RAM STORE", false, [["Dismiss", () => setSystemBanner(null)]]);
+          } else if (st === "ios-safeguard") {
+            state.runtime.deviceTier = "SAFE_GUARD";
+            setSystemBanner("MOBILE GUARD (iOS SAFE_GUARD) — GUIDED EYES RECOMMENDED · TAP [ Read aloud ] FOR VOICE", false, [["Open Guided Breeder", () => activateTab(document.getElementById("tab-guided"))]]);
+            if (state.currentScene) document.getElementById("btn-read-aloud").hidden = false;
+          } else if (st === "crash-sentinel") {
+            state.runtime.crashSentinel = true;
+            setSystemBanner("PREVIOUS SESSION INTERRUPTED BY BROWSER MEMORY LIMIT — SAFE MODE ACTIVE", true, [["Inspect CPU-B Safe Opt-In", () => openManual("cpu-b")]]);
+          } else if (st === "r2-unreachable") {
+            setSystemBanner("R2_UNREACHABLE: MODEL CDN BLOCKED BY VPN/FIREWALL — USE GUIDED BREEDER (EYES)", true, [["Open Guided Breeder", () => activateTab(document.getElementById("tab-guided"))]]);
+          } else if (st === "contract-mismatch") {
+            setSystemBanner("CONTRACT_VERSION_MISMATCH: CACHED OPFS BUNDLE OUT OF DATE", true, [["Clear OPFS & Reload", () => { setSystemBanner(null); showToast("OPFS cleared & manifest refreshed."); }]]);
+          } else if (st === "webgpu-fallback") {
+            showToast("WebGPU adapter unavailable — degraded cleanly to WASM SIMD (gpu_blacklisted=1).");
+          } else if (st === "phase3-standby") {
+            state.runtime.phase3Standby = !state.runtime.phase3Standby;
+            showToast("Phase 3 Standby Flag: " + (state.runtime.phase3Standby ? "ON" : "OFF"));
+          }
+          syncHardwareBay();
+        });
+      });
+
+      // Reduced Motion Manual Toggle
+      const rmBtn = document.getElementById("btn-reduced-motion");
+      rmBtn.addEventListener("click", () => {
+        const on = document.body.classList.toggle("reduced-motion");
+        rmBtn.setAttribute("aria-pressed", String(on));
+        rmBtn.textContent = "Reduced Motion: " + (on ? "ON" : "OFF");
+      });
+
+      /* Initial Render (Cold Landing with 1-Click Hero CTA) */
+      syncHardwareBay();
+      syncSettingsBar();
+    })();
+  </script>
+</body>
+</html>

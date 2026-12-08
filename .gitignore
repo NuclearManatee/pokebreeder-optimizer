@@ -1,0 +1,37 @@
+# --- Secrets & local environment -------------------------------------------
+.env*
+!.env.example
+
+# --- Local workspace (untracked notes, sources, tmp tools) ------------------
+local/
+
+# --- Node / npm -------------------------------------------------------------
+node_modules/
+npm-debug.log*
+*.tsbuildinfo
+
+# --- Build output -----------------------------------------------------------
+dist/
+build/
+.netlify/
+coverage/
+playwright-report/
+test-results/
+
+# --- ML weights & training artifacts ----------------------------------------
+artifacts/
+*.gguf
+*.safetensors
+*.pt
+*.bin
+imatrix.dat
+.venv/
+__pycache__/
+*.pyc
+
+# --- OS / editor noise ------------------------------------------------------
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
