@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokebreeder.local/contracts/schemas/prompts.schema.json",
+  "title": "PokéBreeder Prompts & Chat-Template Contract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "contract_version",
+    "dsl_gbnf_path",
+    "dsl_gbnf_sha256",
+    "model_family",
+    "chat_template",
+    "settings_defaults",
+    "tasks",
+    "abstain_pool"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "contract_version": {
+      "type": "string",
+      "pattern": "^dsl-v[0-9]+-[a-f0-9]{12}$"
+    },
+    "dsl_gbnf_path": {
+      "type": "string",
+      "const": "contracts/dsl.gbnf"
+    },
+    "dsl_gbnf_sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "model_family": {
+      "type": "string",
+      "const": "qwen3.5"
+    },
+    "chat_template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enable_thinking",
+        "disable_prompt_cache",
+        "assistant_prefix",
+        "stop_sequences"
+      ],
+      "properties": {
+        "enable_thinking": { "type": "boolean", "const": false },
+        "disable_prompt_cache": { "type": "boolean", "const": true },
+        "assistant_prefix": { "type": "string", "const": "<think>\n\n</think>\n" },
+        "stop_sequences": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "settings_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allow_mirror_herb",
+        "allow_ditto",
+        "forbid_trade",
+        "forbid_evo_items",
+        "max_hops"
+      ],
+      "properties": {
+        "allow_mirror_herb": { "type": "boolean", "const": false },
+        "allow_ditto": { "type": "boolean", "const": true },
+        "forbid_trade": { "type": "boolean", "const": false },
+        "forbid_evo_items": { "type": "boolean", "const": false },
+        "max_hops": { "type": "integer", "minimum": 1, "maximum": 3 }
+      }
+    },
+    "tasks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dsl", "prose"],
+      "properties": {
+        "dsl": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "system_prompt",
+            "use_gbnf",
+            "temperature",
+            "top_p",
+            "repeat_penalty",
+            "max_tokens"
+          ],
+          "properties": {
+            "system_prompt": { "type": "string", "minLength": 40, "maxLength": 2000 },
+            "use_gbnf": { "type": "boolean", "const": true },
+            "temperature": { "type": "number", "const": 0 },
+            "top_p": { "type": "number", "minimum": 0, "maximum": 1 },
+            "repeat_penalty": { "type": "number", "minimum": 1, "maximum": 2 },
+            "max_tokens": { "type": "integer", "minimum": 32, "maximum": 256 }
+          }
+        },
+        "prose": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "system_prompt",
+            "use_gbnf",
+            "temperature",
+            "top_p",
+            "repeat_penalty",
+            "max_tokens",
+            "result_wrapper_tag",
+            "nonce_pattern",
+            "target_token_range"
+          ],
+          "properties": {
+            "system_prompt": { "type": "string", "minLength": 40, "maxLength": 2000 },
+            "use_gbnf": { "type": "boolean", "const": false },
+            "temperature": { "type": "number", "const": 0 },
+            "top_p": { "type": "number", "minimum": 0, "maximum": 1 },
+            "repeat_penalty": { "type": "number", "minimum": 1, "maximum": 2 },
+            "max_tokens": { "type": "integer", "minimum": 64, "maximum": 320 },
+            "result_wrapper_tag": { "type": "string", "const": "SOLVER_RESULT" },
+            "nonce_pattern": { "type": "string", "const": "^[a-f0-9]{6}$" },
+            "target_token_range": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": { "type": "integer", "minimum": 1 },
+                "max": { "type": "integer", "minimum": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "abstain_pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["selection_strategy", "buckets"],
+      "properties": {
+        "selection_strategy": {
+          "type": "string",
+          "const": "deterministic_fnv1a_mod"
+        },
+        "buckets": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["battle_stats", "unsupported_gen", "multi_move", "off_topic"],
+          "properties": {
+            "battle_stats": { "$ref": "#/$defs/AbstainBucket" },
+            "unsupported_gen": { "$ref": "#/$defs/AbstainBucket" },
+            "multi_move": { "$ref": "#/$defs/AbstainBucket" },
+            "off_topic": { "$ref": "#/$defs/AbstainBucket" }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "AbstainBucket": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 5,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "minLength": 20,
+        "maxLength": 240
+      }
+    }
+  }
+}

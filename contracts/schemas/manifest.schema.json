@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokebreeder.local/contracts/schemas/manifest.schema.json",
+  "title": "PokéBreeder Atomic R2 Asset Manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "manifest_version",
+    "published_at",
+    "git_sha",
+    "contract_version",
+    "dsl_gbnf_sha256",
+    "attribution",
+    "database",
+    "models"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "manifest_version": {
+      "type": "string",
+      "pattern": "^rel-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{7}$"
+    },
+    "published_at": { "type": "string", "format": "date-time" },
+    "git_sha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "contract_version": { "type": "string", "pattern": "^dsl-v[0-9]+-[a-f0-9]{12}$" },
+    "dsl_gbnf_sha256": { "$ref": "#/$defs/Sha256" },
+    "attribution": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "upstream_model",
+        "license",
+        "license_url",
+        "notice_url",
+        "modifications_url",
+        "data_attribution"
+      ],
+      "properties": {
+        "upstream_model": { "type": "string", "minLength": 1 },
+        "license": { "type": "string", "const": "Apache-2.0" },
+        "license_url": { "type": "string", "format": "uri" },
+        "notice_url": { "type": "string", "format": "uri" },
+        "modifications_url": { "type": "string", "format": "uri" },
+        "data_attribution": { "type": "string", "minLength": 1 }
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["seed"],
+      "properties": {
+        "seed": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "url",
+            "filename",
+            "sizeBytes",
+            "sha256",
+            "compression",
+            "uncompressedSizeBytes",
+            "domainPerimeter"
+          ],
+          "properties": {
+            "url": { "type": "string", "format": "uri" },
+            "filename": {
+              "type": "string",
+              "pattern": "^pokedex-seed-[a-f0-9]{12}\\.json\\.gz$"
+            },
+            "sizeBytes": { "type": "integer", "minimum": 10240 },
+            "sha256": { "$ref": "#/$defs/Sha256" },
+            "compression": { "type": "string", "const": "gzip" },
+            "uncompressedSizeBytes": { "type": "integer", "minimum": 10240 },
+            "domainPerimeter": {
+              "type": "string",
+              "const": "strict-gen9-scarlet-violet"
+            }
+          }
+        }
+      }
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["silly_brain", "brain_plus"],
+      "properties": {
+        "silly_brain": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["display_name", "base_model", "variants"],
+          "properties": {
+            "display_name": { "type": "string", "minLength": 1 },
+            "base_model": { "type": "string", "minLength": 1 },
+            "variants": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["q4_k_m"],
+              "properties": {
+                "q4_k_m": { "$ref": "#/$defs/ModelVariant" }
+              }
+            }
+          }
+        },
+        "brain_plus": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "display_name",
+            "base_model",
+            "training_run_id",
+            "eval_id",
+            "variants"
+          ],
+          "properties": {
+            "display_name": { "type": "string", "minLength": 1 },
+            "base_model": { "type": "string", "minLength": 1 },
+            "training_run_id": {
+              "type": "string",
+              "pattern": "^train-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+$"
+            },
+            "eval_id": {
+              "type": "string",
+              "pattern": "^eval-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+$"
+            },
+            "variants": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["q4_k_m", "q4_k_s", "q3_k_m"],
+              "properties": {
+                "q4_k_m": { "$ref": "#/$defs/ModelVariant" },
+                "q4_k_s": {
+                  "oneOf": [{ "$ref": "#/$defs/ModelVariant" }, { "type": "null" }]
+                },
+                "q3_k_m": {
+                  "oneOf": [{ "$ref": "#/$defs/ModelVariant" }, { "type": "null" }]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "audio": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["piper", "moonshine"],
+          "properties": {
+            "piper": {
+              "oneOf": [{ "$ref": "#/$defs/AudioAssetSpec" }, { "type": "null" }]
+            },
+            "moonshine": {
+              "oneOf": [{ "$ref": "#/$defs/AudioAssetSpec" }, { "type": "null" }]
+            }
+          }
+        },
+        { "type": "null" }
+      ]
+    }
+  },
+  "$defs": {
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ModelVariant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "url",
+        "filename",
+        "quant",
+        "sizeBytes",
+        "sha256",
+        "recommendedMinRamMb",
+        "targetTier"
+      ],
+      "properties": {
+        "url": { "type": "string", "format": "uri" },
+        "filename": { "type": "string", "pattern": "^[a-z0-9._-]+\\.gguf$" },
+        "quant": { "type": "string", "enum": ["Q4_K_M", "Q4_K_S", "Q3_K_M"] },
+        "sizeBytes": { "type": "integer", "minimum": 100000000 },
+        "sha256": { "$ref": "#/$defs/Sha256" },
+        "recommendedMinRamMb": { "type": "integer", "minimum": 2048 },
+        "targetTier": {
+          "type": "string",
+          "enum": ["desktop_default", "desktop_compact", "ios_experimental"]
+        }
+      }
+    },
+    "AudioAssetSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "filename", "sizeBytes", "sha256", "license", "notice_url"],
+      "properties": {
+        "url": { "type": "string", "format": "uri" },
+        "filename": {
+          "type": "string",
+          "pattern": "^[a-z0-9._-]+\\.(onnx|bin|json)$"
+        },
+        "sizeBytes": { "type": "integer", "minimum": 1 },
+        "sha256": { "$ref": "#/$defs/Sha256" },
+        "license": {
+          "type": "string",
+          "enum": ["MIT", "Apache-2.0", "CC0-1.0", "CC-BY-4.0"]
+        },
+        "notice_url": { "type": "string", "format": "uri" }
+      }
+    }
+  }
+}

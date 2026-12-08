@@ -1,0 +1,306 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokebreeder.local/contracts/schemas/eval-report.schema.json",
+  "title": "PokéBreeder Evaluation & Go/No-Go Gate Report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "eval_id",
+    "created_at",
+    "git_sha",
+    "contract_version",
+    "dsl_gbnf_sha256",
+    "pokedex_rl_sha256",
+    "golden_set",
+    "evaluations",
+    "comparison_summary_path"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "eval_id": { "type": "string", "pattern": "^eval-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+$" },
+    "created_at": { "type": "string", "format": "date-time" },
+    "git_sha": { "type": "string", "pattern": "^[a-f0-9]{40}$" },
+    "contract_version": { "type": "string", "pattern": "^dsl-v[0-9]+-[a-f0-9]{12}$" },
+    "dsl_gbnf_sha256": { "$ref": "#/$defs/Sha256" },
+    "pokedex_rl_sha256": { "$ref": "#/$defs/Sha256" },
+    "golden_set": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "total_cases", "judge_model", "inference_params"],
+      "properties": {
+        "path": { "type": "string", "const": "contracts/golden-eval.jsonl" },
+        "sha256": { "$ref": "#/$defs/Sha256" },
+        "total_cases": { "type": "integer", "minimum": 200 },
+        "judge_model": { "type": "string", "const": "gemma4" },
+        "inference_params": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["temperature", "cache_prompt", "enable_thinking", "kv_cache_type"],
+          "properties": {
+            "temperature": { "type": "number", "const": 0 },
+            "cache_prompt": { "type": "boolean", "const": false },
+            "enable_thinking": { "type": "boolean", "const": false },
+            "kv_cache_type": { "type": "string", "enum": ["q8_0", "f16"] }
+          }
+        }
+      }
+    },
+    "evaluations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/ModelEvaluation" }
+    },
+    "comparison_summary_path": {
+      "type": "string",
+      "pattern": "^docs/reports/[a-z0-9._-]+\\.md$"
+    }
+  },
+  "$defs": {
+    "Sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "ModelEvaluation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model_role",
+        "quant",
+        "artifact_filename",
+        "artifact_sha256",
+        "training_run_id",
+        "metrics",
+        "category_breakdown",
+        "gate_decision",
+        "failed_cases_path"
+      ],
+      "properties": {
+        "model_role": { "type": "string", "enum": ["silly_brain", "brain_plus"] },
+        "quant": { "type": "string", "enum": ["Q4_K_M", "Q4_K_S", "Q3_K_M"] },
+        "artifact_filename": { "type": "string", "pattern": "^[a-z0-9._-]+\\.gguf$" },
+        "artifact_sha256": { "$ref": "#/$defs/Sha256" },
+        "training_run_id": {
+          "oneOf": [
+            { "type": "string", "pattern": "^train-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+$" },
+            { "type": "null" }
+          ]
+        },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "gbnf_format_pass_rate",
+            "dsl_tokens_mean",
+            "dsl_tokens_p95",
+            "dsl_execution_success_rate",
+            "exact_intent_match",
+            "graph_result_equivalence",
+            "delta_vs_silly_brain_pp",
+            "constraint_negation_slot_f1",
+            "field_spuriousness_rate",
+            "empty_result_honesty_rate",
+            "abstention_precision",
+            "abstention_recall",
+            "prose_entity_hallucination_rate",
+            "prose_semantic_faithfulness",
+            "latency_e2e_p95_sec",
+            "latency_task_a_p95_sec",
+            "peak_ram_mb",
+            "browser_wllama_parity"
+          ],
+          "properties": {
+            "gbnf_format_pass_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "dsl_tokens_mean": { "type": "number", "minimum": 0 },
+            "dsl_tokens_p95": { "type": "number", "minimum": 0 },
+            "dsl_execution_success_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "exact_intent_match": { "type": "number", "minimum": 0, "maximum": 1 },
+            "graph_result_equivalence": { "type": "number", "minimum": 0, "maximum": 1 },
+            "delta_vs_silly_brain_pp": { "type": "number" },
+            "constraint_negation_slot_f1": { "type": "number", "minimum": 0, "maximum": 1 },
+            "field_spuriousness_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "empty_result_honesty_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "abstention_precision": { "type": "number", "minimum": 0, "maximum": 1 },
+            "abstention_recall": { "type": "number", "minimum": 0, "maximum": 1 },
+            "prose_entity_hallucination_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "prose_semantic_faithfulness": { "type": "number", "minimum": 0, "maximum": 1 },
+            "latency_e2e_p95_sec": { "type": "number", "minimum": 0 },
+            "latency_task_a_p95_sec": { "type": "number", "minimum": 0 },
+            "peak_ram_mb": { "type": "number", "minimum": 0 },
+            "browser_wllama_parity": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["executed", "passed", "cases_tested", "ir_parity_rate", "hangs"],
+              "properties": {
+                "executed": { "type": "boolean" },
+                "passed": { "type": "boolean" },
+                "cases_tested": { "type": "integer", "minimum": 0 },
+                "ir_parity_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                "hangs": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+        "category_breakdown": {
+          "type": "array",
+          "minItems": 7,
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "category",
+              "case_count",
+              "graph_result_equivalence",
+              "prose_semantic_faithfulness",
+              "failed_case_ids"
+            ],
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "multi_constraint",
+                  "colloquial_slang",
+                  "impossible_empty",
+                  "out_of_scope_abstain",
+                  "multi_hop_hard",
+                  "in_domain_utility"
+                ]
+              },
+              "case_count": { "type": "integer", "minimum": 0 },
+              "graph_result_equivalence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "prose_semantic_faithfulness": {
+                "oneOf": [
+                  { "type": "number", "minimum": 0, "maximum": 1 },
+                  { "type": "null" }
+                ]
+              },
+              "failed_case_ids": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        },
+        "gate_decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "status",
+            "promotable_to_r2",
+            "human_waiver",
+            "waiver_reason",
+            "ios_device_qa_verified",
+            "failed_thresholds",
+            "notes"
+          ],
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": ["BASELINE_ONLY", "GO", "CONDITIONAL_GO", "WAIVED_GO", "NO_GO"]
+            },
+            "promotable_to_r2": { "type": "boolean" },
+            "human_waiver": { "type": "boolean", "default": false },
+            "waiver_reason": { "type": ["string", "null"] },
+            "ios_device_qa_verified": { "type": "boolean" },
+            "failed_thresholds": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            },
+            "notes": { "type": "string" }
+          }
+        },
+        "failed_cases_path": {
+          "type": "string",
+          "pattern": "^docs/reports/[a-z0-9._-]+\\.jsonl$"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": { "model_role": { "const": "silly_brain" } },
+            "required": ["model_role"]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "training_run_id": { "type": "null" },
+              "gate_decision": {
+                "type": "object",
+                "properties": {
+                  "status": { "const": "BASELINE_ONLY" },
+                  "promotable_to_r2": { "const": false }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "model_role": { "const": "brain_plus" },
+              "quant": { "const": "Q3_K_M" },
+              "gate_decision": {
+                "type": "object",
+                "properties": { "promotable_to_r2": { "const": true } },
+                "required": ["promotable_to_r2"]
+              }
+            },
+            "required": ["model_role", "quant", "gate_decision"]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "gate_decision": {
+                "type": "object",
+                "properties": { "ios_device_qa_verified": { "const": true } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "gate_decision": {
+                "type": "object",
+                "properties": { "status": { "const": "WAIVED_GO" } },
+                "required": ["status"]
+              }
+            },
+            "required": ["gate_decision"]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "gate_decision": {
+                "type": "object",
+                "properties": {
+                  "human_waiver": { "const": true },
+                  "waiver_reason": { "type": "string", "minLength": 5 }
+                }
+              },
+              "metrics": {
+                "type": "object",
+                "properties": {
+                  "gbnf_format_pass_rate": { "type": "number", "minimum": 0.99 },
+                  "prose_entity_hallucination_rate": { "type": "number", "maximum": 0.02 },
+                  "browser_wllama_parity": {
+                    "type": "object",
+                    "properties": {
+                      "passed": { "const": true },
+                      "hangs": { "const": 0 }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

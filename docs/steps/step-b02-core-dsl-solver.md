@@ -3,7 +3,7 @@ id: "step-b02-core-dsl-solver"
 title: "B02 · Core DSL, Cypher Compiler & Deterministic Solver"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -129,8 +129,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` Brain payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
-- [ ] Handover ready to unblock `step-b03-synthetic-apigen`, `step-b04-training-gguf`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b09-ui-brain`.
+- [x] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` Brain payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
+- [x] Handover ready to unblock `step-b03-synthetic-apigen`, `step-b04-training-gguf`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b09-ui-brain`.

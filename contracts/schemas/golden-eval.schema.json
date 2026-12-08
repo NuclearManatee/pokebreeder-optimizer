@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokebreeder.local/contracts/schemas/golden-eval.schema.json",
+  "title": "PokéBreeder Golden Eval Set Case",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "category",
+    "expected_intent",
+    "user_query",
+    "session_settings",
+    "gold_dsl",
+    "gold_ir",
+    "expected_status",
+    "expected_total_solutions",
+    "expected_top1_signature",
+    "must_cite_notes"
+  ],
+  "properties": {
+    "id": { "type": "string", "pattern": "^gold_[0-9]{3,}$" },
+    "category": {
+      "type": "string",
+      "enum": [
+        "direct",
+        "multi_constraint",
+        "colloquial_slang",
+        "impossible_empty",
+        "out_of_scope_abstain",
+        "multi_hop_hard",
+        "in_domain_utility"
+      ]
+    },
+    "expected_intent": {
+      "type": "string",
+      "enum": ["breeding_plan", "evolution_path", "egg_bridge", "abstain"]
+    },
+    "user_query": { "type": "string", "minLength": 3 },
+    "session_settings": { "$ref": "#/$defs/SessionSettings" },
+    "gold_dsl": { "type": "string", "minLength": 10 },
+    "gold_ir": { "$ref": "#/$defs/BreederQueryIR" },
+    "expected_status": { "type": "string", "enum": ["ok", "empty", "abstain"] },
+    "expected_total_solutions": { "type": "integer", "minimum": 0 },
+    "expected_top1_signature": { "type": ["string", "null"] },
+    "must_cite_notes": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "expected_status": { "enum": ["empty", "abstain"] } },
+        "required": ["expected_status"]
+      },
+      "then": {
+        "properties": {
+          "expected_total_solutions": { "const": 0 },
+          "expected_top1_signature": { "type": "null" }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "SessionSettings": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "allowMirrorHerb",
+        "allowDitto",
+        "forbidTrade",
+        "forbidEvoItems",
+        "maxHops"
+      ],
+      "properties": {
+        "allowMirrorHerb": { "type": "boolean" },
+        "allowDitto": { "type": "boolean" },
+        "forbidTrade": { "type": "boolean" },
+        "forbidEvoItems": { "type": "boolean" },
+        "maxHops": { "type": "integer", "enum": [1, 2, 3] }
+      }
+    },
+    "AbilitySpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind"],
+          "properties": { "kind": { "const": "hidden" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "slug"],
+          "properties": {
+            "kind": { "const": "named" },
+            "slug": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "NatureStat": {
+      "type": "string",
+      "enum": ["attack", "defense", "sp_atk", "sp_def", "speed"]
+    },
+    "BreederQueryIR": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "intent",
+        "entities",
+        "constraints",
+        "overrides"
+      ],
+      "properties": {
+        "schemaVersion": { "type": "string", "const": "ir-v1" },
+        "intent": {
+          "type": "string",
+          "enum": ["breeding_plan", "evolution_path", "egg_bridge", "abstain"]
+        },
+        "entities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "targetPokemon": { "type": "string", "minLength": 1 },
+            "partnerPokemon": { "type": "string", "minLength": 1 },
+            "move": { "type": "string", "minLength": 1 },
+            "ability": { "$ref": "#/$defs/AbilitySpec" },
+            "nature": { "type": "string", "minLength": 1 },
+            "natureUp": { "$ref": "#/$defs/NatureStat" },
+            "natureDown": { "$ref": "#/$defs/NatureStat" },
+            "hatchBooster": { "type": "boolean", "const": true },
+            "fromPokemon": { "type": "string", "minLength": 1 },
+            "toPokemon": { "type": "string", "minLength": 1 },
+            "groupA": { "type": "string", "minLength": 1 },
+            "groupB": { "type": "string", "minLength": 1 }
+          }
+        },
+        "constraints": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "allowMirrorHerb",
+            "allowDitto",
+            "forbidTrade",
+            "forbidEvoItems",
+            "maxHops",
+            "excludedFamilies"
+          ],
+          "properties": {
+            "allowMirrorHerb": { "type": "boolean" },
+            "allowDitto": { "type": "boolean" },
+            "forbidTrade": { "type": "boolean" },
+            "forbidEvoItems": { "type": "boolean" },
+            "maxHops": { "type": "integer", "enum": [1, 2, 3] },
+            "excludedFamilies": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "allowMirrorHerb": { "type": "boolean" },
+            "allowDitto": { "type": "boolean" },
+            "forbidTrade": { "type": "boolean" },
+            "forbidEvoItems": { "type": "boolean" }
+          }
+        },
+        "abstainReason": {
+          "type": "string",
+          "enum": ["battle_stats", "unsupported_gen", "multi_move", "off_topic"]
+        }
+      }
+    }
+  }
+}

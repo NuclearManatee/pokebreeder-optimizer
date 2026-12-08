@@ -1,0 +1,71 @@
+# PokéBreeder Flat DSL Grammar — CORE.1 (Strict Gen 9 scarlet-violet)
+# Compatible with llama.cpp and wllama v4.0 (Qwen3.5-0.8B, enable_thinking=False)
+
+root ::= "intent: " (
+   "breeding_plan\n" breeding-body
+ | "evolution_path\n" evolution-body
+ | "egg_bridge\n" bridge-body
+ | "abstain\n" abstain-body
+)
+
+breeding-body ::=
+   breeding-target
+ | breeding-hatch-booster
+ | breeding-nature-lookup
+
+breeding-target ::= "target: " entity (
+   "\npartner: " entity opt-ditto opt-trade opt-evo-items
+ | opt-move opt-ability opt-nature opt-mirror-herb opt-ditto opt-trade opt-evo-items opt-exclude
+)
+
+breeding-hatch-booster ::= "hatch_booster: true" opt-trade opt-evo-items opt-exclude
+
+breeding-nature-lookup ::=
+   "nature: " nature-name
+ | "nature_up: " stat ("\nnature_down: " stat)?
+ | "nature_down: " stat
+
+evolution-body ::= (
+   "from: " entity ("\nto: " entity)?
+ | "to: " entity
+) opt-trade opt-evo-items opt-exclude
+
+bridge-body ::= "group_a: " egg-group "\ngroup_b: " egg-group opt-trade opt-evo-items opt-exclude
+
+abstain-body ::= "reason: " abstain-reason
+abstain-reason ::= "battle_stats" | "unsupported_gen" | "multi_move" | "off_topic"
+
+opt-move        ::= ("\nmove: " entity)?
+opt-ability     ::= ("\nability: " entity)?
+opt-nature      ::= (
+   "\nnature: " nature-name
+ | "\nnature_up: " stat ("\nnature_down: " stat)?
+ | "\nnature_down: " stat
+)?
+opt-mirror-herb ::= ("\nmirror_herb: " policy)?
+opt-ditto       ::= ("\nditto: " policy)?
+opt-trade       ::= ("\ntrade: " policy)?
+opt-evo-items   ::= ("\nevo_items: " policy)?
+opt-exclude     ::= ("\nexclude: " entity-list)?
+
+policy ::= "allow" | "forbid"
+stat   ::= "attack" | "defense" | "sp_atk" | "sp_def" | "speed"
+
+egg-group ::=
+   "Monster" | "Water 1" | "Bug" | "Flying" | "Field"
+ | "Fairy" | "Grass" | "Human-Like" | "Water 3" | "Mineral"
+ | "Amorphous" | "Water 2" | "Ditto" | "Dragon" | "Undiscovered"
+
+nature-name ::=
+   "Hardy" | "Lonely" | "Brave" | "Adamant" | "Naughty"
+ | "Bold" | "Docile" | "Relaxed" | "Impish" | "Lax"
+ | "Timid" | "Hasty" | "Serious" | "Jolly" | "Naive"
+ | "Modest" | "Mild" | "Quiet" | "Bashful" | "Rash"
+ | "Calm" | "Gentle" | "Sassy" | "Careful" | "Quirky"
+
+entity-list ::= entity (", " entity (", " entity (", " entity (", " entity)?)?)?)?
+entity ::= word (" " word (" " word (" " word (" " word)?)?)?)?
+word ::= wfirst wtail?
+wfirst ::= [A-Za-z]
+wchar  ::= [A-Za-z0-9'.-]
+wtail  ::= wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar (wchar)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?)?

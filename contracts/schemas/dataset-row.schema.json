@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pokebreeder.local/contracts/schemas/dataset-row.schema.json",
+  "title": "PokéBreeder Synthetic Dataset Row (Task A / Task B)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "scenario_id",
+    "task",
+    "intent",
+    "category",
+    "teacher_model",
+    "contract_version",
+    "messages",
+    "trace"
+  ],
+  "properties": {
+    "id": { "type": "string", "minLength": 3 },
+    "scenario_id": { "type": "string", "minLength": 3 },
+    "task": { "type": "string", "enum": ["dsl", "prose"] },
+    "intent": {
+      "type": "string",
+      "enum": ["breeding_plan", "evolution_path", "egg_bridge", "abstain"]
+    },
+    "category": {
+      "type": "string",
+      "enum": [
+        "direct",
+        "multi_constraint",
+        "colloquial_slang",
+        "impossible_empty",
+        "out_of_scope_abstain",
+        "multi_hop_hard",
+        "in_domain_utility"
+      ]
+    },
+    "teacher_model": {
+      "type": "string",
+      "enum": ["deepseek-v4.1-flash", "gpt-oss:120b"]
+    },
+    "contract_version": {
+      "type": "string",
+      "pattern": "^dsl-v[0-9]+-[a-f0-9]{12}$"
+    },
+    "messages": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "prefixItems": [
+        { "$ref": "#/$defs/SystemMessage" },
+        { "$ref": "#/$defs/UserMessage" },
+        { "$ref": "#/$defs/AssistantMessage" }
+      ],
+      "items": false
+    },
+    "trace": { "$ref": "#/$defs/TraceMeta" }
+  },
+  "allOf": [
+    {
+      "if": {
+        "type": "object",
+        "properties": { "task": { "const": "prose" } },
+        "required": ["task"]
+      },
+      "then": {
+        "type": "object",
+        "properties": {
+          "intent": {
+            "type": "string",
+            "enum": ["breeding_plan", "evolution_path", "egg_bridge"]
+          },
+          "trace": {
+            "type": "object",
+            "properties": {
+              "nonce": { "type": "string", "pattern": "^[a-f0-9]{6}$" },
+              "solver_status": { "type": "string", "enum": ["ok", "empty"] },
+              "total_solutions": { "type": "integer", "minimum": 0 },
+              "shown": { "type": "integer", "enum": [0, 1] }
+            },
+            "required": ["nonce", "solver_status", "total_solutions", "shown"]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "SystemMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "content"],
+      "properties": {
+        "role": { "type": "string", "const": "system" },
+        "content": { "type": "string", "minLength": 40 }
+      }
+    },
+    "UserMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "content"],
+      "properties": {
+        "role": { "type": "string", "const": "user" },
+        "content": { "type": "string", "minLength": 3 }
+      }
+    },
+    "AssistantMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "content"],
+      "properties": {
+        "role": { "type": "string", "const": "assistant" },
+        "content": { "type": "string", "minLength": 3 }
+      }
+    },
+    "TraceMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "split_group_key",
+        "style_register",
+        "apigen_judge_model",
+        "apigen_verdict"
+      ],
+      "properties": {
+        "split_group_key": { "type": "string", "minLength": 1 },
+        "style_register": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "gamer_slang",
+            "terse_terminal",
+            "uncertain_indirect",
+            "mild_typo"
+          ]
+        },
+        "apigen_judge_model": { "type": "string", "const": "gemma4" },
+        "apigen_verdict": { "type": "string", "const": "PASS" },
+        "nonce": { "type": "string", "pattern": "^[a-f0-9]{6}$" },
+        "solver_status": { "type": "string", "enum": ["ok", "empty"] },
+        "total_solutions": { "type": "integer", "minimum": 0 },
+        "shown": { "type": "integer", "enum": [0, 1] }
+      }
+    }
+  }
+}
