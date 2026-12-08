@@ -28,4 +28,4 @@ PokéBreeder separates original MIT-licensed source code (`LICENSE`) from third-
 - **`@fontsource/ibm-plex-mono`** — SIL Open Font License 1.1 (SIL OFL 1.1)
 
 ## 6. Core Runtime & Build Dependencies
-- React, Vite, Tailwind CSS v4, TypeScript, Zod, `ajv`, `hash-wasm`, `@xyflow/react`, `@dagrejs/dagre` — permissive licenses (`MIT` / `Apache-2.0` / `ISC`), verified via `npm run check:licenses`.
+- React, Vite, Tailwind CSS v4, TypeScript, Zod, `ajv`, `p-limit`, `hash-wasm`, `@xyflow/react`, `@dagrejs/dagre` — permissive licenses (`MIT` / `Apache-2.0` / `ISC`), verified via `npm run check:licenses`.

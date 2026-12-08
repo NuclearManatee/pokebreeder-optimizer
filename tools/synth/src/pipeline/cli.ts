@@ -1,0 +1,731 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generateHexNonce, serializeBrainPayload } from '@pokebreeder/core';
+import { createRelateGraphRunner } from '@pokebreeder/relate-node';
+import { validateTaskAStage1, validateTaskBStage1 } from '../apigen/stage1-format.ts';
+import { validateTaskAStage2, validateTaskBStage2 } from '../apigen/stage2-exec.ts';
+import {
+  JudgeTelemetryTracker,
+  judgeTaskAWithGemma4,
+  judgeTaskBWithGemma4,
+} from '../apigen/stage3-judge.ts';
+import { loadContracts, loadEnvLocal, resolveRepoRoot } from '../contracts-loader.ts';
+import { OFFPEAK_EXIT_CODE, OffPeakBlockedError } from '../llm/offpeak-guard.ts';
+import {
+  DEFAULT_OLLAMA_CONCURRENCY,
+  MAX_OLLAMA_CONCURRENCY,
+  OllamaCloudClient,
+} from '../llm/ollama-client.ts';
+import {
+  assignTeacherModel,
+  CheckpointStore,
+  synthesizeTaskAUserQuery,
+  synthesizeTaskBProse,
+} from '../llm/teacher-router.ts';
+import { QueryDeduplicator } from '../sampler/dedup.ts';
+import { getQuotaTarget, sampleScenarioSeeds } from '../sampler/program-first.ts';
+import type { DatasetRow, ScenarioSeed, SynthCategory, SynthMode } from '../types.ts';
+import { exportDatasetArtifacts, verifyExistingDatasetDir } from './exporter.ts';
+
+export interface AuditSampleEntry {
+  scenario_id: string;
+  task: 'dsl' | 'prose';
+  category: SynthCategory;
+  style_register: string;
+  verdict: 'PASS' | 'FAIL';
+  judge_stage: 'stage1' | 'stage2' | 'stage3_gemma4';
+  reason_code: string;
+  user_query: string;
+  gold_dsl?: string;
+  solver_status?: string;
+  assistant_prose?: string;
+}
+
+const ALL_CATEGORIES_ORDER: readonly SynthCategory[] = [
+  'direct',
+  'multi_constraint',
+  'colloquial_slang',
+  'impossible_empty',
+  'out_of_scope_abstain',
+  'multi_hop_hard',
+  'in_domain_utility',
+];
+
+function createSeededRng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seededShuffleCopy<T>(items: readonly T[], rng: () => number): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
+  }
+  return arr;
+}
+
+/**
+ * Deterministic seeded stratified audit sampling (P1 #11):
+ * includes all `gemma4` rejections (up to 15), plus proportional random samples
+ * spanning all 7 categories and both `dsl` & `prose` tasks.
+ */
+export function buildStratifiedAuditSamples(
+  failedPool: readonly AuditSampleEntry[],
+  passedPool: readonly AuditSampleEntry[],
+  totalLimit: number = 50,
+  seedNum: number = 20261208
+): AuditSampleEntry[] {
+  const rng = createSeededRng(seedNum);
+  const selected: AuditSampleEntry[] = [];
+  const usedIds = new Set<string>();
+
+  const gemma4Fails = seededShuffleCopy(
+    failedPool.filter((f) => f.judge_stage === 'stage3_gemma4'),
+    rng
+  );
+  const otherFails = seededShuffleCopy(
+    failedPool.filter((f) => f.judge_stage !== 'stage3_gemma4'),
+    rng
+  );
+  for (const f of [...gemma4Fails, ...otherFails]) {
+    if (selected.length >= Math.min(15, totalLimit)) break;
+    const key = `${f.scenario_id}:${f.task}:FAIL`;
+    if (usedIds.has(key)) continue;
+    usedIds.add(key);
+    selected.push(f);
+  }
+
+  // Build shuffled per-(category, task) strata for passing rows
+  const strataQueues = new Map<string, AuditSampleEntry[]>();
+  for (const cat of ALL_CATEGORIES_ORDER) {
+    for (const task of ['dsl', 'prose'] as const) {
+      const subset = passedPool.filter((p) => p.category === cat && p.task === task);
+      strataQueues.set(`${cat}::${task}`, seededShuffleCopy(subset, rng));
+    }
+  }
+
+  // Round-robin across all 7 categories and both tasks so every stratum is covered
+  let progress = true;
+  while (selected.length < totalLimit && progress) {
+    progress = false;
+    for (const cat of ALL_CATEGORIES_ORDER) {
+      for (const task of ['dsl', 'prose'] as const) {
+        if (selected.length >= totalLimit) break;
+        const q = strataQueues.get(`${cat}::${task}`);
+        if (q && q.length > 0) {
+          const item = q.shift()!;
+          const key = `${item.scenario_id}:${item.task}:PASS`;
+          if (!usedIds.has(key)) {
+            usedIds.add(key);
+            selected.push(item);
+          }
+          progress = true;
+        }
+      }
+    }
+  }
+
+  return selected.slice(0, totalLimit);
+}
+
+interface CliArgs {
+  mode: SynthMode;
+  waitOffPeak: boolean;
+  allowPeak: boolean;
+  verifyOnly: boolean;
+  smokeApi: boolean;
+  concurrency: number;
+}
+
+function parseCliArgs(argv: string[]): CliArgs {
+  let mode: SynthMode = 'pilot';
+  let waitOffPeak = false;
+  let allowPeak = false;
+  let verifyOnly = false;
+  let smokeApi = false;
+  let concurrency = DEFAULT_OLLAMA_CONCURRENCY;
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]!;
+    if (arg === '--mode' && argv[i + 1]) {
+      const m = argv[++i]!;
+      if (m === 'mini' || m === 'pilot' || m === 'full') mode = m;
+      else throw new Error(`Invalid --mode "${m}". Expected mini | pilot | full.`);
+    } else if (arg === '--concurrency' && argv[i + 1]) {
+      const parsed = Number(argv[++i]!);
+      if (!Number.isFinite(parsed) || parsed < 1) {
+        throw new Error(`Invalid --concurrency value. Expected positive integer <= ${MAX_OLLAMA_CONCURRENCY}.`);
+      }
+      concurrency = Math.min(Math.floor(parsed), MAX_OLLAMA_CONCURRENCY);
+    } else if (arg === '--wait-offpeak') {
+      waitOffPeak = true;
+    } else if (arg === '--allow-peak') {
+      allowPeak = true;
+    } else if (arg === '--verify-only') {
+      verifyOnly = true;
+    } else if (arg === '--smoke-api') {
+      smokeApi = true;
+    }
+  }
+
+  return { mode, waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency };
+}
+
+function getOutputDirName(mode: SynthMode): string {
+  if (mode === 'mini') return 'pilot-mini';
+  return mode;
+}
+
+async function runSmokeApi(client: OllamaCloudClient): Promise<void> {
+  for (const model of ['deepseek-v4.1-flash', 'gpt-oss:120b', 'gemma4'] as const) {
+    if (model === 'deepseek-v4.1-flash') {
+      await client.assertOrWaitPreFlight(model);
+    }
+    const reply = await client.chat({
+      model,
+      messages: [{ role: 'user', content: 'Reply with OK.' }],
+      temperature: 0,
+      maxTokens: 64,
+    });
+    console.log(`[synth:smoke] ${model} -> "${reply.slice(0, 40)}"`);
+  }
+}
+
+export async function runSynthCli(argv: string[]): Promise<number> {
+  const args = parseCliArgs(argv);
+  const rootDir = resolveRepoRoot();
+  loadEnvLocal(rootDir);
+  const contracts = loadContracts(rootDir);
+  const outDir = join(rootDir, 'artifacts', 'datasets', getOutputDirName(args.mode));
+
+  if (args.verifyOnly) {
+    const audit = verifyExistingDatasetDir(outDir, contracts, {
+      requireGoldenEval: args.mode === 'full',
+      checkFullQuotas: args.mode === 'full',
+    });
+    if (!audit.ok) {
+      console.error('[synth:verify] FAILED:');
+      for (const e of audit.errors) console.error(`  - ${e}`);
+      return 1;
+    }
+    console.log('[synth:verify] OK:', JSON.stringify(audit.stats));
+    return 0;
+  }
+
+  const client = new OllamaCloudClient({
+    concurrency: args.concurrency,
+    allowPeak: args.allowPeak,
+    waitOffPeak: args.waitOffPeak,
+    onLog: (msg) => console.log(msg),
+  });
+  console.log(`[synth:${args.mode}] Ollama request concurrency = ${args.concurrency}`);
+
+  if (args.smokeApi) {
+    await runSmokeApi(client);
+    return 0;
+  }
+
+  if (args.mode === 'full' && (!contracts.goldenEval || contracts.goldenEval.length === 0)) {
+    throw new Error(
+      'Cannot run synth:full before contracts/golden-eval.jsonl (B05 Phase A) exists (I8 / QG3).'
+    );
+  }
+
+  // Pre-flight UTC off-peak guard for DeepSeek
+  await client.assertOrWaitPreFlight('deepseek-v4.1-flash');
+
+  const runner = createRelateGraphRunner(join(rootDir, 'data', 'pokedex.rl'));
+  const quota = getQuotaTarget(args.mode);
+  const { seeds, heldOutGoldenPairs } = await sampleScenarioSeeds({
+    mode: args.mode,
+    runner,
+    goldenEval: contracts.goldenEval,
+  });
+
+  console.log(
+    `[synth:${args.mode}] Sampled ${seeds.length} scenario seeds (heldOutGoldenPairs=${heldOutGoldenPairs}).`
+  );
+
+  mkdirSync(outDir, { recursive: true });
+  const checkpointPath = join(outDir, 'checkpoint.jsonl');
+  const checkpoint = new CheckpointStore(checkpointPath);
+  const priorMap = checkpoint.loadCompleted();
+
+  const deduplicator = new QueryDeduplicator({ goldenEval: contracts.goldenEval });
+  const judgeTelemetry = new JudgeTelemetryTracker();
+
+  const cleanTaskACounts: Record<SynthCategory, number> = {
+    direct: 0,
+    multi_constraint: 0,
+    colloquial_slang: 0,
+    impossible_empty: 0,
+    out_of_scope_abstain: 0,
+    multi_hop_hard: 0,
+    in_domain_utility: 0,
+  };
+  const cleanTaskBCounts: Record<SynthCategory, number> = {
+    direct: 0,
+    multi_constraint: 0,
+    colloquial_slang: 0,
+    impossible_empty: 0,
+    out_of_scope_abstain: 0,
+    multi_hop_hard: 0,
+    in_domain_utility: 0,
+  };
+
+  let stage1Fails = 0;
+  let stage2Fails = 0;
+  let dedupRejects = 0;
+  let taskAAttempts = 0;
+  let taskBAttempts = 0;
+  let taskBPasses = 0;
+
+  const collectedRows: DatasetRow[] = [];
+  const failedAuditPool: AuditSampleEntry[] = [];
+  const passedAuditPool: AuditSampleEntry[] = [];
+
+  const seedsByCategory = new Map<SynthCategory, ScenarioSeed[]>();
+  for (const s of seeds) {
+    const arr = seedsByCategory.get(s.category) ?? [];
+    arr.push(s);
+    seedsByCategory.set(s.category, arr);
+  }
+
+  const processOneSeed = async (
+    category: SynthCategory,
+    seed: ScenarioSeed,
+    idx: number,
+    targetA: number,
+    targetB: number
+  ): Promise<void> => {
+    const teacher = assignTeacherModel(category, idx, args.mode);
+    const prior = priorMap.get(seed.scenarioId);
+
+    let userQuery: string;
+    let stage1AOk = false;
+    let stage2AOk = false;
+    let stage3AVerdict: 'PASS' | 'FAIL' = 'FAIL';
+    let stage3AReason = 'FORMAT_OR_LENGTH';
+
+    if (prior) {
+      taskAAttempts++;
+      userQuery = prior.userQuery;
+      stage1AOk = prior.stage1Ok;
+      stage2AOk = prior.stage2Ok;
+      stage3AVerdict = prior.stage3TaskAVerdict;
+      stage3AReason = prior.stage3TaskAReason;
+      if (!stage1AOk) stage1Fails++;
+      else if (!stage2AOk) stage2Fails++;
+      else {
+        judgeTelemetry.record(prior.teacherModel, {
+          verdict: stage3AVerdict,
+          reason_code: stage3AReason as 'OK',
+          notes: '',
+        });
+      }
+      if (prior.stage3TaskBVerdict) {
+        taskBAttempts++;
+        if (prior.stage3TaskBVerdict === 'PASS') taskBPasses++;
+        judgeTelemetry.record(prior.teacherModel, {
+          verdict: prior.stage3TaskBVerdict,
+          reason_code: (prior.stage3TaskBReason ?? 'OK') as 'OK',
+          notes: '',
+        });
+      }
+    } else {
+      taskAAttempts++;
+      userQuery = await synthesizeTaskAUserQuery(client, seed, teacher);
+
+      const dedupRes = deduplicator.checkAndAdd(category, userQuery);
+      if (!dedupRes.ok) {
+        dedupRejects++;
+        checkpoint.append({
+          scenarioId: seed.scenarioId,
+          teacherModel: teacher,
+          userQuery,
+          stage1Ok: false,
+          stage2Ok: false,
+          stage3TaskAVerdict: 'FAIL',
+          stage3TaskAReason: 'FORMAT_OR_LENGTH',
+          timestamp: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const s1 = validateTaskAStage1(seed.goldDsl, userQuery, {
+        sessionSettings: seed.sessionSettings,
+        styleRegister: seed.styleRegister,
+        intent: seed.intent,
+        category,
+      });
+      stage1AOk = s1.ok;
+      if (!s1.ok) stage1Fails++;
+
+      const s2 = stage1AOk ? await validateTaskAStage2(seed, runner) : { ok: false, errors: [] };
+      stage2AOk = s2.ok;
+      if (stage1AOk && !s2.ok) stage2Fails++;
+
+      if (stage1AOk && stage2AOk) {
+        const jv = await judgeTaskAWithGemma4(client, seed, userQuery);
+        stage3AVerdict = jv.verdict;
+        stage3AReason = jv.reason_code;
+        judgeTelemetry.record(teacher, jv);
+      }
+    }
+
+    if (!prior && stage3AVerdict !== 'PASS') {
+      checkpoint.append({
+        scenarioId: seed.scenarioId,
+        teacherModel: teacher,
+        userQuery,
+        stage1Ok: stage1AOk,
+        stage2Ok: stage2AOk,
+        stage3TaskAVerdict: stage3AVerdict,
+        stage3TaskAReason: stage3AReason,
+        timestamp: new Date().toISOString(),
+      });
+      failedAuditPool.push({
+        scenario_id: seed.scenarioId,
+        task: 'dsl',
+        category,
+        style_register: seed.styleRegister,
+        verdict: 'FAIL',
+        judge_stage: !stage1AOk ? 'stage1' : !stage2AOk ? 'stage2' : 'stage3_gemma4',
+        reason_code: stage3AReason,
+        user_query: userQuery,
+        gold_dsl: seed.goldDsl,
+      });
+      return;
+    }
+
+    if (prior && (prior.stage3TaskAVerdict !== 'PASS' || !prior.stage1Ok || !prior.stage2Ok)) {
+      failedAuditPool.push({
+        scenario_id: seed.scenarioId,
+        task: 'dsl',
+        category,
+        style_register: seed.styleRegister,
+        verdict: 'FAIL',
+        judge_stage: !prior.stage1Ok ? 'stage1' : !prior.stage2Ok ? 'stage2' : 'stage3_gemma4',
+        reason_code: stage3AReason,
+        user_query: userQuery,
+        gold_dsl: seed.goldDsl,
+      });
+      return;
+    }
+
+    if (prior && !deduplicator.checkAndAdd(category, userQuery).ok) {
+      return;
+    }
+
+    const needA = cleanTaskACounts[category] < targetA;
+    const needB =
+      needA &&
+      seed.intent !== 'abstain' &&
+      seed.solveResponse !== null &&
+      cleanTaskBCounts[category] < targetB;
+
+    let proseText = prior?.proseText;
+    let nonce = prior?.nonce;
+    let taskBPassed = prior?.stage3TaskBVerdict === 'PASS';
+    let stage3BReason = prior?.stage3TaskBReason ?? 'OK';
+    let ranTaskBNow = false;
+
+    let proseStageFail: 'stage1' | 'stage2' | 'stage3_gemma4' = 'stage3_gemma4';
+    if (needB && seed.solveResponse && !prior?.proseText) {
+      ranTaskBNow = true;
+      taskBAttempts++;
+      nonce = generateHexNonce();
+      const serialized = serializeBrainPayload(seed.solveResponse.brainPayload, nonce);
+      proseText = await synthesizeTaskBProse(
+        client,
+        contracts.prompts,
+        seed,
+        userQuery,
+        serialized,
+        teacher
+      );
+
+      const sb1 = validateTaskBStage1(
+        proseText,
+        seed.solveResponse.brainPayload,
+        serialized,
+        userQuery
+      );
+      const sb2 = sb1.ok
+        ? await validateTaskBStage2(seed, seed.solveResponse.brainPayload, runner)
+        : { ok: false, errors: [] };
+
+      if (sb1.ok && sb2.ok) {
+        const jvb = await judgeTaskBWithGemma4(
+          client,
+          seed,
+          userQuery,
+          serialized,
+          proseText
+        );
+        taskBPassed = jvb.verdict === 'PASS';
+        stage3BReason = jvb.reason_code;
+        judgeTelemetry.record(teacher, jvb);
+        if (taskBPassed) taskBPasses++;
+      } else {
+        taskBPassed = false;
+        proseStageFail = !sb1.ok ? 'stage1' : 'stage2';
+        stage3BReason = 'EMPTY_HALLUCINATION';
+      }
+    }
+
+    if (!prior || ranTaskBNow) {
+      checkpoint.append({
+        scenarioId: seed.scenarioId,
+        teacherModel: teacher,
+        userQuery,
+        ...(proseText ? { proseText } : {}),
+        stage1Ok: stage1AOk,
+        stage2Ok: stage2AOk,
+        stage3TaskAVerdict: stage3AVerdict,
+        stage3TaskAReason: stage3AReason,
+        ...(needB
+          ? {
+              stage3TaskBVerdict: taskBPassed ? 'PASS' : 'FAIL',
+              stage3TaskBReason: stage3BReason,
+              nonce,
+            }
+          : {}),
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (needB && !taskBPassed) {
+      failedAuditPool.push({
+        scenario_id: seed.scenarioId,
+        task: 'prose',
+        category,
+        style_register: seed.styleRegister,
+        verdict: 'FAIL',
+        judge_stage: proseStageFail,
+        reason_code: stage3BReason,
+        user_query: userQuery,
+        solver_status: seed.solveResponse?.status,
+        assistant_prose: proseText,
+      });
+    }
+
+    // Synchronously re-check quota invariants after async waits
+    const commitNeedA = cleanTaskACounts[category] < targetA;
+    const commitNeedB =
+      commitNeedA &&
+      needB &&
+      taskBPassed &&
+      proseText &&
+      nonce &&
+      seed.solveResponse &&
+      cleanTaskBCounts[category] < targetB;
+    // Never admit Task A if paired Task B failed Stage 1/2/3 verification (e.g. corrupted user_query)
+    const acceptTaskA = commitNeedA && (!needB || Boolean(commitNeedB));
+
+    if (acceptTaskA) {
+      cleanTaskACounts[category]++;
+      collectedRows.push({
+        id: `${seed.scenarioId}_dsl`,
+        scenario_id: seed.scenarioId,
+        task: 'dsl',
+        intent: seed.intent,
+        category,
+        teacher_model: teacher,
+        contract_version: contracts.prompts.contract_version,
+        messages: [
+          { role: 'system', content: contracts.prompts.tasks.dsl.system_prompt },
+          { role: 'user', content: userQuery },
+          { role: 'assistant', content: seed.goldDsl },
+        ],
+        trace: {
+          split_group_key: seed.splitGroupKey,
+          style_register: seed.styleRegister,
+          apigen_judge_model: 'gemma4',
+          apigen_verdict: 'PASS',
+        },
+      });
+
+      passedAuditPool.push({
+        scenario_id: seed.scenarioId,
+        task: 'dsl',
+        category,
+        style_register: seed.styleRegister,
+        verdict: 'PASS',
+        judge_stage: 'stage3_gemma4',
+        reason_code: 'OK',
+        user_query: userQuery,
+        gold_dsl: seed.goldDsl,
+      });
+    }
+
+    if (commitNeedB && proseText && nonce && seed.solveResponse) {
+      cleanTaskBCounts[category]++;
+      const serialized = serializeBrainPayload(seed.solveResponse.brainPayload, nonce);
+      collectedRows.push({
+        id: `${seed.scenarioId}_prose`,
+        scenario_id: seed.scenarioId,
+        task: 'prose',
+        intent: seed.intent,
+        category,
+        teacher_model: teacher,
+        contract_version: contracts.prompts.contract_version,
+        messages: [
+          { role: 'system', content: contracts.prompts.tasks.prose.system_prompt },
+          { role: 'user', content: `${userQuery}\n\n${serialized}` },
+          { role: 'assistant', content: proseText },
+        ],
+        trace: {
+          split_group_key: seed.splitGroupKey,
+          style_register: seed.styleRegister,
+          apigen_judge_model: 'gemma4',
+          apigen_verdict: 'PASS',
+          nonce,
+          solver_status: seed.solveResponse.status,
+          total_solutions: seed.solveResponse.total_solutions,
+          shown: seed.solveResponse.brainPayload.shown,
+        },
+      });
+
+      passedAuditPool.push({
+        scenario_id: seed.scenarioId,
+        task: 'prose',
+        category,
+        style_register: seed.styleRegister,
+        verdict: 'PASS',
+        judge_stage: 'stage3_gemma4',
+        reason_code: 'OK',
+        user_query: userQuery,
+        solver_status: seed.solveResponse.status,
+        assistant_prose: proseText,
+      });
+    }
+  };
+
+  const processCategory = async (category: SynthCategory): Promise<void> => {
+    // Prioritize includeTaskB scenarios first while preserving interleaved intent ratios within each tier
+    const rawPool = seedsByCategory.get(category) ?? [];
+    const pool = [
+      ...rawPool.filter((s) => s.includeTaskB),
+      ...rawPool.filter((s) => !s.includeTaskB),
+    ];
+    const targetA = quota.categoryTaskACounts[category];
+    const targetB = quota.categoryTaskBCounts[category];
+
+    let cursor = 0;
+    while (
+      (cleanTaskACounts[category] < targetA || cleanTaskBCounts[category] < targetB) &&
+      cursor < pool.length
+    ) {
+      const remA = Math.max(0, targetA - cleanTaskACounts[category]);
+      const remB = Math.max(0, targetB - cleanTaskBCounts[category]);
+      // Wave width bounded by remaining Task B (during B phase) or remaining Task A (after B met)
+      // so parallel waves never overshoot quotas or issue unnecessary Task B API calls.
+      const phaseTarget = remB > 0 ? remB : remA;
+      const waveSize = Math.min(args.concurrency, Math.max(1, phaseTarget), pool.length - cursor);
+      const batch = pool.slice(cursor, cursor + waveSize);
+      const startIdx = cursor;
+      cursor += waveSize;
+
+      await Promise.all(
+        batch.map((seed, offset) => processOneSeed(category, seed, startIdx + offset, targetA, targetB))
+      );
+    }
+  };
+
+  try {
+    await Promise.all(
+      (
+        [
+          'multi_hop_hard',
+          'impossible_empty',
+          'in_domain_utility',
+          'direct',
+          'multi_constraint',
+          'colloquial_slang',
+          'out_of_scope_abstain',
+        ] as const
+      ).map((cat) => processCategory(cat))
+    );
+  } catch (err) {
+    if (err instanceof OffPeakBlockedError) {
+      console.error(`[synth] Stopped cleanly at UTC off-peak boundary: ${err.message}`);
+      return OFFPEAK_EXIT_CODE;
+    }
+    throw err;
+  }
+
+  // Deterministic ordering across parallel categories/waves before split & export
+  collectedRows.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
+  failedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
+  passedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
+
+  // Verify quotas met
+  const totalA = collectedRows.filter((r) => r.task === 'dsl').length;
+  const totalB = collectedRows.filter((r) => r.task === 'prose').length;
+  if (totalA !== quota.taskATotal || totalB !== quota.taskBTotal) {
+    throw new Error(
+      `Clean quota shortfall in mode "${args.mode}": got ${totalA}/${quota.taskATotal} Task A, ${totalB}/${quota.taskBTotal} Task B. Re-run with --resume.`
+    );
+  }
+
+  const teacherSummary = judgeTelemetry.summary();
+  const totalAudited = Object.values(teacherSummary).reduce((acc, t) => acc + t.attempted, 0);
+  const totalPassed = Object.values(teacherSummary).reduce((acc, t) => acc + t.passed, 0);
+  const overallJudgePassRate =
+    totalAudited === 0 ? 1 : Number((totalPassed / totalAudited).toFixed(4));
+
+  const auditSamples = buildStratifiedAuditSamples(failedAuditPool, passedAuditPool, 50, 20261208);
+
+  const exported = exportDatasetArtifacts({
+    outDir,
+    mode: args.mode,
+    imatrixLineCount: quota.imatrixLines,
+    contracts,
+    rows: collectedRows,
+    telemetryReport: {
+      ollama_concurrency: args.concurrency,
+      apigen_telemetry: {
+        task_a_attempts: taskAAttempts,
+        task_b_attempts: taskBAttempts,
+        task_b_passes: taskBPasses,
+        dedup_rejects: dedupRejects,
+        stage1_fails: stage1Fails,
+        stage2_fails: stage2Fails,
+        overall_stage3_pass_rate: overallJudgePassRate,
+        by_teacher: teacherSummary,
+      },
+      held_out_golden_pairs: heldOutGoldenPairs,
+      manual_audit_samples_count: auditSamples.length,
+    },
+  });
+
+  // Save manual audit sample sheet for human inspection (gitignored under artifacts/datasets/)
+  writeFileSync(
+    join(outDir, 'manual-audit-samples.json'),
+    `${JSON.stringify(auditSamples, null, 2)}\n`,
+    'utf8'
+  );
+
+  console.log(
+    `[synth:${args.mode}] Complete -> ${exported.trainPath} (${exported.audit.stats.trainRows} train / ${exported.audit.stats.valRows} val / ${exported.audit.stats.testRows} test, ${exported.audit.stats.imatrixLines} imatrix, stage3_pass=${(overallJudgePassRate * 100).toFixed(1)}%)`
+  );
+  return 0;
+}
+
+const isMain = process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) {
+  runSynthCli(process.argv.slice(2))
+    .then((code) => process.exit(code))
+    .catch((err) => {
+      console.error('[synth] Fatal error:', err);
+      process.exit(1);
+    });
+}

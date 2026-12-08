@@ -5,11 +5,15 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "synth:pilot": "echo \"B03 synth pilot not yet configured\"",
-    "synth:full": "echo \"B03 synth full not yet configured\""
+    "test": "vitest run",
+    "synth:pilot": "node --import ./src/ts-resolve-hook.mjs src/pipeline/cli.ts --mode pilot",
+    "synth:mini": "node --import ./src/ts-resolve-hook.mjs src/pipeline/cli.ts --mode mini",
+    "synth:full": "node --import ./src/ts-resolve-hook.mjs src/pipeline/cli.ts --mode full"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",
-    "@pokebreeder/relate-node": "0.1.0"
+    "@pokebreeder/relate-node": "0.1.0",
+    "ajv": "^8.17.1",
+    "p-limit": "^7.3.3"
   }
 }
