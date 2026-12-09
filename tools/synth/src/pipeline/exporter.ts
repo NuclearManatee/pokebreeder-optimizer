@@ -1,9 +1,16 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import Ajv2020 from 'ajv/dist/2020.js';
 import { parseDsl } from '@pokebreeder/core';
 import type { LoadedContracts } from '../contracts-loader.ts';
-import { buildNgrams, extractEntityPairKey, jaccardSimilarity, normalizeQueryKey } from '../sampler/dedup.ts';
+import {
+  buildNgrams,
+  extractEntityPairKey,
+  extractGoldenPairKeys,
+  GOLDEN_NEAR_DUP_THRESHOLD,
+  jaccardSimilarity,
+  normalizeQueryKey,
+} from '../sampler/dedup.ts';
 import type { DatasetRow, SynthCategory, SynthMode } from '../types.ts';
 import { splitGroupedRows } from './splitter.ts';
 
@@ -14,11 +21,13 @@ export interface ExportOptions {
   contracts: LoadedContracts;
   rows: DatasetRow[];
   telemetryReport: Record<string, unknown>;
+  allowDocumentedCutLine?: boolean;
 }
 
 export interface ValidationAuditResult {
   ok: boolean;
   errors: string[];
+  warnings: string[];
   stats: {
     trainRows: number;
     valRows: number;
@@ -28,6 +37,7 @@ export interface ValidationAuditResult {
     imatrixLines: number;
     teacherCounts: Record<string, number>;
     goldenPairHoldoutRatio: number | null;
+    cutLineFreeze?: boolean;
   };
 }
 
@@ -102,9 +112,12 @@ export function validateDatasetSplits(
     checkFullQuotas?: boolean;
     test?: DatasetRow[];
     requireTest?: boolean;
+    /** Accept the documented hackathon volume cut-line (GRAPH.md §3.2) when flagged. */
+    allowDocumentedCutLine?: boolean;
   } = {}
 ): ValidationAuditResult {
   const errors: string[] = [];
+  const warnings: string[] = [];
   const validateRow = createDatasetRowValidator(contracts.datasetRowSchema);
   const test = options.test ?? [];
   if (options.requireTest && test.length === 0) {
@@ -234,9 +247,46 @@ export function validateDatasetSplits(
     }
   }
 
+  let cutLineFreeze = false;
   if (options.checkFullQuotas) {
-    if (taskARows !== 8000 || taskBRows !== 3200) {
-      errors.push(`Full quota mismatch: expected 8,000 Task A + 3,200 Task B, got ${taskARows} + ${taskBRows}.`);
+    const exactQuota = taskARows === 8000 && taskBRows === 3200;
+    const withinCutLine =
+      taskARows >= 4000 && taskARows <= 5000 && taskBRows >= 1600 && taskBRows <= 2000;
+    if (!exactQuota) {
+      if (withinCutLine && options.allowDocumentedCutLine) {
+        cutLineFreeze = true;
+      } else {
+        errors.push(
+          `Full quota mismatch: expected 8,000 Task A + 3,200 Task B, got ${taskARows} + ${taskBRows}.`
+        );
+      }
+    }
+
+    const teacherTotal = Object.values(teacherCounts).reduce((a, b) => a + b, 0);
+    const deepseekShare =
+      teacherTotal > 0 ? (teacherCounts['deepseek-v4.1-flash'] ?? 0) / teacherTotal : 0;
+    if (teacherTotal > 0) {
+      if (deepseekShare < 0.75 || deepseekShare > 0.93) {
+        errors.push(
+          `Teacher mix out of range: deepseek-v4.1-flash share ${(deepseekShare * 100).toFixed(1)}% (hard band 75-93%, expected ~85%).`
+        );
+      } else if (deepseekShare < 0.8 || deepseekShare > 0.9) {
+        warnings.push(
+          `Teacher mix ${(deepseekShare * 100).toFixed(1)}% is outside the ~85% ±5pp target band.`
+        );
+      }
+    }
+
+    const totalRows = allRows.length;
+    if (totalRows > 0) {
+      const valShare = val.length / totalRows;
+      const testShare = test.length / totalRows;
+      if (valShare < 0.035 || valShare > 0.065) {
+        errors.push(`Val split share ${(valShare * 100).toFixed(1)}% outside ~5% (90/5/5) target.`);
+      }
+      if (testShare < 0.035 || testShare > 0.065) {
+        errors.push(`Test split share ${(testShare * 100).toFixed(1)}% outside ~5% (90/5/5) target.`);
+      }
     }
   }
 
@@ -264,7 +314,7 @@ export function validateDatasetSplits(
       }
     }
 
-    const goldenPairs = new Set<string>();
+    const goldenPairs = extractGoldenPairKeys(contracts.goldenEval, { excludeIconic: true });
     for (const g of contracts.goldenEval) {
       const gNorm = normalizeQueryKey(g.user_query);
       if (trainQueries.has(gNorm)) {
@@ -273,16 +323,10 @@ export function validateDatasetSplits(
       }
       const gGram = buildNgrams(gNorm);
       for (const tg of trainGrams) {
-        if (jaccardSimilarity(gGram, tg) >= 0.82) {
+        if (jaccardSimilarity(gGram, tg) >= GOLDEN_NEAR_DUP_THRESHOLD) {
           errors.push(`Golden eval near-duplicate overlap on "${g.id}".`);
           break;
         }
-      }
-      try {
-        const gp = extractEntityPairKey(parseDsl(g.gold_dsl));
-        if (gp) goldenPairs.add(gp);
-      } catch {
-        // ignore
       }
     }
 
@@ -303,6 +347,7 @@ export function validateDatasetSplits(
   return {
     ok: errors.length === 0,
     errors,
+    warnings,
     stats: {
       trainRows: train.length,
       valRows: val.length,
@@ -312,6 +357,7 @@ export function validateDatasetSplits(
       imatrixLines: imatrixLines.length,
       teacherCounts,
       goldenPairHoldoutRatio,
+      cutLineFreeze,
     },
   };
 }
@@ -330,6 +376,7 @@ export function exportDatasetArtifacts(options: ExportOptions): {
   const audit = validateDatasetSplits(train, val, imatrixLines, options.contracts, {
     requireGoldenEval: options.mode === 'full',
     checkFullQuotas: options.mode === 'full',
+    allowDocumentedCutLine: options.allowDocumentedCutLine,
     test,
     requireTest: true,
   });
@@ -337,6 +384,7 @@ export function exportDatasetArtifacts(options: ExportOptions): {
   if (!audit.ok) {
     throw new Error(`Dataset validation failed:\n  - ${audit.errors.join('\n  - ')}`);
   }
+  for (const w of audit.warnings) console.warn('[synth:export] WARN:', w);
 
   mkdirSync(options.outDir, { recursive: true });
   const trainPath = join(options.outDir, 'train.jsonl');
@@ -401,8 +449,21 @@ export function verifyExistingDatasetDir(
     readFileSync(join(datasetDir, 'imatrix-calib.txt'), 'utf8')
   );
 
+  let allowDocumentedCutLine = false;
+  const reportPath = join(datasetDir, 'synth-summary.json');
+  if (existsSync(reportPath)) {
+    try {
+      allowDocumentedCutLine =
+        (JSON.parse(readFileSync(reportPath, 'utf8')) as { cut_line_freeze?: boolean })
+          .cut_line_freeze === true;
+    } catch {
+      allowDocumentedCutLine = false;
+    }
+  }
+
   return validateDatasetSplits(train, val, imatrixLines, contracts, {
     ...options,
+    allowDocumentedCutLine,
     test,
     requireTest: true,
   });

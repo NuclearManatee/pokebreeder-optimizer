@@ -1,6 +1,26 @@
-import type { BreederQueryIR } from '@pokebreeder/core';
+import {
+  DEFAULT_SETTINGS,
+  parseDsl,
+  type BreederQueryIR,
+  type SessionSettings,
+} from '@pokebreeder/core';
 import type { GoldenEvalEntry } from '../contracts-loader.ts';
 import type { SynthCategory } from '../types.ts';
+
+/** Shared Jaccard threshold for golden-eval near-duplicate rejection/verification. */
+export const GOLDEN_NEAR_DUP_THRESHOLD = 0.68;
+
+/**
+ * Iconic demo pairs are intentionally allowed in training (under paraphrased
+ * queries), so they are excluded from the unseen-pair holdout *and* from its
+ * denominator everywhere.
+ */
+export const ICONIC_DEMO_PAIRS = new Set<string>([
+  'bp:squirtle:dragon-dance',
+  'bp:pichu:volt-tackle',
+  'bp:vulpix-alola:freeze-dry',
+  'bp:vulpix-alola:moonblast',
+]);
 
 /**
  * Normalizes a natural-language query for exact deduplication and golden-eval disjointness.
@@ -70,6 +90,29 @@ export function extractEntityPairKey(ir: BreederQueryIR): string | null {
 }
 
 /**
+ * Canonical set of entity-pair keys represented by the Golden Eval Set, parsed
+ * with each case's own `session_settings` so non-default cases are not dropped.
+ */
+export function extractGoldenPairKeys(
+  goldenEval: GoldenEvalEntry[] | null | undefined,
+  options: { excludeIconic?: boolean } = {}
+): Set<string> {
+  const out = new Set<string>();
+  for (const g of goldenEval ?? []) {
+    try {
+      const settings =
+        (g as GoldenEvalEntry & { session_settings?: SessionSettings }).session_settings ??
+        DEFAULT_SETTINGS;
+      const key = extractEntityPairKey(parseDsl(g.gold_dsl, settings));
+      if (key && !(options.excludeIconic && ICONIC_DEMO_PAIRS.has(key))) out.add(key);
+    } catch {
+      // ignore invalid golden entries
+    }
+  }
+  return out;
+}
+
+/**
  * Computes canonical split_group_key for cross-task 95/5 split isolation.
  */
 export function computeSplitGroupKey(ir: BreederQueryIR, fallbackId: string): string {
@@ -104,13 +147,17 @@ export interface DedupOptions {
 
 export class QueryDeduplicator {
   private readonly exactSeen = new Set<string>();
-  private readonly categoryGrams = new Map<SynthCategory, Set<string>[]>();
+  private readonly entries: Array<{
+    category: SynthCategory;
+    grams4: Set<string>;
+    grams3?: Set<string>;
+  }> = [];
   private readonly goldenExact = new Set<string>();
   private readonly goldenGrams: Set<string>[] = [];
   private readonly threshold: number;
 
   constructor(options: DedupOptions = {}) {
-    this.threshold = options.similarityThreshold ?? 0.68;
+    this.threshold = options.similarityThreshold ?? GOLDEN_NEAR_DUP_THRESHOLD;
     for (const entry of options.goldenEval ?? []) {
       const norm = normalizeQueryKey(entry.user_query);
       if (norm) {
@@ -120,9 +167,15 @@ export class QueryDeduplicator {
     }
   }
 
+  private thresholdFor(category: SynthCategory): number {
+    return category === 'out_of_scope_abstain'
+      ? Math.min(this.threshold, 0.55)
+      : this.threshold;
+  }
+
   /**
    * Returns `{ ok: true }` and records the query if it is neither an exact/near-duplicate
-   * nor overlapping with `contracts/golden-eval.jsonl`.
+   * (within or across categories) nor overlapping with `contracts/golden-eval.jsonl`.
    */
   checkAndAdd(category: SynthCategory, userQuery: string): { ok: true } | { ok: false; reason: string } {
     const norm = normalizeQueryKey(userQuery);
@@ -136,28 +189,39 @@ export class QueryDeduplicator {
       return { ok: false, reason: 'exact_duplicate' };
     }
 
-    const goldenCheckGrams = buildNgrams(norm, 4);
+    const grams4 = buildNgrams(norm, 4);
+    const grams3 = category === 'out_of_scope_abstain' ? buildNgrams(norm, 3) : undefined;
     for (const gGrams of this.goldenGrams) {
-      if (jaccardSimilarity(goldenCheckGrams, gGrams) >= this.threshold) {
+      if (jaccardSimilarity(grams4, gGrams) >= this.threshold) {
         return { ok: false, reason: 'golden_eval_near_overlap' };
       }
     }
 
-    const gramSize = category === 'out_of_scope_abstain' ? 3 : 4;
-    const catThreshold =
-      category === 'out_of_scope_abstain' ? Math.min(this.threshold, 0.55) : this.threshold;
-    const grams = gramSize === 4 ? goldenCheckGrams : buildNgrams(norm, gramSize);
-
-    const catList = this.categoryGrams.get(category) ?? [];
-    for (const existing of catList) {
-      if (jaccardSimilarity(grams, existing) >= catThreshold) {
-        return { ok: false, reason: 'near_duplicate' };
+    const catThreshold = this.thresholdFor(category);
+    for (const existing of this.entries) {
+      if (category === 'out_of_scope_abstain' && existing.category === category) {
+        // Original abstain behaviour: tighter 3-gram comparison at 0.55.
+        if (grams3 && existing.grams3 && jaccardSimilarity(grams3, existing.grams3) >= catThreshold) {
+          return { ok: false, reason: 'near_duplicate' };
+        }
+        continue;
+      }
+      // Cross-category uses the more permissive of the two 4-gram thresholds so
+      // distinct intents are not over-rejected; abstain's 0.55 applies within abstain.
+      const effective =
+        existing.category === category
+          ? catThreshold
+          : Math.max(catThreshold, this.thresholdFor(existing.category));
+      if (jaccardSimilarity(grams4, existing.grams4) >= effective) {
+        return {
+          ok: false,
+          reason: existing.category === category ? 'near_duplicate' : 'cross_category_near_duplicate',
+        };
       }
     }
 
     this.exactSeen.add(norm);
-    catList.push(grams);
-    this.categoryGrams.set(category, catList);
+    this.entries.push({ category, grams4, ...(grams3 ? { grams3 } : {}) });
     return { ok: true };
   }
 }

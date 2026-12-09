@@ -69,23 +69,27 @@ async function runHostileJudgePrompt(
 ): Promise<JudgeVerdict> {
   let lastErr: unknown;
   for (let retry = 0; retry <= 2; retry++) {
+    // Operational failures (auth/quota/off-peak/transport) must propagate from
+    // `client.chat` and abort the run: swallowing them as a FAIL verdict would
+    // checkpoint that FAIL forever and silently burn the whole seed pool.
+    const raw = await client.chat({
+      model: 'gemma4',
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You are a strict cross-family APIGen verifier for Pokemon Scarlet & Violet breeding data. Return strictly valid JSON matching the schema. Set verdict="PASS" ONLY when reason_code="OK".',
+        },
+        { role: 'user', content: prompt },
+      ],
+      temperature: 0,
+      format: JUDGE_OUTPUT_SCHEMA,
+      maxTokens: 256,
+    });
     try {
-      const raw = await client.chat({
-        model: 'gemma4',
-        messages: [
-          {
-            role: 'system',
-            content:
-              'You are a strict cross-family APIGen verifier for Pokemon Scarlet & Violet breeding data. Return strictly valid JSON matching the schema. Set verdict="PASS" ONLY when reason_code="OK".',
-          },
-          { role: 'user', content: prompt },
-        ],
-        temperature: 0,
-        format: JUDGE_OUTPUT_SCHEMA,
-        maxTokens: 256,
-      });
       return parseAndValidateJudgeResponse(raw);
     } catch (err) {
+      // Only malformed/inconsistent judge output is retried and finally FAILed.
       lastErr = err;
     }
   }

@@ -18,8 +18,20 @@ import shutil
 import subprocess
 import sys
 import time
+import traceback
+import warnings
 from pathlib import Path
 from typing import Any
+
+# Keep the operator log readable: HF/transformers/tokenizers chatter is noise,
+# real failures are printed explicitly with a timestamp below.
+os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+warnings.filterwarnings("ignore")
+
+
+def _ts() -> str:
+    return dt.datetime.now().strftime("%H:%M:%S")
 
 
 def _load_ledger_module() -> Any:
@@ -325,7 +337,7 @@ def main() -> int:
                 "val_loss_task_b": round(loss_b, 6),
             }
             self.points.append(pt)
-            print(f"[val] {pt}")
+            print(f"[{_ts()}] [val] {pt}", flush=True)
 
             # Guardrail: disallow selecting a checkpoint that regresses val_loss_task_a significantly
             if self.best_a is None or loss_a <= self.best_a + 0.015:
@@ -337,6 +349,24 @@ def main() -> int:
                     self.best_point = pt
                     self.save_best_dir.mkdir(parents=True, exist_ok=True)
                     model.save_pretrained(str(self.save_best_dir))
+
+    class StepHeartbeat(TrainerCallback):
+        """Timestamped step heartbeat so a long phase is distinguishable from a hang."""
+
+        def __init__(self, every: int = 20) -> None:
+            self.every = every
+            self.last_loss: float | None = None
+
+        def on_log(self, cb_args: Any, state: Any, control: Any, logs: dict[str, Any] | None = None, **kwargs: Any) -> None:
+            if logs and "loss" in logs:
+                self.last_loss = float(logs["loss"])
+            step = int(getattr(state, "global_step", 0))
+            max_steps = int(getattr(state, "max_steps", 0))
+            if step > 0 and step % self.every == 0 and self.last_loss is not None:
+                print(
+                    f"[{_ts()}] [train] step {step}/{max_steps} epoch={float(state.epoch or 0):.3f} loss={self.last_loss:.4f}",
+                    flush=True,
+                )
 
     print(f"[train] Stage 1 · Clean LoRA BF16 ({stage1_epochs} epochs, lr={stage1_lr})...")
     s1_cb = SplitValCallback(s1_best_dir)
@@ -354,7 +384,7 @@ def main() -> int:
         weight_decay=0.01,
         max_grad_norm=1.0,
         bf16=True,
-        logging_steps=max(1, s1_eval_steps // 2),
+        logging_steps=max(1, min(20, s1_eval_steps)),
         eval_strategy="steps",
         eval_steps=s1_eval_steps,
         save_strategy="no",
@@ -368,7 +398,7 @@ def main() -> int:
         train_dataset=train_ds,
         eval_dataset=val_ds,
         data_collator=collate_fn,
-        callbacks=[s1_cb],
+        callbacks=[s1_cb, StepHeartbeat()],
     )
     s1_trainer.train()
 
@@ -393,6 +423,7 @@ def main() -> int:
     stage2_points: list[dict[str, Any]] = []
     stage2_enabled = False
     quant_scheme: str | None = None
+    qat_failure_reason: str | None = None
 
     try:
         import torchao  # type: ignore
@@ -456,7 +487,7 @@ def main() -> int:
                 weight_decay=0.01,
                 max_grad_norm=1.0,
                 bf16=True,
-                logging_steps=max(1, s2_eval_steps // 2),
+                logging_steps=max(1, min(20, s2_eval_steps)),
                 eval_strategy="steps",
                 eval_steps=s2_eval_steps,
                 save_strategy="no",
@@ -470,7 +501,7 @@ def main() -> int:
                 train_dataset=train_ds,
                 eval_dataset=val_ds,
                 data_collator=collate_fn,
-                callbacks=[s2_cb],
+                callbacks=[s2_cb, StepHeartbeat()],
             )
             s2_trainer.train()
             stage2_points = s2_cb.points
@@ -500,7 +531,12 @@ def main() -> int:
             else:
                 print("[train] Escape hatch triggered: Stage 2 QAT regressed val_loss_task_a; using best Stage 1 BF16 checkpoint.")
         except Exception as qat_exc:
-            print(f"[train] Escape hatch triggered: TorchAO QAT unavailable or incompatible ({qat_exc}); using best Stage 1 BF16 checkpoint.")
+            qat_failure_reason = f"{type(qat_exc).__name__}: {qat_exc}"
+            print(
+                f"[{_ts()}] [train] Stage 2 QAT failed ({qat_failure_reason}); using best Stage 1 BF16 checkpoint.",
+                flush=True,
+            )
+            print(traceback.format_exc(), file=sys.stderr)
 
     if selected_stage == "stage1":
         if args.output_dir.exists():
@@ -572,6 +608,7 @@ def main() -> int:
                 "lr_scheduler": "cosine",
                 "warmup_ratio": 0.05,
                 "eval_interval_epochs": eval_interval_epochs if stage2_enabled else 0,
+                "failure_reason": qat_failure_reason,
             },
         },
         "token_ledger": ledger_report["token_ledger"],

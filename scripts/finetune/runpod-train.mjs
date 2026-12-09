@@ -445,11 +445,11 @@ async function cmdSetup(pod, opts, env, rootDir) {
     "echo '[setup] Extracting staged files...'",
     'tar -xzf .stage-bundle.tar.gz && mv .pod-env.local .env.local && rm -f .stage-bundle.tar.gz',
     "echo '[setup] Ensuring cmake via PyPI (skipping apt mirrors)...'",
-    'which cmake >/dev/null 2>&1 || pip install --no-cache-dir --progress-bar off cmake',
+    'which cmake >/dev/null 2>&1 || pip install -q --no-cache-dir --progress-bar off cmake',
     `python3 -c 'import torch; open("/tmp/keep_torch.txt","w").write(f"torch=={torch.__version__}\\n")'`,
     "echo '[setup] Installing HF + PEFT + TorchAO + R2 deps (keeping preinstalled torch)...'",
-    `pip install --no-cache-dir --progress-bar off -c /tmp/keep_torch.txt ${pkgsStr} || pip install --no-cache-dir --progress-bar off --no-deps ${pkgsStr}`,
-    `pip install --no-cache-dir --progress-bar off ${extraStr}`,
+    `pip install -q --no-cache-dir --progress-bar off -c /tmp/keep_torch.txt ${pkgsStr} || pip install -q --no-cache-dir --progress-bar off --no-deps ${pkgsStr}`,
+    `pip install -q --no-cache-dir --progress-bar off ${extraStr}`,
     "echo '[setup] Verifying CUDA and imports...'",
     `python3 -c 'import torch, transformers, trl, peft, torchao, datasets, boto3, jsonschema, jinja2; assert torch.cuda.is_available(), "CUDA not available on this RunPod host"; print("READY", torch.__version__, "CUDA", torch.cuda.is_available(), "TRANSFORMERS", transformers.__version__, "TORCHAO", torchao.__version__)'`,
   ].join('; ');
@@ -459,7 +459,7 @@ async function cmdSetup(pod, opts, env, rootDir) {
 
 function cmdRun(pod, opts) {
   const qatFlag = opts.disableStage2Qat ? ' --disable-stage2-qat' : '';
-  const remoteCmd = [
+  const inner = [
     'set -euo pipefail',
     'cd /workspace/pb',
     'export PYTHONUNBUFFERED=1',
@@ -468,6 +468,9 @@ function cmdRun(pod, opts) {
     `python3 -u ml/02_train_lora_qat.py --dataset ${opts.dataset} --output-dir artifacts/models/merged_bf16 --seed 42${qatFlag}`,
     `bash ml/03_export_gguf.sh --dataset ${opts.dataset} --export-q4-k-s ${opts.exportQ4KS} --export-q3-k-m ${opts.exportQ3KM}`,
   ].join('; ');
+  // Persist the full log on the pod (survives an SSH drop) while still streaming locally.
+  // `cd` must happen before `tee` so the log lands in /workspace/pb/artifacts/models/run.log.
+  const remoteCmd = `cd /workspace/pb; mkdir -p artifacts/models; set -o pipefail; ( ${inner} ) 2>&1 | tee -a artifacts/models/run.log`;
   runSsh(pod, remoteCmd);
 }
 
@@ -516,22 +519,30 @@ print(json.dumps(out, indent=2))
   runSsh(pod, `cd /workspace/pb && python3 - <<'PY'\n${py}\nPY`);
 }
 
-function cmdPull(pod, rootDir) {
+function cmdPull(pod, rootDir, { required = true } = {}) {
   const outDir = join(rootDir, 'artifacts', 'models');
   mkdirSync(outDir, { recursive: true });
+  const mandatory = new Set(['token-ledger.json', 'train-metadata.json', 'training-report.json']);
+  const missing = [];
   for (const fname of [
     'token-ledger.json',
     'train-metadata.json',
     'smoke-results.json',
     'training-report.json',
     'qualitative-compare.json',
+    'run.log',
   ]) {
     const res = spawnSync(
       'scp',
       [...sshBaseArgs(), '-P', String(pod.port), `root@${pod.ip}:/workspace/pb/artifacts/models/${fname}`, join(outDir, fname)],
       { stdio: 'inherit', encoding: 'utf8' },
     );
-    console.log(`[pull] ${fname}: ${res.status === 0 ? 'OK' : 'MISSING'}`);
+    const ok = res.status === 0;
+    console.log(`[pull] ${fname}: ${ok ? 'OK' : 'MISSING'}`);
+    if (!ok && mandatory.has(fname)) missing.push(fname);
+  }
+  if (required && missing.length > 0) {
+    throw new Error(`Mandatory artifact(s) missing from pod: ${missing.join(', ')}`);
   }
 }
 
@@ -608,12 +619,20 @@ export async function runFinetuneCli(argv, rootDir = resolve(dirname(fileURLToPa
     cmdPull(pod, rootDir);
     return 0;
   } finally {
-    if (pod?.id && !opts.keepPod) {
+    if (pod?.id) {
+      // Best-effort: recover logs / diagnostics before the pod disappears.
       try {
-        await cmdTerminate(apiKey, opts, rootDir, pod.id);
-      } catch (termErr) {
-        console.error(`[runpod] CRITICAL: Failed auto-terminating pod ${pod.id}:`, termErr);
-        console.error(`[runpod] Terminate immediately in RunPod console or run: node scripts/finetune/runpod-train.mjs --step terminate --pod-id ${pod.id}`);
+        cmdPull(pod, rootDir, { required: false });
+      } catch (pullErr) {
+        console.error(`[runpod] Best-effort log pull failed:`, pullErr);
+      }
+      if (!opts.keepPod) {
+        try {
+          await cmdTerminate(apiKey, opts, rootDir, pod.id);
+        } catch (termErr) {
+          console.error(`[runpod] CRITICAL: Failed auto-terminating pod ${pod.id}:`, termErr);
+          console.error(`[runpod] Terminate immediately in RunPod console or run: node scripts/finetune/runpod-train.mjs --step terminate --pod-id ${pod.id}`);
+        }
       }
     }
   }

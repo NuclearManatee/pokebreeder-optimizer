@@ -15,17 +15,20 @@ import { OFFPEAK_EXIT_CODE, OffPeakBlockedError } from '../llm/offpeak-guard.ts'
 import {
   DEFAULT_OLLAMA_CONCURRENCY,
   MAX_OLLAMA_CONCURRENCY,
+  OllamaAuthOrQuotaError,
   OllamaCloudClient,
 } from '../llm/ollama-client.ts';
 import {
   assignTeacherModel,
   CheckpointStore,
+  computeSeedFingerprint,
   synthesizeTaskAUserQuery,
   synthesizeTaskBProse,
+  type CheckpointEntry,
 } from '../llm/teacher-router.ts';
-import { QueryDeduplicator } from '../sampler/dedup.ts';
+import { extractGoldenPairKeys, QueryDeduplicator } from '../sampler/dedup.ts';
 import { getQuotaTarget, sampleScenarioSeeds } from '../sampler/program-first.ts';
-import type { DatasetRow, ScenarioSeed, SynthCategory, SynthMode } from '../types.ts';
+import type { DatasetRow, QuotaTarget, ScenarioSeed, SynthCategory, SynthMode } from '../types.ts';
 import { exportDatasetArtifacts, verifyExistingDatasetDir } from './exporter.ts';
 
 export interface AuditSampleEntry {
@@ -51,6 +54,85 @@ const ALL_CATEGORIES_ORDER: readonly SynthCategory[] = [
   'multi_hop_hard',
   'in_domain_utility',
 ];
+
+/** Failed seeds are retried on resume up to this many total attempts. */
+const MAX_SEED_ATTEMPTS = 2;
+
+/** Fatal run abort (never swallowed by per-seed error isolation). */
+class SynthAbortError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SynthAbortError';
+  }
+}
+
+/**
+ * FIFO admission queue: makes near-duplicate admission deterministic by
+ * reserving a ticket synchronously at seed start and resolving it in seed order
+ * regardless of API latency.
+ */
+export class AdmissionQueue {
+  private tail: Promise<void> = Promise.resolve();
+
+  reserve(): { ready: Promise<void>; release: () => void } {
+    let releaseTurn!: () => void;
+    const turn = new Promise<void>((resolve) => {
+      releaseTurn = resolve;
+    });
+    const ready = this.tail;
+    this.tail = this.tail.then(() => turn);
+    let released = false;
+    return {
+      ready,
+      release: () => {
+        if (released) return;
+        released = true;
+        releaseTurn();
+      },
+    };
+  }
+}
+
+function isRetryableCheckpointFailure(entry: CheckpointEntry): boolean {
+  if ((entry.attempt ?? 0) >= MAX_SEED_ATTEMPTS) return false;
+  if (!entry.stage1Ok || !entry.stage2Ok || entry.stage3TaskAVerdict !== 'PASS') return true;
+  return entry.stage3TaskBVerdict === 'FAIL';
+}
+
+/**
+ * Pure quota decision shared by the run loop and its tests. The documented
+ * hackathon cut-line is only honoured when explicitly accepted.
+ */
+export function resolveQuotaOutcome(
+  totalA: number,
+  totalB: number,
+  quota: QuotaTarget,
+  mode: SynthMode,
+  acceptCutLine: boolean
+): { ok: boolean; cutLineFreeze: boolean; message: string } {
+  if (totalA === quota.taskATotal && totalB === quota.taskBTotal) {
+    return { ok: true, cutLineFreeze: false, message: '' };
+  }
+  const withinCutLine =
+    acceptCutLine &&
+    mode === 'full' &&
+    totalA >= 4000 &&
+    totalA <= 5000 &&
+    totalB >= 1600 &&
+    totalB <= 2000;
+  if (withinCutLine) {
+    return {
+      ok: true,
+      cutLineFreeze: true,
+      message: `Volume cut-line freeze engaged: ${totalA} Task A + ${totalB} Task B (documented in synth-summary.json).`,
+    };
+  }
+  return {
+    ok: false,
+    cutLineFreeze: false,
+    message: `Clean quota shortfall in mode "${mode}": got ${totalA}/${quota.taskATotal} Task A, ${totalB}/${quota.taskBTotal} Task B. Re-run with --resume.`,
+  };
+}
 
 function createSeededRng(seed: number): () => number {
   let state = seed >>> 0;
@@ -143,6 +225,7 @@ export interface CliArgs {
   verifyOnly: boolean;
   smokeApi: boolean;
   concurrency: number;
+  acceptCutLine: boolean;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -152,6 +235,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let allowPeak = false;
   let verifyOnly = false;
   let smokeApi = false;
+  let acceptCutLine = false;
   let concurrency = DEFAULT_OLLAMA_CONCURRENCY;
 
   for (let i = 0; i < argv.length; i++) {
@@ -188,6 +272,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
       verifyOnly = true;
     } else if (arg === '--smoke-api') {
       smokeApi = true;
+    } else if (arg === '--accept-cut-line') {
+      acceptCutLine = true;
     } else if (arg === '--resume') {
       // CheckpointStore automatically resumes from existing checkpoint.jsonl entries.
     }
@@ -212,7 +298,7 @@ export function parseCliArgs(argv: string[]): CliArgs {
     cover = 100;
   }
 
-  return { mode, ...(cover !== undefined ? { cover } : {}), waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency };
+  return { mode, ...(cover !== undefined ? { cover } : {}), waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency, acceptCutLine };
 }
 
 function getOutputDirName(mode: SynthMode): string {
@@ -252,6 +338,7 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       for (const e of audit.errors) console.error(`  - ${e}`);
       return 1;
     }
+    for (const w of audit.warnings) console.warn('[synth:verify] WARN:', w);
     console.log('[synth:verify] OK:', JSON.stringify(audit.stats));
     return 0;
   }
@@ -297,6 +384,12 @@ export async function runSynthCli(argv: string[]): Promise<number> {
 
   const deduplicator = new QueryDeduplicator({ goldenEval: contracts.goldenEval });
   const judgeTelemetry = new JudgeTelemetryTracker();
+  const admissionQueue = new AdmissionQueue();
+  const runStartedAt = Date.now();
+  const acceptedPairKeys = new Set<string>();
+  const goldenPairKeys = extractGoldenPairKeys(contracts.goldenEval, { excludeIconic: true });
+  let transientSeedErrors = 0;
+  let staleCheckpointEntries = 0;
 
   const cleanTaskACounts: Record<SynthCategory, number> = {
     direct: 0,
@@ -335,6 +428,35 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     seedsByCategory.set(s.category, arr);
   }
 
+  let lastProgressTotal = 0;
+  const progressTick = (): void => {
+    const totalA = Object.values(cleanTaskACounts).reduce((a, b) => a + b, 0);
+    const totalB = Object.values(cleanTaskBCounts).reduce((a, b) => a + b, 0);
+    const total = totalA + totalB;
+    if (total - lastProgressTotal < 100) return;
+    lastProgressTotal = total;
+    const unseen =
+      goldenPairKeys.size === 0
+        ? null
+        : [...goldenPairKeys].filter((k) => !acceptedPairKeys.has(k)).length / goldenPairKeys.size;
+    const elapsedSec = Math.round((Date.now() - runStartedAt) / 1000);
+    console.log(
+      `[synth:${args.mode}] progress A=${totalA}/${quota.taskATotal} B=${totalB}/${quota.taskBTotal} rows=${total} elapsed=${elapsedSec}s goldenUnseen=${
+        unseen === null ? 'n/a' : `${(unseen * 100).toFixed(1)}%`
+      }`
+    );
+    if (
+      args.mode === 'full' &&
+      unseen !== null &&
+      totalA >= Math.floor(quota.taskATotal / 2) &&
+      unseen < 0.35
+    ) {
+      throw new SynthAbortError(
+        `Golden Eval unseen-pair holdout trending to ${(unseen * 100).toFixed(1)}% (< 35% export gate) after ${totalA} Task A rows; aborting before further spend.`
+      );
+    }
+  };
+
   const processOneSeed = async (
     category: SynthCategory,
     seed: ScenarioSeed,
@@ -342,9 +464,44 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     targetA: number,
     targetB: number
   ): Promise<void> => {
-    const teacher = assignTeacherModel(category, idx, args.mode);
-    const prior = priorMap.get(seed.scenarioId);
+    const ticket = admissionQueue.reserve();
+    let released = false;
+    const releaseTicket = (): void => {
+      if (released) return;
+      released = true;
+      ticket.release();
+    };
 
+    const rawPrior = priorMap.get(seed.scenarioId);
+    const seedFingerprint = computeSeedFingerprint(seed.goldDsl);
+    const priorIsCurrent =
+      rawPrior !== undefined &&
+      rawPrior.contractVersion === contracts.prompts.contract_version &&
+      rawPrior.goldDslHash === seedFingerprint;
+    if (rawPrior && !priorIsCurrent) {
+      staleCheckpointEntries++;
+      if (staleCheckpointEntries <= 3) {
+        console.warn(
+          `[synth:${args.mode}] ignoring stale checkpoint entry ${seed.scenarioId} (contract/fingerprint mismatch); it will be regenerated.`
+        );
+      }
+    }
+    const prior = priorIsCurrent && !isRetryableCheckpointFailure(rawPrior) ? rawPrior : undefined;
+    const nextAttempt = (priorIsCurrent ? (rawPrior?.attempt ?? 0) : 0) + 1;
+    const teacher = prior?.teacherModel ?? assignTeacherModel(category, idx, args.mode);
+
+    const appendCheckpoint = (
+      entry: Omit<CheckpointEntry, 'contractVersion' | 'goldDslHash' | 'attempt'>
+    ): void => {
+      checkpoint.append({
+        ...entry,
+        contractVersion: contracts.prompts.contract_version,
+        goldDslHash: seedFingerprint,
+        attempt: nextAttempt,
+      });
+    };
+
+    const runSeedBody = async (): Promise<void> => {
     let userQuery: string;
     let stage1AOk = false;
     let stage2AOk = false;
@@ -380,10 +537,12 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       taskAAttempts++;
       userQuery = await synthesizeTaskAUserQuery(client, seed, teacher);
 
+      await ticket.ready;
       const dedupRes = deduplicator.checkAndAdd(category, userQuery);
+      releaseTicket();
       if (!dedupRes.ok) {
         dedupRejects++;
-        checkpoint.append({
+        appendCheckpoint({
           scenarioId: seed.scenarioId,
           teacherModel: teacher,
           userQuery,
@@ -418,7 +577,7 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     }
 
     if (!prior && stage3AVerdict !== 'PASS') {
-      checkpoint.append({
+      appendCheckpoint({
         scenarioId: seed.scenarioId,
         teacherModel: teacher,
         userQuery,
@@ -457,8 +616,11 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       return;
     }
 
-    if (prior && !deduplicator.checkAndAdd(category, userQuery).ok) {
-      return;
+    if (prior) {
+      await ticket.ready;
+      const priorDedup = deduplicator.checkAndAdd(category, userQuery);
+      releaseTicket();
+      if (!priorDedup.ok) return;
     }
 
     const needA = cleanTaskACounts[category] < targetA;
@@ -519,7 +681,7 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     }
 
     if (!prior || ranTaskBNow) {
-      checkpoint.append({
+      appendCheckpoint({
         scenarioId: seed.scenarioId,
         teacherModel: teacher,
         userQuery,
@@ -569,6 +731,7 @@ export async function runSynthCli(argv: string[]): Promise<number> {
 
     if (acceptTaskA) {
       cleanTaskACounts[category]++;
+      if (seed.entityPairKey) acceptedPairKeys.add(seed.entityPairKey);
       collectedRows.push({
         id: `${seed.scenarioId}_dsl`,
         scenario_id: seed.scenarioId,
@@ -644,6 +807,13 @@ export async function runSynthCli(argv: string[]): Promise<number> {
         assistant_prose: proseText,
       });
     }
+    progressTick();
+    };
+    try {
+      await runSeedBody();
+    } finally {
+      releaseTicket();
+    }
   };
 
   const processCategory = async (category: SynthCategory): Promise<void> => {
@@ -672,7 +842,23 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       cursor += waveSize;
 
       await Promise.all(
-        batch.map((seed, offset) => processOneSeed(category, seed, startIdx + offset, targetA, targetB))
+        batch.map((seed, offset) =>
+          processOneSeed(category, seed, startIdx + offset, targetA, targetB).catch((err) => {
+            if (
+              err instanceof OffPeakBlockedError ||
+              err instanceof OllamaAuthOrQuotaError ||
+              err instanceof SynthAbortError
+            ) {
+              throw err;
+            }
+            transientSeedErrors++;
+            console.warn(
+              `[synth:${args.mode}] seed ${seed.scenarioId} failed transiently (retryable on resume): ${
+                err instanceof Error ? (err.stack ?? err.message) : String(err)
+              }`
+            );
+          })
+        )
       );
     }
   };
@@ -704,13 +890,18 @@ export async function runSynthCli(argv: string[]): Promise<number> {
   failedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
   passedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
 
-  // Verify quotas met
+  // Verify quotas met (or an explicitly accepted hackathon cut-line freeze)
   const totalA = collectedRows.filter((r) => r.task === 'dsl').length;
   const totalB = collectedRows.filter((r) => r.task === 'prose').length;
-  if (totalA !== quota.taskATotal || totalB !== quota.taskBTotal) {
-    throw new Error(
-      `Clean quota shortfall in mode "${args.mode}": got ${totalA}/${quota.taskATotal} Task A, ${totalB}/${quota.taskBTotal} Task B. Re-run with --resume.`
-    );
+  const quotaOutcome = resolveQuotaOutcome(totalA, totalB, quota, args.mode, args.acceptCutLine);
+  const cutLineFreeze = quotaOutcome.cutLineFreeze;
+  if (!quotaOutcome.ok) throw new Error(quotaOutcome.message);
+  if (quotaOutcome.message) console.warn(`[synth:${args.mode}] ${quotaOutcome.message}`);
+  if (transientSeedErrors > 0) {
+    console.warn(`[synth:${args.mode}] ${transientSeedErrors} seed(s) failed transiently; retry on next --resume.`);
+  }
+  if (staleCheckpointEntries > 0) {
+    console.warn(`[synth:${args.mode}] ${staleCheckpointEntries} stale checkpoint entr(ies) were ignored and regenerated.`);
   }
 
   const teacherSummary = judgeTelemetry.summary();
@@ -725,10 +916,12 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     outDir,
     mode: args.mode,
     imatrixLineCount: quota.imatrixLines,
+    allowDocumentedCutLine: cutLineFreeze,
     contracts,
     rows: collectedRows,
     telemetryReport: {
       ollama_concurrency: args.concurrency,
+      cut_line_freeze: cutLineFreeze,
       apigen_telemetry: {
         task_a_attempts: taskAAttempts,
         task_b_attempts: taskBAttempts,

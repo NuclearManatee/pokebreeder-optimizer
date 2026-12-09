@@ -19,6 +19,8 @@ export interface OllamaChatRequest {
   format?: Record<string, unknown>;
   maxTokens?: number;
   think?: boolean;
+  /** Per-request timeout override (multi-hop prose can take far longer than a DSL call). */
+  timeoutMs?: number;
 }
 
 export interface OllamaClientOptions {
@@ -63,6 +65,8 @@ export class OllamaCloudClient {
   private readonly fetchImpl: typeof fetch;
   private readonly onLog?: (message: string) => void;
   private peakDrainTriggered = false;
+  private cooldownUntilMs = 0;
+  private lastGuardLogKey: string | null = null;
 
   constructor(options: OllamaClientOptions = {}) {
     const key = options.apiKey ?? process.env.OLLAMA_API_KEY ?? '';
@@ -109,108 +113,164 @@ export class OllamaCloudClient {
   /**
    * Executes a single chat completion bounded by `p-limit(<=3)` and per-task UTC off-peak guard.
    */
+  /**
+   * Waits for the off-peak window OUTSIDE the concurrency slot so sleeping
+   * DeepSeek calls never starve legal `gpt-oss`/`gemma4` work. Logs once per
+   * state change instead of once per slot per minute.
+   */
+  private async waitForOffPeakOutsideSlot(model: AllowedModel): Promise<void> {
+    while (true) {
+      const currentNow = this.now();
+      const decision = evaluateOffPeakGuard(model, {
+        allowPeak: this.allowPeak,
+        now: currentNow,
+      });
+      if (decision.allowed) {
+        if (this.lastGuardLogKey !== null) {
+          this.onLog?.(`[offpeak-guard] Window open at ${currentNow.toISOString()}; resuming.`);
+          this.lastGuardLogKey = null;
+        }
+        return;
+      }
+      if (!this.waitOffPeak) {
+        this.peakDrainTriggered = true;
+        throw new OffPeakBlockedError(model, currentNow);
+      }
+      const waitKey = `wait:${Math.ceil(decision.waitMs / 60_000)}`;
+      if (this.lastGuardLogKey !== waitKey) {
+        this.onLog?.(
+          `[offpeak-guard] Waiting ${Math.ceil(decision.waitMs / 1000)}s until 18:05 UTC (${currentNow.toISOString()})...`
+        );
+        this.lastGuardLogKey = waitKey;
+      }
+      await sleep(Math.min(decision.waitMs + 1000, 60_000));
+    }
+  }
+
+  private async waitForCooldownOutsideSlot(): Promise<void> {
+    const waitMs = this.cooldownUntilMs - Date.now();
+    if (waitMs > 0) await sleep(waitMs);
+  }
+
+  /**
+   * Executes a chat completion bounded by `p-limit(<=3)`. The per-task UTC guard
+   * is re-evaluated at dequeue; if the peak window opened mid-batch it throws
+   * `OffPeakBlockedError` so the slot is released, and `--wait-offpeak` retries
+   * after waiting outside the slot.
+   */
   async chat(request: OllamaChatRequest): Promise<string> {
     assertModelAllowed(request.model);
 
-    return this.limit(async () => {
-      // Per-task dequeue off-peak check
-      while (true) {
-        const currentNow = this.now();
-        const decision = evaluateOffPeakGuard(request.model, {
-          allowPeak: this.allowPeak,
-          now: currentNow,
-        });
-        if (decision.allowed) break;
-        if (!this.waitOffPeak) {
-          this.peakDrainTriggered = true;
-          throw new OffPeakBlockedError(request.model, currentNow);
-        }
-        this.onLog?.(
-          `[offpeak-guard] Dequeue paused at ${currentNow.toISOString()}; waiting ${Math.ceil(decision.waitMs / 1000)}s until 18:05 UTC...`
-        );
-        await sleep(Math.min(decision.waitMs + 1000, 60_000));
+    while (true) {
+      await this.waitForOffPeakOutsideSlot(request.model);
+      await this.waitForCooldownOutsideSlot();
+      try {
+        return await this.limit(() => this.executeChat(request));
+      } catch (err) {
+        if (err instanceof OffPeakBlockedError && this.waitOffPeak) continue;
+        throw err;
       }
+    }
+  }
 
-      const payload: Record<string, unknown> = {
-        model: request.model,
-        messages: request.messages,
-        stream: false,
-        think: request.think ?? false,
-        options: {
-          temperature: request.temperature ?? 0,
-          ...(request.topP !== undefined ? { top_p: request.topP } : {}),
-          ...(request.maxTokens !== undefined ? { num_predict: request.maxTokens } : {}),
-        },
-        ...(request.format ? { format: request.format } : {}),
-      };
-
-      let lastErr: unknown;
-      for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
-        try {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), this.timeoutMs);
-          try {
-            const res = await this.fetchImpl(this.baseUrl, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${this.apiKey}`,
-              },
-              body: JSON.stringify(payload),
-              signal: controller.signal,
-            });
-
-            if (res.status === 401 || res.status === 403 || res.status === 402) {
-              const errBody = await res.text();
-              throw new OllamaAuthOrQuotaError(res.status, errBody);
-            }
-
-            if (res.status === 429 || res.status >= 500) {
-              const errBody = await res.text();
-              const retryAfterRaw = res.headers?.get?.('retry-after');
-              const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
-              const retryErr = new Error(
-                `Retryable HTTP ${res.status}: ${errBody.slice(0, 200)}`
-              ) as Error & { retryDelayMs?: number };
-              if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
-                retryErr.retryDelayMs = Math.min(retryAfterSec * 1000, 30_000);
-              }
-              throw retryErr;
-            }
-
-            if (!res.ok) {
-              const errBody = await res.text();
-              throw new Error(`HTTP ${res.status}: ${errBody.slice(0, 200)}`);
-            }
-
-            const data = (await res.json()) as {
-              message?: { content?: string };
-              response?: string;
-            };
-            const content = data.message?.content ?? data.response;
-            if (typeof content !== 'string' || content.trim().length === 0) {
-              throw new Error('Ollama response returned empty message content.');
-            }
-            return content.trim();
-          } finally {
-            clearTimeout(timer);
-          }
-        } catch (err) {
-          lastErr = err;
-          if (err instanceof OllamaAuthOrQuotaError || err instanceof OffPeakBlockedError) {
-            throw err;
-          }
-          if (attempt >= this.maxRetries) {
-            break;
-          }
-          const hintedMs = (err as { retryDelayMs?: number }).retryDelayMs;
-          const baseDelay = hintedMs ?? Math.min(1000 * 2 ** attempt, 16_000);
-          const jitter = Math.floor(Math.random() * 400);
-          await sleep(baseDelay + jitter);
-        }
-      }
-
-      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+  private async executeChat(request: OllamaChatRequest): Promise<string> {
+    const currentNow = this.now();
+    const decision = evaluateOffPeakGuard(request.model, {
+      allowPeak: this.allowPeak,
+      now: currentNow,
     });
+    if (!decision.allowed) {
+      this.peakDrainTriggered = true;
+      throw new OffPeakBlockedError(request.model, currentNow);
+    }
+
+    const payload: Record<string, unknown> = {
+      model: request.model,
+      messages: request.messages,
+      stream: false,
+      think: request.think ?? false,
+      options: {
+        temperature: request.temperature ?? 0,
+        ...(request.topP !== undefined ? { top_p: request.topP } : {}),
+        ...(request.maxTokens !== undefined ? { num_predict: request.maxTokens } : {}),
+      },
+      ...(request.format ? { format: request.format } : {}),
+    };
+
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= this.maxRetries; attempt++) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), request.timeoutMs ?? this.timeoutMs);
+        try {
+          const res = await this.fetchImpl(this.baseUrl, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${this.apiKey}`,
+            },
+            body: JSON.stringify(payload),
+            signal: controller.signal,
+          });
+
+          if (res.status === 401 || res.status === 403 || res.status === 402) {
+            const errBody = await res.text();
+            throw new OllamaAuthOrQuotaError(res.status, errBody);
+          }
+
+          if (res.status === 429 || res.status >= 500) {
+            const errBody = await res.text();
+            const retryAfterRaw = res.headers?.get?.('retry-after');
+            const retryAfterSec = retryAfterRaw ? Number(retryAfterRaw) : NaN;
+            const retryErr = new Error(
+              `Retryable HTTP ${res.status}: ${errBody.slice(0, 200)}`
+            ) as Error & { retryDelayMs?: number };
+            if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+              retryErr.retryDelayMs = Math.min(retryAfterSec * 1000, 30_000);
+            }
+            throw retryErr;
+          }
+
+          if (!res.ok) {
+            const errBody = await res.text();
+            throw new Error(`HTTP ${res.status}: ${errBody.slice(0, 200)}`);
+          }
+
+          const data = (await res.json()) as {
+            message?: { content?: string };
+            response?: string;
+          };
+          const content = data.message?.content ?? data.response;
+          if (typeof content !== 'string' || content.trim().length === 0) {
+            throw new Error('Ollama response returned empty message content.');
+          }
+          return content.trim();
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (err) {
+        lastErr = err;
+        if (err instanceof OllamaAuthOrQuotaError || err instanceof OffPeakBlockedError) {
+          throw err;
+        }
+        if (attempt >= this.maxRetries) {
+          break;
+        }
+        const hintedMs = (err as { retryDelayMs?: number }).retryDelayMs;
+        const baseDelay = hintedMs ?? Math.min(1000 * 2 ** attempt, 16_000);
+        // Shared cooldown so the <=3 concurrent callers do not stampede a 429ing endpoint.
+        this.cooldownUntilMs = Math.max(this.cooldownUntilMs, Date.now() + baseDelay);
+        const jitter = Math.floor(Math.random() * Math.max(400, baseDelay * 0.5));
+        const cooldownWait = Math.max(0, this.cooldownUntilMs - Date.now());
+        this.onLog?.(
+          `[ollama] retry ${attempt + 1}/${this.maxRetries} in ${Math.round((baseDelay + jitter + cooldownWait) / 1000)}s: ${
+            err instanceof Error ? err.message.slice(0, 120) : String(err)
+          }`
+        );
+        await sleep(Math.max(baseDelay + jitter, cooldownWait));
+      }
+    }
+
+    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
   }
 }

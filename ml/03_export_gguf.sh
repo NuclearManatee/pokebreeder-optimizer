@@ -87,6 +87,7 @@ if [[ ! -f "$IMATRIX_CALIB" ]]; then
 fi
 
 # Ensure pinned llama.cpp commit & binaries exist
+echo "[export] Preparing pinned llama.cpp ${PINNED_LLAMA_CPP_COMMIT} ..."
 if [[ ! -d "$LLAMA_CPP_DIR/.git" ]]; then
   git clone --filter=blob:none https://github.com/ggml-org/llama.cpp.git "$LLAMA_CPP_DIR"
 fi
@@ -104,6 +105,7 @@ if [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-quantize" ]] || [[ ! -x "$LLAMA_CPP_D
   cmake -B "$LLAMA_CPP_DIR/build" -S "$LLAMA_CPP_DIR" -DLLAMA_CURL=OFF
   cmake --build "$LLAMA_CPP_DIR/build" --config Release -j"$(nproc)" --target llama-quantize llama-imatrix llama-completion
 fi
+echo "[export] llama.cpp binaries ready."
 
 LLAMA_QUANTIZE="$LLAMA_CPP_DIR/build/bin/llama-quantize"
 LLAMA_IMATRIX="$LLAMA_CPP_DIR/build/bin/llama-imatrix"
@@ -111,6 +113,7 @@ LLAMA_COMPLETION="$LLAMA_CPP_DIR/build/bin/llama-completion"
 CONVERT_PY="$LLAMA_CPP_DIR/convert_hf_to_gguf.py"
 
 # 1. Untouched Tokenizer Restoration (Mandatory)
+echo "[export] PHASE 1/6 · Restoring untouched base tokenizer"
 BASE_SNAPSHOT=$(python3 - <<PY
 from huggingface_hub import snapshot_download
 print(snapshot_download("${BASE_MODEL}"))
@@ -124,6 +127,7 @@ for f in tokenizer.json tokenizer_config.json vocab.json merges.txt special_toke
 done
 
 # 2. F16 GGUF conversion (Brain Plus + Silly Brain base snapshot)
+echo "[export] PHASE 2/6 · F16 GGUF conversion"
 F16_GGUF="${MODELS_DIR}/pokebreeder-qwen3.5-0.8b.f16.gguf"
 BASE_F16_GGUF="${MODELS_DIR}/qwen3.5-0.8b-base.f16.gguf"
 SILLY_GGUF="${MODELS_DIR}/qwen3.5-0.8b-base.q4_k_m.gguf"
@@ -132,12 +136,14 @@ python3 "$CONVERT_PY" "$MERGED_DIR" --outtype f16 --outfile "$F16_GGUF"
 python3 "$CONVERT_PY" "$BASE_SNAPSHOT" --outtype f16 --outfile "$BASE_F16_GGUF"
 
 # 3. Domain imatrix calibration strictly from train-derived imatrix-calib.txt
+echo "[export] PHASE 3/6 · Domain imatrix calibration (train-only)"
 IMATRIX_DAT="${MODELS_DIR}/imatrix.dat"
 CALIB_CHUNKS=$(python3 -c "from pathlib import Path; n = Path('${IMATRIX_CALIB}').read_text(encoding='utf-8').count('<|im_start|>system\n'); print(max(1, min(250, n)))")
 "$LLAMA_IMATRIX" -m "$F16_GGUF" -f "$IMATRIX_CALIB" -o "$IMATRIX_DAT" --chunks "$CALIB_CHUNKS" -ngl 99
 IMATRIX_SHA=$(sha256sum "$IMATRIX_DAT" | awk '{print $1}')
 
 # 4. K-quantization (no IQ* quants allowed)
+echo "[export] PHASE 4/6 · K-quantization (Q4_K_M mandatory)"
 Q4KM_FILE="pokebreeder-qwen3.5-0.8b-${CONTRACT_VERSION}.q4_k_m.gguf"
 "$LLAMA_QUANTIZE" --imatrix "$IMATRIX_DAT" "$F16_GGUF" "${MODELS_DIR}/${Q4KM_FILE}" Q4_K_M
 
@@ -158,6 +164,7 @@ fi
 
 # 5. Gate 3 Post-Export Smoke Test (10 deterministic probes per GGUF including silly_brain)
 # Runs via Python wrapper invoking llama-completion with real contracts/dsl.gbnf, temp=0, KV q8_0, no cache
+echo "[export] PHASE 5/6 · Gate 3 post-export smoke test"
 SMOKE_JSON="${MODELS_DIR}/smoke-results.json"
 python3 - <<PY
 import json, subprocess, hashlib
@@ -281,6 +288,7 @@ print("[export] Gate 3 smoke test PASSED on all brain_plus + silly_brain GGUFs."
 PY
 
 # 6. Assemble and schema-validate artifacts/models/training-report.json
+echo "[export] PHASE 6/6 · Assemble/validate training-report.json"
 python3 - <<PY
 import json
 from pathlib import Path

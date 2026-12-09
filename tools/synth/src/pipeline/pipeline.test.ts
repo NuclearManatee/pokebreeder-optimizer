@@ -10,8 +10,16 @@ import {
   parseImatrixCalibrationBlocks,
   validateDatasetSplits,
 } from './exporter.ts';
-import { buildStratifiedAuditSamples, parseCliArgs, type AuditSampleEntry } from './cli.ts';
+import {
+  AdmissionQueue,
+  buildStratifiedAuditSamples,
+  parseCliArgs,
+  resolveQuotaOutcome,
+  type AuditSampleEntry,
+} from './cli.ts';
 import { splitGroupedRows } from './splitter.ts';
+import { getQuotaTarget } from '../sampler/program-first.ts';
+import { CheckpointStore, computeSeedFingerprint } from '../llm/teacher-router.ts';
 
 function makeValidRow(overrides: Partial<DatasetRow> & { id: string; scenario_id: string }): DatasetRow {
   const contracts = loadContracts(resolveRepoRoot());
@@ -321,5 +329,76 @@ describe('D4 · Synchronized Grouped Splitter, Schema Validator & Exporter', () 
     expect(() => parseCliArgs(['--cover', '50'])).toThrow(/Invalid --cover/);
     expect(() => parseCliArgs(['--cover'])).toThrow(/Invalid --cover/);
     expect(() => parseCliArgs(['--mode', 'pilot', '--cover', '100'])).toThrow(/Conflicting/);
+  });
+
+  it('checkpoints are append-only with last-wins and preserve contract/fingerprint/attempt fields', () => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'pokebreeder-checkpoint-'));
+    try {
+      const path = join(tmpDir, 'checkpoint.jsonl');
+      const store = new CheckpointStore(path);
+      const base = {
+        scenarioId: 'scn_00001',
+        teacherModel: 'deepseek-v4.1-flash' as const,
+        userQuery: 'How do I breed Dragon Dance onto Squirtle?',
+        stage1Ok: false,
+        stage2Ok: false,
+        stage3TaskAVerdict: 'FAIL' as const,
+        stage3TaskAReason: 'SLOT_MISMATCH',
+        contractVersion: 'dsl-v1-799c85c7dbf5',
+        goldDslHash: computeSeedFingerprint('intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance'),
+        attempt: 1,
+        timestamp: '2026-12-09T00:00:00.000Z',
+      };
+      store.append(base);
+      store.append({ ...base, stage3TaskAVerdict: 'PASS', stage3TaskAReason: 'OK', attempt: 2 });
+
+      const loaded = store.loadCompleted();
+      const entry = loaded.get('scn_00001');
+      expect(entry?.stage3TaskAVerdict).toBe('PASS');
+      expect(entry?.attempt).toBe(2);
+      expect(entry?.contractVersion).toBe('dsl-v1-799c85c7dbf5');
+      expect(entry?.goldDslHash).toBe(computeSeedFingerprint('intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance'));
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('AdmissionQueue grants FIFO turns and release is idempotent', async () => {
+    const queue = new AdmissionQueue();
+    const t1 = queue.reserve();
+    const t2 = queue.reserve();
+    const t3 = queue.reserve();
+    const order: number[] = [];
+    await Promise.all([
+      t1.ready.then(() => {
+        order.push(1);
+        t1.release();
+      }),
+      t2.ready.then(() => {
+        order.push(2);
+        t2.release();
+        t2.release();
+      }),
+      t3.ready.then(() => {
+        order.push(3);
+        t3.release();
+      }),
+    ]);
+    expect(order).toEqual([1, 2, 3]);
+  });
+
+  it('resolveQuotaOutcome requires exact quotas unless the cut-line is explicitly accepted', () => {
+    const quota = getQuotaTarget('full');
+    expect(resolveQuotaOutcome(8000, 3200, quota, 'full', false)).toMatchObject({
+      ok: true,
+      cutLineFreeze: false,
+    });
+    expect(resolveQuotaOutcome(4500, 1800, quota, 'full', false).ok).toBe(false);
+    expect(resolveQuotaOutcome(4500, 1800, quota, 'full', true)).toMatchObject({
+      ok: true,
+      cutLineFreeze: true,
+    });
+    expect(resolveQuotaOutcome(3999, 1800, quota, 'full', true).ok).toBe(false);
+    expect(resolveQuotaOutcome(4500, 1800, quota, 'pilot', true).ok).toBe(false);
   });
 });

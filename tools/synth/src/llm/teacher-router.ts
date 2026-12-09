@@ -265,6 +265,8 @@ export async function synthesizeTaskBProse(
     ],
     temperature: 0.4,
     maxTokens: isMultiHop ? Math.max(prompts.tasks.prose.max_tokens, 200) : prompts.tasks.prose.max_tokens,
+    // Multi-hop prose (up to 3 bridge steps) can exceed the default 60s budget.
+    timeoutMs: 180_000,
   });
 
   return raw.replace(/\s+/g, ' ').trim();
@@ -282,7 +284,18 @@ export interface CheckpointEntry {
   stage3TaskBVerdict?: 'PASS' | 'FAIL';
   stage3TaskBReason?: string;
   nonce?: string;
+  /** Contract version under which this row was produced (rejects stale resume). */
+  contractVersion?: string;
+  /** FNV-1a hash of the seed's gold DSL (detects scenario-id remapping). */
+  goldDslHash?: string;
+  /** 1-based attempt counter; failed seeds are retried up to MAX_SEED_ATTEMPTS. */
+  attempt?: number;
   timestamp: string;
+}
+
+/** Stable fingerprint of a seed's gold DSL, used to validate resumed checkpoints. */
+export function computeSeedFingerprint(goldDsl: string): string {
+  return hashString(goldDsl).toString(16).padStart(8, '0');
 }
 
 export class CheckpointStore {

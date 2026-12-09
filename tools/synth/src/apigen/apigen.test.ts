@@ -488,4 +488,29 @@ describe('D3 · Three-Stage APIGen Verification', () => {
     expect(badRegionalTaskB.ok).toBe(false);
     expect(badRegionalTaskB.errors.some((e) => e.includes('regional form'))).toBe(true);
   });
+
+  it('Stage 3 judge propagates fatal auth/quota errors instead of checkpointing them as FAIL', async () => {
+    const mockClient = new OllamaCloudClient({
+      apiKey: 'test-key-1234',
+      now: () => new Date('2026-12-08T10:00:00Z'),
+      fetchImpl: async () => new Response('quota exhausted', { status: 402 }),
+    });
+    const ir = parseDsl('intent: abstain\nreason: battle_stats', DEFAULT_SETTINGS);
+    const seed: ScenarioSeed = {
+      scenarioId: 'scn_abs_fatal',
+      category: 'out_of_scope_abstain',
+      intent: 'abstain',
+      styleRegister: 'direct',
+      splitGroupKey: 'abstain::battle_stats::scn_abs_fatal',
+      entityPairKey: null,
+      goldDsl: 'intent: abstain\nreason: battle_stats',
+      goldIr: ir,
+      sessionSettings: DEFAULT_SETTINGS,
+      solveResponse: null,
+      includeTaskB: false,
+    };
+    await expect(
+      judgeTaskAWithGemma4(mockClient, seed, 'What EV spread should my Garchomp run?')
+    ).rejects.toThrow(/402/);
+  });
 });

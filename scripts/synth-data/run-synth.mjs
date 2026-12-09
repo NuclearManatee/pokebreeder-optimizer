@@ -17,6 +17,7 @@ export function parseSynthLauncherArgs(argv) {
   let allowPeak = false;
   let verifyOnly = false;
   let smokeApi = false;
+  let acceptCutLine = false;
   let concurrency;
   let help = false;
 
@@ -60,6 +61,8 @@ export function parseSynthLauncherArgs(argv) {
       verifyOnly = true;
     } else if (arg === '--smoke-api') {
       smokeApi = true;
+    } else if (arg === '--accept-cut-line') {
+      acceptCutLine = true;
     } else if (arg === '--resume') {
       // Underlying pipeline automatically resumes from checkpoint.jsonl
     } else {
@@ -76,6 +79,7 @@ export function parseSynthLauncherArgs(argv) {
     allowPeak,
     verifyOnly,
     smokeApi,
+    acceptCutLine,
     concurrency,
     help,
   };
@@ -87,6 +91,7 @@ export function buildSynthCliArgs(parsed) {
   if (parsed.allowPeak) args.push('--allow-peak');
   if (parsed.verifyOnly) args.push('--verify-only');
   if (parsed.smokeApi) args.push('--smoke-api');
+  if (parsed.acceptCutLine) args.push('--accept-cut-line');
   if (parsed.concurrency !== undefined) args.push('--concurrency', String(parsed.concurrency));
   return args;
 }
@@ -103,6 +108,7 @@ Options:
   --wait-offpeak        Wait automatically until outside Mon-Fri 11:50-18:05 UTC peak window
   --allow-peak          Bypass UTC off-peak wait (for small/test probes only)
   --smoke-api           Run minimal connectivity probe against deepseek-v4.1-flash, gpt-oss:120b, gemma4
+  --accept-cut-line     Allow the documented 4,000-5,000 A + 1,600-2,000 B volume cut-line freeze
   --concurrency <1..3>  Parallel teacher calls (capped at 3 by domain spec)
   --resume              Resume from existing checkpoint.jsonl (automatic by default)
   -h, --help            Show this help message

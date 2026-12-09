@@ -17,7 +17,7 @@ import {
 import type { GoldenEvalEntry } from '../contracts-loader.ts';
 import type { QuotaTarget, ScenarioSeed, StyleRegister, SynthCategory, SynthMode } from '../types.ts';
 import { registerEvolutionEdges } from '../apigen/stage1-format.ts';
-import { computeSplitGroupKey, extractEntityPairKey } from './dedup.ts';
+import { computeSplitGroupKey, extractEntityPairKey, ICONIC_DEMO_PAIRS } from './dedup.ts';
 import { generateAbstainSeeds } from './query-first-abstain.ts';
 
 const STYLE_REGISTERS: readonly StyleRegister[] = [
@@ -227,13 +227,6 @@ interface GraphSamplingPools {
   breedablePokemon: PokemonMetaRow[];
   dimorphicSlugs: Set<string>;
 }
-
-const ICONIC_DEMO_PAIRS = new Set<string>([
-  'bp:squirtle:dragon-dance',
-  'bp:pichu:volt-tackle',
-  'bp:vulpix-alola:freeze-dry',
-  'bp:vulpix-alola:moonblast',
-]);
 
 export async function loadGraphPools(runner: GraphRunner): Promise<GraphSamplingPools> {
   const pokemonRows = await runner.query<PokemonMetaRow>(
@@ -469,7 +462,10 @@ function buildHoldoutPairSet(
   const pairs = new Set<string>();
   for (const g of goldenEval) {
     try {
-      const ir = parseDsl(g.gold_dsl);
+      const settings =
+        (g as GoldenEvalEntry & { session_settings?: SessionSettings }).session_settings ??
+        DEFAULT_SETTINGS;
+      const ir = parseDsl(g.gold_dsl, settings);
       const key = extractEntityPairKey(ir);
       if (key && !ICONIC_DEMO_PAIRS.has(key)) {
         pairs.add(key);
@@ -830,7 +826,7 @@ export async function sampleScenarioSeeds(options: SampleScenariosOptions): Prom
       }
     }
 
-    const multiHopDesired = Math.ceil(totalCat6Target * 0.65);
+    const multiHopDesired = Math.ceil(totalCat6Target * 0.75);
     await fillPoolWithTwoPasses(
       'multi_hop_hard',
       cat6MultiHopDrafts,
