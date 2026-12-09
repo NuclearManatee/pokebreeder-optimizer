@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "eval": "echo \"B05 eval not yet configured\""
+    "eval": "echo \"B05 eval not yet configured\"",
+    "golden:validate": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",

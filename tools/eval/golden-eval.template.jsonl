@@ -1,0 +1,3 @@
+{"id":"gold_001","category":"direct","expected_intent":"breeding_plan","user_query":"How do I breed Dragon Dance onto Squirtle?","gold_dsl":"intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance","must_cite_notes":[]}
+{"id":"gold_002","category":"direct","expected_intent":"evolution_path","user_query":"How does Bisharp evolve into Kingambit?","gold_dsl":"intent: evolution_path\nfrom: Bisharp\nto: Kingambit","must_cite_notes":[]}
+{"id":"gold_003","category":"out_of_scope_abstain","expected_intent":"abstain","user_query":"What EV spread should Dragonite run in VGC?","gold_dsl":"intent: abstain\nreason: battle_stats","must_cite_notes":[]}

@@ -201,13 +201,38 @@ function appendDomainNotes(params: {
   }
 }
 
+/**
+ * Queries whose donors already dominate any 3-hop donor from the same evolutionary
+ * family. `hopCount` is the primary ranking key and `dedupKey` for egg-move chains is
+ * `donor.baseStageSlug`, so a 3-hop candidate can never outrank a 0/1/2-hop candidate
+ * for the same family. Feeding these families back as an exclusion keeps the 3-hop
+ * enumeration bounded on wide moves (e.g. Surf/Outrage) without changing the result.
+ */
+const LOWER_HOP_DONOR_QUERIES = [
+  'native_line_learners',
+  'mirror_herb_donors',
+  'classic_1_hop',
+  'classic_2_hop',
+] as const;
+
 async function execQueryMap(
   runner: GraphRunner,
   queries: readonly CypherStepQuery[]
 ): Promise<Map<string, Record<string, unknown>[]>> {
   const results = new Map<string, Record<string, unknown>[]>();
   for (const q of queries) {
-    const rows = await runner.query<Record<string, unknown>>(q.cypher, q.params);
+    let params = q.params;
+    if (q.name === 'classic_3_hop') {
+      const excludeDonors = new Set<string>();
+      for (const name of LOWER_HOP_DONOR_QUERIES) {
+        for (const row of results.get(name) ?? []) {
+          const donor = row.donor as { baseStageSlug?: string } | undefined;
+          if (donor?.baseStageSlug) excludeDonors.add(donor.baseStageSlug);
+        }
+      }
+      params = { ...q.params, excludeDonors: [...excludeDonors] };
+    }
+    const rows = await runner.query<Record<string, unknown>>(q.cypher, params);
     results.set(q.name, rows);
   }
   return results;

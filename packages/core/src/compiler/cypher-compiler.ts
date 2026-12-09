@@ -494,6 +494,7 @@ WITH DISTINCT b, m, b1, b2, eg1, eg2
 MATCH (b2)-[:IN_EGG_GROUP]->(eg3:EggGroup)<-[:IN_EGG_GROUP]-(d:Pokemon)-[dm:LEARNS_MOVE]->(m)
 WHERE eg3.slug <> "ditto" AND d.slug <> b2.slug AND d.slug <> b1.slug AND d.slug <> b.slug AND d.baseStageSlug <> b2.baseStageSlug
   AND d.canBreed = true AND d.canBeMale = true AND dm.canBeDirectDonor = true
+  AND NOT d.baseStageSlug IN $excludeDonors
 RETURN ${pokemonProjection('b1')} AS bridge1,
        ${pokemonProjection('b2')} AS bridge2,
        ${pokemonProjection('d')} AS donor,
@@ -505,7 +506,7 @@ RETURN ${pokemonProjection('b1')} AS bridge1,
        eg3.slug AS eg3Slug, eg3.name AS eg3Name
 ORDER BY donor.speciesId, donor.slug, bridge2.speciesId, bridge2.slug, bridge1.speciesId, bridge1.slug, eg1Slug, eg2Slug, eg3Slug
         `.trim(),
-        params: { target: targetSlug, move: moveSlug },
+        params: { target: targetSlug, move: moveSlug, excludeDonors: [] },
       });
     }
 

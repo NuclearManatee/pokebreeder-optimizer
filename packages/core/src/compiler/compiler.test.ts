@@ -124,6 +124,10 @@ describe('packages/core/src/compiler', () => {
     expect(threeHop).toBeDefined();
     // Deterministic row input order for cross-runtime parity, but no row cap.
     expect(threeHop!.cypher).toContain('ORDER BY');
+    // Lower-hop donor families are excluded at execution time so the 3-hop
+    // enumeration stays bounded on wide moves (solver fills this parameter).
+    expect(threeHop!.cypher).toContain('NOT d.baseStageSlug IN $excludeDonors');
+    expect(threeHop!.params.excludeDonors).toEqual([]);
     for (const q of plan.queries) {
       expect(q.cypher).not.toMatch(/\bLIMIT\s+\d+/i);
     }
