@@ -8,10 +8,11 @@ root ::= "intent: " (
  | "abstain\n" abstain-body
 )
 
-breeding-body ::=
+breeding-body ::= (
    breeding-target
  | breeding-hatch-booster
  | breeding-nature-lookup
+)
 
 breeding-target ::= "target: " entity (
    "\npartner: " entity opt-ditto opt-trade opt-evo-items
@@ -20,10 +21,11 @@ breeding-target ::= "target: " entity (
 
 breeding-hatch-booster ::= "hatch_booster: true" opt-trade opt-evo-items opt-exclude
 
-breeding-nature-lookup ::=
+breeding-nature-lookup ::= (
    "nature: " nature-name
  | "nature_up: " stat ("\nnature_down: " stat)?
  | "nature_down: " stat
+)
 
 evolution-body ::= (
    "from: " entity ("\nto: " entity)?
@@ -51,17 +53,19 @@ opt-exclude     ::= ("\nexclude: " entity-list)?
 policy ::= "allow" | "forbid"
 stat   ::= "attack" | "defense" | "sp_atk" | "sp_def" | "speed"
 
-egg-group ::=
+egg-group ::= (
    "Monster" | "Water 1" | "Bug" | "Flying" | "Field"
  | "Fairy" | "Grass" | "Human-Like" | "Water 3" | "Mineral"
  | "Amorphous" | "Water 2" | "Ditto" | "Dragon" | "Undiscovered"
+)
 
-nature-name ::=
+nature-name ::= (
    "Hardy" | "Lonely" | "Brave" | "Adamant" | "Naughty"
  | "Bold" | "Docile" | "Relaxed" | "Impish" | "Lax"
  | "Timid" | "Hasty" | "Serious" | "Jolly" | "Naive"
  | "Modest" | "Mild" | "Quiet" | "Bashful" | "Rash"
  | "Calm" | "Gentle" | "Sassy" | "Careful" | "Quirky"
+)
 
 entity-list ::= entity (", " entity (", " entity (", " entity (", " entity)?)?)?)?
 entity ::= word (" " word (" " word (" " word (" " word)?)?)?)?

@@ -1,14 +1,17 @@
 {
   "schema_version": "1.0.0",
-  "contract_version": "dsl-v1-04b31074083f",
+  "contract_version": "dsl-v1-799c85c7dbf5",
   "dsl_gbnf_path": "contracts/dsl.gbnf",
-  "dsl_gbnf_sha256": "04b31074083f96b9367d3708aebbb06e347a6628557ec7f5078c430808cbe9b5",
+  "dsl_gbnf_sha256": "799c85c7dbf5ca92ebb45b90886f9005baaca6d95c7fb34e661de835b64e33d6",
   "model_family": "qwen3.5",
   "chat_template": {
     "enable_thinking": false,
     "disable_prompt_cache": true,
     "assistant_prefix": "<think>\n\n</think>\n\n",
-    "stop_sequences": ["<|im_end|>", "<|endoftext|>"]
+    "stop_sequences": [
+      "<|im_end|>",
+      "<|endoftext|>"
+    ]
   },
   "settings_defaults": {
     "allow_mirror_herb": false,
@@ -22,15 +25,15 @@
       "system_prompt": "You are PokéBreeder's strict Generation 9 (Scarlet and Violet) query parser. Translate the user's request into valid Form A flat DSL lines only, starting with `intent: `.\n\nAllowed intents:\n- breeding_plan: target Pokemon with optional partner (mutually exclusive with move/ability/nature/mirror_herb/exclude), OR move/ability/nature/nature_up/nature_down, OR hatch_booster: true, OR standalone nature/nature_up/nature_down.\n- evolution_path: from and/or to Pokemon.\n- egg_bridge: group_a and group_b using canonical English Egg Group names.\n- abstain: reason must be battle_stats (IVs, EVs, base stats, damage, VGC, Destiny Knot, Power items), unsupported_gen (non-SV, Megas, Gigantamax), multi_move (2+ Egg Moves), or off_topic.\n\nRules:\n1. Use canonical English names (e.g., Alolan Vulpix, Dragon Dance), never internal slugs.\n2. Use ability: hidden unless the user names a specific ability.\n3. Emit constraint lines (mirror_herb, ditto, trade, evo_items as allow|forbid, and exclude) ONLY when explicitly requested or negated; omit unmentioned constraints.",
       "use_gbnf": true,
       "temperature": 0,
-      "top_p": 1.0,
-      "repeat_penalty": 1.0,
+      "top_p": 1,
+      "repeat_penalty": 1,
       "max_tokens": 96
     },
     "prose": {
       "system_prompt": "You are PokéBreeder's concise Generation 9 breeding assistant. Summarize strictly the verified data inside <SOLVER_RESULT nonce=\"...\">...</SOLVER_RESULT> in 45 to 85 tokens.\n\nRules:\n1. When STATUS is ok, follow BEST_OPTION step order (donor -> bridge -> target) without inverting roles. Include key NOTES (Hidden Ability 60% rule, Everstone vs. Mints, regional Everstone, Light Ball, or hatch steps).\n2. When TOTAL_SOLUTIONS is greater than 1, present BEST_OPTION as the top route and tell the user to open the Eyes panel to inspect the remaining options.\n3. When STATUS is empty, state clearly that no valid route satisfies all active constraints, cite EMPTY_REASON, and never invent donors or workarounds.\n4. Mention only Pokemon, moves, abilities, natures, and egg groups present in <SOLVER_RESULT> or the user's question.",
       "use_gbnf": false,
       "temperature": 0,
-      "top_p": 1.0,
+      "top_p": 1,
       "repeat_penalty": 1.05,
       "max_tokens": 160,
       "result_wrapper_tag": "SOLVER_RESULT",

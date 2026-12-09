@@ -2,9 +2,11 @@
 
 Isolated Python pipeline for `B04a` / `B04b` (`docs/steps/step-b04a-training-pilot.md`, `docs/steps/step-b04b-training-full.md`, `docs/domains/ml-training-gguf.md`). Consumes `artifacts/datasets/{pilot,full}/` and `contracts/` read-only, with zero Pokémon domain or solver logic.
 
+> For the recommended one-command Node/RunPod orchestrator and troubleshooting notes, see [`scripts/finetune/INSTRUCTION.md`](../scripts/finetune/INSTRUCTION.md).
+
 ## 1. Environment & `.env.local` Configuration
 
-- **Recommended GPU:** RunPod On-Demand `1x RTX 4090 (24 GB VRAM)`, 30 GB Container Disk + 30 GB local Volume Disk (**zero persistent Network Volumes**).
+- **Recommended GPU:** RunPod On-Demand `1x RTX 4090 (24 GB VRAM)`, image `runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04`, 30 GB Container Disk + 30 GB local Volume Disk (**zero persistent Network Volumes**).
 - **Local Python tools (`01_token_ledger.py`):** Runs on CPU with `huggingface-hub`, `tokenizers`, `jinja2`, and `jsonschema`.
 - **`.env.local` R2 & Cloud Keys:**
   - Public custom R2 domain (used by the Vite web app in `B07a`/`B07b`):
@@ -20,41 +22,47 @@ Isolated Python pipeline for `B04a` / `B04b` (`docs/steps/step-b04a-training-pil
     R2_STAGING_PREFIX=staging
     ```
 
-## 2. RunPod Execution Sequence
+## 2. Orchestrated RunPod Launch (Recommended)
+
+From repository root (`--dataset pilot` or `--dataset full`):
 
 ```bash
-# 1. Install pinned dependencies dynamically on the Pod (never vendor unsloth* into Git)
-pip install -r ml/requirements-training.txt
+node scripts/finetune/runpod-train.mjs --dataset pilot
+```
+
+## 3. Manual Pod Execution Sequence
+
+```bash
+# 1. Install cmake (via PyPI if missing) + pinned dependencies keeping Pod's preinstalled CUDA torch
+which cmake >/dev/null 2>&1 || pip install --no-cache-dir cmake
+python3 -c 'import torch; open("/tmp/keep_torch.txt","w").write(f"torch=={torch.__version__}\n")'
+pip install --no-cache-dir -c /tmp/keep_torch.txt -r ml/requirements-training.txt || \
+  pip install --no-cache-dir --no-deps -r ml/requirements-training.txt
 
 # 2. Blocking Pre-Training Gates (Gate 1 Token Ledger + Gate 2 Chat Template Parity)
 python3 ml/01_token_ledger.py \
-  --data-dir artifacts/datasets/pilot \
+  --dataset pilot \
   --output artifacts/models/token-ledger.json
 
 # 3. Stage 1 Full-BF16 LoRA + Stage 2 TorchAO int4 Late-Stage QAT + Finite Tensor Merge
 #    (Automatic escape hatch falls back to best Stage 1 BF16 checkpoint if QAT fails/regresses)
 python3 ml/02_train_lora_qat.py \
-  --data-dir artifacts/datasets/pilot \
+  --dataset pilot \
   --output-dir artifacts/models/merged_bf16 \
-  --mode pilot \
   --seed 42
 
 # 4. Untouched Tokenizer Restore, F16, train-only imatrix, K-Quants, Gate 3 Smoke & R2 Staging
-DATA_DIR=artifacts/datasets/pilot \
-MERGED_DIR=artifacts/models/merged_bf16 \
-EXPORT_Q4_K_S=1 \
-EXPORT_Q3_K_M=0 \
-bash ml/03_export_gguf.sh
+bash ml/03_export_gguf.sh --dataset pilot --export-q4-k-s 1 --export-q3-k-m 0
 ```
 
-For the full run (`B04b` after `B03b` `synth:full` clears `QG3`), replace `artifacts/datasets/pilot` with `artifacts/datasets/full`, pass `--mode full`, and set `EXPORT_Q3_K_M=1` if testing the experimental iOS `Q3_K_M` artifact.
+For the full run (`B04b` after `B03b` clears `QG3`), replace `pilot` with `full` and pass `--export-q3-k-m 1` if exporting the experimental iOS `Q3_K_M` artifact.
 
-## 3. Provenance & Apache-2.0 Notices
+## 4. Provenance & Apache-2.0 Notices
 
 - **Upstream Base Model:** `Qwen/Qwen3.5-0.8B` (`Apache-2.0`; upstream repo carries `LICENSE` with no separate `NOTICE` file).
-- **Pinned `llama.cpp` Commit:** `0a59041a37667478c8dd35f5b37ed264455372ef` (verified HEAD with Qwen 3.5 hybrid architecture support).
+- **Pinned `llama.cpp` Commit:** `0a59041a37667478c8dd35f5b37ed264455372ef` (verified HEAD with Qwen 3.5 hybrid architecture support; Gate 3 uses `llama-completion --no-display-prompt --no-conversation`).
 
-## 4. Mandatory Cost-Guard Checklist
+## 5. Mandatory Cost-Guard Checklist
 
 1. Confirm `artifacts/models/training-report.json` validated cleanly and R2 staging uploads completed.
 2. **Terminate** (never *Stop*) the RunPod Pod immediately and verify zero dangling Network Volumes.

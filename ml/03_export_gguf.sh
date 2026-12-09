@@ -7,12 +7,13 @@ set -euo pipefail
 #   2. Convert merged_bf16/ -> F16 GGUF via pinned llama.cpp commit
 #   3. Run llama-imatrix strictly on train-derived imatrix-calib.txt
 #   4. Quantize K-quants (Q4_K_M mandatory, optional Q4_K_S / conditional Q3_K_M) + silly_brain base Q4_K_M
-#   5. Gate 3 10-probe deterministic llama-cli + contracts/dsl.gbnf smoke test on ALL exported GGUFs
+#   5. Gate 3 10-probe deterministic llama-completion + contracts/dsl.gbnf smoke test on ALL exported GGUFs
 #   6. Validate training-report.json against contracts/schemas/training-report.schema.json & upload to R2 staging
 
 PINNED_LLAMA_CPP_COMMIT="0a59041a37667478c8dd35f5b37ed264455372ef"
 
-DATA_DIR="${DATA_DIR:-artifacts/datasets/pilot}"
+DATASET="${DATASET:-pilot}"
+DATA_DIR="${DATA_DIR:-}"
 MERGED_DIR="${MERGED_DIR:-artifacts/models/merged_bf16}"
 MODELS_DIR="${MODELS_DIR:-artifacts/models}"
 CONTRACTS_DIR="${CONTRACTS_DIR:-contracts}"
@@ -20,6 +21,48 @@ BASE_MODEL="${BASE_MODEL:-Qwen/Qwen3.5-0.8B}"
 LLAMA_CPP_DIR="${LLAMA_CPP_DIR:-/tmp/llama.cpp}"
 EXPORT_Q4_K_S="${EXPORT_Q4_K_S:-1}"
 EXPORT_Q3_K_M="${EXPORT_Q3_K_M:-0}"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dataset|--mode)
+      DATASET="$2"
+      shift 2
+      ;;
+    --data-dir)
+      DATA_DIR="$2"
+      shift 2
+      ;;
+    --merged-dir)
+      MERGED_DIR="$2"
+      shift 2
+      ;;
+    --models-dir)
+      MODELS_DIR="$2"
+      shift 2
+      ;;
+    --export-q4-k-s)
+      EXPORT_Q4_K_S="$2"
+      shift 2
+      ;;
+    --export-q3-k-m)
+      EXPORT_Q3_K_M="$2"
+      shift 2
+      ;;
+    *)
+      echo "[export] ERROR: Unknown argument: $1" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ "$DATASET" != "pilot" && "$DATASET" != "full" ]]; then
+  echo "[export] ERROR: --dataset must be 'pilot' or 'full' (got '$DATASET')." >&2
+  exit 2
+fi
+
+if [[ -z "$DATA_DIR" ]]; then
+  DATA_DIR="artifacts/datasets/${DATASET}"
+fi
 
 META_FILE="${MODELS_DIR}/train-metadata.json"
 REPORT_FILE="${MODELS_DIR}/training-report.json"
@@ -53,14 +96,18 @@ git -C "$LLAMA_CPP_DIR" checkout "$PINNED_LLAMA_CPP_COMMIT"
 ACTUAL_LLAMA_COMMIT=$(git -C "$LLAMA_CPP_DIR" rev-parse HEAD)
 echo "[export] Using pinned llama.cpp commit: $ACTUAL_LLAMA_COMMIT"
 
-if [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-quantize" ]] || [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-imatrix" ]] || [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-cli" ]]; then
+if [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-quantize" ]] || [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-imatrix" ]] || [[ ! -x "$LLAMA_CPP_DIR/build/bin/llama-completion" ]]; then
+  if ! command -v cmake >/dev/null 2>&1; then
+    echo "[export] ERROR: cmake not found. Install it first (e.g., pip install cmake)." >&2
+    exit 1
+  fi
   cmake -B "$LLAMA_CPP_DIR/build" -S "$LLAMA_CPP_DIR" -DLLAMA_CURL=OFF
-  cmake --build "$LLAMA_CPP_DIR/build" --config Release -j"$(nproc)" --target llama-quantize llama-imatrix llama-cli
+  cmake --build "$LLAMA_CPP_DIR/build" --config Release -j"$(nproc)" --target llama-quantize llama-imatrix llama-completion
 fi
 
 LLAMA_QUANTIZE="$LLAMA_CPP_DIR/build/bin/llama-quantize"
 LLAMA_IMATRIX="$LLAMA_CPP_DIR/build/bin/llama-imatrix"
-LLAMA_CLI="$LLAMA_CPP_DIR/build/bin/llama-cli"
+LLAMA_COMPLETION="$LLAMA_CPP_DIR/build/bin/llama-completion"
 CONVERT_PY="$LLAMA_CPP_DIR/convert_hf_to_gguf.py"
 
 # 1. Untouched Tokenizer Restoration (Mandatory)
@@ -110,7 +157,7 @@ fi
 "$LLAMA_QUANTIZE" "$BASE_F16_GGUF" "$SILLY_GGUF" Q4_K_M
 
 # 5. Gate 3 Post-Export Smoke Test (10 deterministic probes per GGUF including silly_brain)
-# Runs via Python wrapper invoking llama-cli with real contracts/dsl.gbnf, temp=0, KV q8_0, no cache
+# Runs via Python wrapper invoking llama-completion with real contracts/dsl.gbnf, temp=0, KV q8_0, no cache
 SMOKE_JSON="${MODELS_DIR}/smoke-results.json"
 python3 - <<PY
 import json, subprocess, hashlib
@@ -142,7 +189,7 @@ probes = [
     ("task_b_empty", "prose", "How can I evolve Ditto?\n\n<SOLVER_RESULT nonce=\"d4e5f6\">\nINTENT: evolution_path\nSTATUS: empty\nTOTAL_SOLUTIONS: 0 (showing 0)\nACTIVE_CONSTRAINTS: forbid_trade=false, forbid_evo_items=false\nEMPTY_REASON: Ditto does not evolve in Scarlet & Violet.\n</SOLVER_RESULT>"),
 ]
 
-llama_cli = "${LLAMA_CLI}"
+llama_completion = "${LLAMA_COMPLETION}"
 quants_spec = "${QUANTS_EXPORTED[*]}".split()
 models_dir = Path("${MODELS_DIR}")
 
@@ -155,11 +202,10 @@ def run_smoke_for_gguf(gguf_path: Path, quant_label: str) -> dict:
     for pid, task, user_text in probes:
         prompt = frame_chatml(sys_dsl if task == "dsl" else sys_prose, user_text)
         cmd = [
-            llama_cli,
+            llama_completion,
             "-m", str(gguf_path),
             "-p", prompt,
             "--no-display-prompt",
-            "--simple-io",
             "--no-conversation",
             "-n", "96" if task == "dsl" else "160",
             "--temp", "0",
@@ -273,14 +319,14 @@ import boto3
 
 report = json.loads(Path("${REPORT_FILE}").read_text(encoding="utf-8"))
 run_id = report["run_id"]
-prefix = (os.environ.get("R2_STAGING_PREFIX") or "staging").strip("/")
+prefix = (os.environ.get("R2_STAGING_PREFIX") or "staging").strip().strip("/")
 s3 = boto3.client(
     "s3",
-    endpoint_url=os.environ["R2_ENDPOINT"],
-    aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"],
-    aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"],
+    endpoint_url=os.environ["R2_ENDPOINT"].strip(),
+    aws_access_key_id=os.environ["R2_ACCESS_KEY_ID"].strip(),
+    aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"].strip(),
 )
-bucket = os.environ["R2_BUCKET"]
+bucket = os.environ["R2_BUCKET"].strip()
 models_dir = Path("${MODELS_DIR}")
 
 for art in report["artifacts"]:

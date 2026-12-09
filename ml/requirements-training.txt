@@ -1,19 +1,20 @@
-# Exact == pins for ephemeral RunPod training (1x RTX 4090 24 GB, CUDA 12.4+, Python 3.11+)
+# Exact == pins verified on RunPod (runpod/pytorch:2.8.0-py3.11-cuda12.8.1-cudnn-devel-ubuntu22.04)
 # Hard Invariant (docs/domains/licensing-and-ip.md): install dynamically on the Pod only;
 # NEVER vendor unsloth* or unsloth-zoo source files into ml/.
+# Install with a torch constraint (or --no-deps fallback) so pip keeps the Pod's preinstalled CUDA torch
+# instead of re-downloading ~3.5 GB of PyTorch/CUDA wheels (see scripts/finetune/INSTRUCTION.md).
 
-unsloth==2026.12.5
-unsloth-zoo==2026.12.4
-torchao==0.18.0
-transformers==5.27.0
-trl==1.19.0
+torchao==0.13.0
+transformers==5.17.0
+trl==1.15.0
 peft==0.22.0
 accelerate==1.16.0
-datasets==5.2.0
-huggingface-hub==2.6.0
+datasets==4.8.5
+huggingface-hub==1.33.0
 jinja2==3.1.6
 jsonschema==4.26.0
 boto3==1.44.21
 safetensors==0.8.0
 sentencepiece==0.2.3
 protobuf==7.36.2
+hf-transfer==0.1.9

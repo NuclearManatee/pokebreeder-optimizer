@@ -13,6 +13,7 @@ import datetime as dt
 import importlib.util
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,9 @@ def git_head_sha(repo_root: Path) -> str:
             return out
     except Exception:
         pass
+    env_sha = os.environ.get("GIT_SHA", "").strip().lower()
+    if len(env_sha) == 40 and all(c in "0123456789abcdef" for c in env_sha):
+        return env_sha
     return "0" * 40
 
 
@@ -144,13 +148,14 @@ def compute_split_loss(model: Any, items: list[dict[str, Any]], pad_id: int, bat
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="PokéBreeder B04 · Full-BF16 LoRA + TorchAO Late-Stage QAT")
-    parser.add_argument("--data-dir", type=Path, required=True)
+    parser.add_argument("--dataset", choices=("pilot", "full"), default=None, help="Dataset folder under artifacts/datasets/ (pilot | full)")
+    parser.add_argument("--data-dir", type=Path, default=None, help="Explicit dataset directory (defaults to artifacts/datasets/<dataset>)")
     parser.add_argument("--output-dir", type=Path, default=Path("artifacts/models/merged_bf16"))
     parser.add_argument("--work-dir", type=Path, default=Path("artifacts/models/work"))
     parser.add_argument("--report-dir", type=Path, default=Path("artifacts/models"))
     parser.add_argument("--contracts-dir", type=Path, default=Path("contracts"))
     parser.add_argument("--base-model", type=str, default="Qwen/Qwen3.5-0.8B")
-    parser.add_argument("--mode", choices=("pilot", "full"), default="pilot")
+    parser.add_argument("--mode", choices=("pilot", "full"), default=None, help="Training mode (pilot | full; defaults to --dataset or pilot)")
     parser.add_argument("--max-length", type=int, default=768)
     parser.add_argument("--lora-r", type=int, choices=(16, 32, 64), default=32)
     parser.add_argument("--lora-alpha", type=int, default=64)
@@ -159,6 +164,12 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--disable-stage2-qat", action="store_true", help="Skip TorchAO Stage 2 QAT (use clean BF16 LoRA merge)")
     args = parser.parse_args()
+
+    if args.dataset is not None and args.mode is not None and args.dataset != args.mode:
+        parser.error(f"Conflicting --dataset {args.dataset!r} and --mode {args.mode!r}")
+    args.mode = args.dataset or args.mode or "pilot"
+    if args.data_dir is None:
+        args.data_dir = Path("artifacts/datasets") / args.mode
 
     if not (16 <= args.lora_alpha <= 128):
         parser.error("--lora-alpha must be between 16 and 128 (training-report.schema.json)")
@@ -329,6 +340,8 @@ def main() -> int:
 
     print(f"[train] Stage 1 · Clean LoRA BF16 ({stage1_epochs} epochs, lr={stage1_lr})...")
     s1_cb = SplitValCallback(s1_best_dir)
+    s1_total_steps = max(1, math.ceil(steps_per_epoch * stage1_epochs))
+    s1_warmup_steps = max(1, round(s1_total_steps * 0.05))
     s1_args = TrainingArguments(
         output_dir=str(s1_dir),
         num_train_epochs=stage1_epochs,
@@ -337,7 +350,7 @@ def main() -> int:
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=stage1_lr,
         lr_scheduler_type="cosine",
-        warmup_ratio=0.05,
+        warmup_steps=s1_warmup_steps,
         weight_decay=0.01,
         max_grad_norm=1.0,
         bf16=True,
@@ -429,6 +442,8 @@ def main() -> int:
             )
             s2_eval_steps = max(1, round(steps_per_epoch * eval_interval_epochs))
             s2_cb = SplitValCallback(s2_best_dir, initial_best_a=s1_cb.best_point["val_loss_task_a"])
+            s2_total_steps = max(1, math.ceil(steps_per_epoch * stage2_epochs))
+            s2_warmup_steps = max(1, round(s2_total_steps * 0.05))
             s2_args = TrainingArguments(
                 output_dir=str(s2_dir),
                 num_train_epochs=stage2_epochs,
@@ -437,7 +452,7 @@ def main() -> int:
                 gradient_accumulation_steps=args.grad_accum,
                 learning_rate=stage2_lr,
                 lr_scheduler_type="cosine",
-                warmup_ratio=0.05,
+                warmup_steps=s2_warmup_steps,
                 weight_decay=0.01,
                 max_grad_norm=1.0,
                 bf16=True,

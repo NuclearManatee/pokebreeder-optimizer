@@ -135,8 +135,9 @@ export function buildStratifiedAuditSamples(
   return selected.slice(0, totalLimit);
 }
 
-interface CliArgs {
+export interface CliArgs {
   mode: SynthMode;
+  cover?: 5 | 100;
   waitOffPeak: boolean;
   allowPeak: boolean;
   verifyOnly: boolean;
@@ -144,8 +145,9 @@ interface CliArgs {
   concurrency: number;
 }
 
-function parseCliArgs(argv: string[]): CliArgs {
-  let mode: SynthMode = 'pilot';
+export function parseCliArgs(argv: string[]): CliArgs {
+  let explicitMode: SynthMode | undefined;
+  let cover: 5 | 100 | undefined;
   let waitOffPeak = false;
   let allowPeak = false;
   let verifyOnly = false;
@@ -154,10 +156,24 @@ function parseCliArgs(argv: string[]): CliArgs {
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
-    if (arg === '--mode' && argv[i + 1]) {
-      const m = argv[++i]!;
-      if (m === 'mini' || m === 'pilot' || m === 'full') mode = m;
+    if (arg === '--mode') {
+      const m = argv[++i];
+      if (m === 'mini' || m === 'pilot' || m === 'full') explicitMode = m;
+      else throw new Error(`Invalid --mode "${m ?? ''}". Expected mini | pilot | full.`);
+    } else if (arg.startsWith('--mode=')) {
+      const m = arg.slice('--mode='.length);
+      if (m === 'mini' || m === 'pilot' || m === 'full') explicitMode = m;
       else throw new Error(`Invalid --mode "${m}". Expected mini | pilot | full.`);
+    } else if (arg === '--cover') {
+      const c = argv[++i];
+      if (c === '5') cover = 5;
+      else if (c === '100') cover = 100;
+      else throw new Error(`Invalid --cover "${c ?? ''}". Expected 5 (pilot) or 100 (full).`);
+    } else if (arg.startsWith('--cover=')) {
+      const c = arg.slice('--cover='.length);
+      if (c === '5') cover = 5;
+      else if (c === '100') cover = 100;
+      else throw new Error(`Invalid --cover "${c}". Expected 5 (pilot) or 100 (full).`);
     } else if (arg === '--concurrency' && argv[i + 1]) {
       const parsed = Number(argv[++i]!);
       if (!Number.isFinite(parsed) || parsed < 1) {
@@ -172,10 +188,31 @@ function parseCliArgs(argv: string[]): CliArgs {
       verifyOnly = true;
     } else if (arg === '--smoke-api') {
       smokeApi = true;
+    } else if (arg === '--resume') {
+      // CheckpointStore automatically resumes from existing checkpoint.jsonl entries.
     }
   }
 
-  return { mode, waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency };
+  let mode: SynthMode;
+  if (cover !== undefined && explicitMode !== undefined) {
+    const coverMode: SynthMode = cover === 5 ? 'pilot' : 'full';
+    if (explicitMode !== coverMode) {
+      throw new Error(`Conflicting flags --mode ${explicitMode} and --cover ${cover}.`);
+    }
+    mode = explicitMode;
+  } else if (cover !== undefined) {
+    mode = cover === 5 ? 'pilot' : 'full';
+  } else if (explicitMode !== undefined) {
+    mode = explicitMode;
+    if (explicitMode === 'pilot') cover = 5;
+    else if (explicitMode === 'full') cover = 100;
+  } else {
+    // Default coverage is 100% (full)
+    mode = 'full';
+    cover = 100;
+  }
+
+  return { mode, ...(cover !== undefined ? { cover } : {}), waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency };
 }
 
 function getOutputDirName(mode: SynthMode): string {

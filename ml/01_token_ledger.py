@@ -425,15 +425,18 @@ def run_token_ledger(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="PokéBreeder B04 Gate 1 (Token Ledger) & Gate 2 (Chat Template Parity)")
-    parser.add_argument("--data-dir", type=Path, required=True, help="Directory containing train.jsonl, val.jsonl, imatrix-calib.txt")
+    parser.add_argument("--dataset", choices=("pilot", "full"), default="pilot", help="Dataset folder under artifacts/datasets/ (pilot | full, default: pilot)")
+    parser.add_argument("--data-dir", type=Path, default=None, help="Explicit directory containing train.jsonl, val.jsonl, imatrix-calib.txt")
     parser.add_argument("--contracts-dir", type=Path, default=Path("contracts"), help="Path to contracts/ directory")
     parser.add_argument("--base-model", type=str, default=DEFAULT_BASE_MODEL, help="HF model repo or local path")
     parser.add_argument("--max-length", type=int, default=DEFAULT_MAX_LENGTH, help="Hard sequence ceiling (default: 768)")
     parser.add_argument("--output", type=Path, default=None, help="Optional JSON output report path")
     args = parser.parse_args()
 
+    data_dir = args.data_dir if args.data_dir is not None else Path("artifacts/datasets") / args.dataset
+
     result = run_token_ledger(
-        data_dir=args.data_dir,
+        data_dir=data_dir,
         contracts_dir=args.contracts_dir,
         base_model=args.base_model,
         max_length=args.max_length,

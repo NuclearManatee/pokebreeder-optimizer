@@ -49,6 +49,10 @@ describe('scripts/check-contracts.mjs', () => {
     const badQuantifier = validateGbnfSyntax('root ::= [a-z]{1,4}\n');
     expect(badQuantifier.ok).toBe(false);
     expect(badQuantifier.errors.some((e) => e.includes('{m,n}'))).toBe(true);
+
+    const badMultiline = validateGbnfSyntax('root ::=\n  "a" | "b"\n');
+    expect(badMultiline.ok).toBe(false);
+    expect(badMultiline.errors.some((e) => e.includes('llama.cpp'))).toBe(true);
   });
 
   it('rejects contracts/prompts.json when dsl.gbnf SHA-256 drifts', () => {

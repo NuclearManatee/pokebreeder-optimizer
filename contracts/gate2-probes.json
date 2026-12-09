@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "contract_version": "dsl-v1-04b31074083f",
+  "contract_version": "dsl-v1-799c85c7dbf5",
   "probes": [
     {
       "probe_id": "breeding_plan",

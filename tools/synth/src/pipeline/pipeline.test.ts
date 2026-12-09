@@ -10,7 +10,7 @@ import {
   parseImatrixCalibrationBlocks,
   validateDatasetSplits,
 } from './exporter.ts';
-import { buildStratifiedAuditSamples, type AuditSampleEntry } from './cli.ts';
+import { buildStratifiedAuditSamples, parseCliArgs, type AuditSampleEntry } from './cli.ts';
 import { splitGroupedRows } from './splitter.ts';
 
 function makeValidRow(overrides: Partial<DatasetRow> & { id: string; scenario_id: string }): DatasetRow {
@@ -307,5 +307,19 @@ describe('D4 · Synchronized Grouped Splitter, Schema Validator & Exporter', () 
     expect(audit.filter((a) => a.verdict === 'FAIL').length).toBe(8);
     expect(new Set(audit.map((a) => a.category)).size).toBe(7);
     expect(new Set(audit.map((a) => a.task))).toEqual(new Set(['dsl', 'prose']));
+  });
+
+  it('maps --cover 5 to pilot, --cover 100 to full, defaults to 100 (full), and preserves explicit --mode', () => {
+    expect(parseCliArgs([]).mode).toBe('full');
+    expect(parseCliArgs([]).cover).toBe(100);
+    expect(parseCliArgs(['--cover', '5']).mode).toBe('pilot');
+    expect(parseCliArgs(['--cover=5']).mode).toBe('pilot');
+    expect(parseCliArgs(['--cover', '100']).mode).toBe('full');
+    expect(parseCliArgs(['--mode', 'pilot']).mode).toBe('pilot');
+    expect(parseCliArgs(['--mode', 'mini']).mode).toBe('mini');
+    expect(parseCliArgs(['--mode', 'pilot', '--cover', '5']).mode).toBe('pilot');
+    expect(() => parseCliArgs(['--cover', '50'])).toThrow(/Invalid --cover/);
+    expect(() => parseCliArgs(['--cover'])).toThrow(/Invalid --cover/);
+    expect(() => parseCliArgs(['--mode', 'pilot', '--cover', '100'])).toThrow(/Conflicting/);
   });
 });

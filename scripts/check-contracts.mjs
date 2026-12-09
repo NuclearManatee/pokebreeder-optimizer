@@ -79,6 +79,11 @@ export function validateGbnfSyntax(gbnfText) {
   }
 
   for (const [ruleName, segments] of definitions.entries()) {
+    if (segments.length > 1 && segments[0].expr.trim() === '') {
+      errors.push(
+        `GBNF rule "${ruleName}" cannot start with a newline immediately after "::=" in llama.cpp; wrap multi-line bodies in "( ... )".`
+      );
+    }
     const body = segments.map((s) => s.expr).join(' ');
     let i = 0;
     let parenDepth = 0;

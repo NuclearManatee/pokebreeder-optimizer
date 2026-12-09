@@ -3,7 +3,7 @@ id: "step-b04a-training-pilot"
 title: "B04a · ml/ Pipeline & RunPod 5% Pilot Dry Run"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -73,7 +73,7 @@ elevator_pitch: >
 
 | ID | Path / Artifact | Workspace / Owner | Git Policy | Scope / Contract | Gate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `D1` | `ml/requirements-training.txt` | `ml/` | `tracked` | Exact `==`-pinned RunPod dependencies (`unsloth`, `torchao`, `jsonschema`, etc.) installed dynamically on Pod. | `QG1`, `QG4` |
+| `D1` | `ml/requirements-training.txt` | `ml/` | `tracked` | Exact `==`-pinned RunPod dependencies (`torchao`, `transformers`, `trl`, `peft`, `datasets`, `jsonschema`, `boto3`, etc.) installed dynamically on Pod keeping preinstalled CUDA `torch` intact; zero vendored `unsloth*`. | `QG1`, `QG4` |
 | `D2` | `ml/01_token_ledger.py` | `ml/` | `tracked` | Blocking Gate 1 (Token Ledger, `max_length=768`, loss split, `contract_version`) & Gate 2 (chat-template parity). | `QG1` |
 | `D3` | `ml/02_train_lora_qat.py` | `ml/` | `tracked` | Two-stage full-BF16 LoRA + TorchAO late-stage QAT training (`--mode pilot`), separate val-loss logging, finite BF16 merge. | `QG2` |
 | `D4` | `ml/03_export_gguf.sh` | `ml/` | `tracked` | Pinned `llama.cpp` build, base tokenizer restore, F16 conversion, `train`-only `imatrix`, K-quant + base `silly_brain` export, Gate 3 GBNF smoke, R2 staging upload. | `QG3` |
@@ -118,8 +118,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D7` verified end to end on the 5% pilot dataset respecting `Git Policy` (`ml/*` tracked; GGUFs and `artifacts/models/training-report.json` gitignored and uploaded to R2 staging).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0` on the RunPod 5% pilot dry run.
-- [ ] Any script, QAT/merge, tokenizer, or R2-staging issues discovered during the pilot dry run are fixed and committed on `main`, with `npm run check:all` passing cleanly under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (sole Python zone with zero domain logic, zero vendored `unsloth*` code, full BF16 + K-quant export, `train`-only `imatrix`, untouched base tokenizer, and RunPod Pod terminated).
-- [ ] Handover ready (verified `ml/` pipeline + pilot `training-report.json`) to unblock `step-b03b-synth-full` and `step-b04b-training-full`.
+- [x] All deliverables `D1..D7` verified end to end on the 5% pilot dataset respecting `Git Policy` (`ml/*` tracked; GGUFs and `artifacts/models/training-report.json` gitignored and uploaded to R2 staging).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0` on the RunPod 5% pilot dry run (`run_id: train-20261209T100759Z-pilot`, `contract_version: dsl-v1-799c85c7dbf5`, `Q4_K_M` + `Q4_K_S` + `silly_brain` base staged to R2 and Pod terminated).
+- [x] Any script, QAT/merge, tokenizer, or R2-staging issues discovered during the pilot dry run are fixed and committed on `main`, with `npm run check:all` passing cleanly under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (sole Python zone with zero domain logic, zero vendored `unsloth*` code, full BF16 + K-quant export, `train`-only `imatrix`, untouched base tokenizer, and RunPod Pod terminated).
+- [x] Handover ready (verified `ml/` pipeline, committed `scripts/{finetune,synth-data}/` orchestrators + runbooks, and pilot `training-report.json`) to unblock `step-b03b-synth-full` and `step-b04b-training-full`.
