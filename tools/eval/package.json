@@ -5,11 +5,18 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "vitest run",
     "eval": "echo \"B05 eval not yet configured\"",
-    "golden:validate": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts"
+    "golden:validate": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts",
+    "golden:check": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts --check"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",
-    "@pokebreeder/relate-node": "0.1.0"
+    "@pokebreeder/relate-node": "0.1.0",
+    "ajv": "^8.17.1"
+  },
+  "devDependencies": {
+    "@pokebreeder/synth": "0.1.0",
+    "vitest": "^3.1.3"
   }
 }
