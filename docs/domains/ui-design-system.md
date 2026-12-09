@@ -17,8 +17,10 @@ okf:
     - target: "domain-audio-voice-ears"
       relation: "specifies_controls_for"
   produces_for:
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
     - "step-b10-voice-tts"
     - "step-b11-ears-stt"
     - "step-b12-qa-cross-device"
@@ -266,18 +268,20 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 ## 4. Edge Cases, Failure Modes & Guardrails
 
 * **White Text on Saturated Cyan Contrast Failure:** Rendering `#FFFFFF` on `#00A8B8` yields only ~`2.8:1` contrast (failing WCAG AA). Guardrail: enforce `--color-ink-on-cyan: #07131A` (`~6.8:1`) on `#00A8B8` surfaces, or use `--color-deck-cyan-deep: #005F6B` (`~6.7:1`) whenever light text (`#F1F5F9`) is required.
-* **Nested `<button>` Inside Hardware Slot Cards:** Nesting the `[i]` Service Manual button inside a clickable slot `<button>` violates HTML5 validity and breaks screen-reader navigation. Guardrail: always render sibling `<button>` elements inside `<div role="group">`, audited in `B08` unit tests.
+* **Nested `<button>` Inside Hardware Slot Cards:** Nesting the `[i]` Service Manual button inside a clickable slot `<button>` violates HTML5 validity and breaks screen-reader navigation. Guardrail: always render sibling `<button>` elements inside `<div role="group">`, audited in `B08a` unit tests.
 * **WebGL Context Contention & Mobile GPU Crashes:** Introducing Sigma.js, Three.js, or a WebGL canvas for `M1.3` competes directly with `wllama` WebGPU buffers and increases iOS Jetsam risk. Guardrail: lock `M1.3` to `@xyflow/react` + `@dagrejs/dagre` (SVG/DOM only) and wire `paused` to `pauseGraphDuringInference`.
 * **Nested Scroll Trap on Mobile Viewports:** Stacking an interactive pan/zoom graph above a chat terminal and a 4-slot bay on `< 768px` screens causes touch-scroll trapping. Guardrail: enforce the unified 4-tab mobile view switcher (`TERMINAL | GRAPH | GUIDED | CYPHER`) and expose explicit `[ + ] [ - ] [ FIT ]` buttons alongside touch gestures.
-* **COEP Blocking External Fonts or Icons:** Importing Google Fonts or third-party SVG CDNs under `COEP: require-corp` silently breaks typography on Safari/Chrome. Guardrail: bundle `@fontsource/chakra-petch` and `@fontsource/ibm-plex-mono` locally and verify zero external asset requests in `B08` `QG4`.
+* **COEP Blocking External Fonts or Icons:** Importing Google Fonts or third-party SVG CDNs under `COEP: require-corp` silently breaks typography on Safari/Chrome. Guardrail: bundle `@fontsource/chakra-petch` and `@fontsource/ibm-plex-mono` locally and verify zero external asset requests in `B08a` `QG4`.
 * **Silent `SessionSettings` Pollution via Guided Breeder or Graph Chips:** Allowing Guided Breeder edits or Empty `[]` constraint chips to mutate `localStorage` corrupts user defaults. Guardrail: mutate strictly `ActiveQueryDraft`, surface yellow **`TURN OVERRIDE`** pills, and restrict `localStorage` writes exclusively to the Machine Settings Modal.
 
 ---
 
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
-* **`step-b08-ui-eyes` (B08):** Implements `apps/web/src/styles/tokens.css`, `@fontsource` self-hosted fonts, the 3-breakpoint workbench shell, 1-Click Cold Landing CTA, slim 4-slot Hardware Bay (zero nested buttons), Service Manual modal pattern, Machine Settings modal, `@xyflow/react` + `@dagrejs/dagre` Graph Viewer (`M1.3`), ARIA 1.2 Guided Breeder combobox, and WCAG 2.2 AA compliance matching `docs/asset/ui-mock.html`.
-* **`step-b09-ui-brain` (B09):** Wires `CPU-B` 533 MB resumable progress UI (`MB/s`, `ETA`, `Abort`/`Resume`), *Silly Brain* <-> *Brain Plus* OPFS GC notice, `SAFE_GUARD` Mobile Guard + `Crash-Sentinel` recovery banners, typed `EngineErrorCode` cards, and `TURN OVERRIDE` syncing into the Left Deck single-shot terminal.
+* **`step-b08a-ui-eyes-mock` (B08a):** Implements the web scaffold, `apps/web/src/styles/tokens.css`, `@fontsource` self-hosted fonts, the 3-breakpoint workbench shell, 1-Click Cold Landing CTA, slim 4-slot Hardware Bay (zero nested buttons), Service Manual modal pattern, Machine Settings modal, `@xyflow/react` + `@dagrejs/dagre` Graph Viewer (`M1.3`), ARIA 1.2 Guided Breeder combobox, and WCAG 2.2 AA compliance matching `docs/asset/ui-mock.html` against `MockBreederEngine`.
+* **`step-b08b-ui-eyes-wasm` (B08b):** Binds the same shell to `WorkerBreederEngine` and the OPFS-hydrated RelateDB seed, proving real multi-hop queries and reload reuse without changing the visual contract.
+* **`step-b09a-ui-brain-local` (B09a):** Wires `CPU-B` 533 MB resumable progress UI (`MB/s`, `ETA`, `Abort`/`Resume`), *Silly Brain* <-> *Brain Plus* OPFS GC notice, `SAFE_GUARD` Mobile Guard + `Crash-Sentinel` recovery banners, typed `EngineErrorCode` cards, and `TURN OVERRIDE` syncing into the Left Deck single-shot terminal on the authorized pilot GGUF.
+* **`step-b09b-ui-brain-promotion` (B09b):** Re-validates those surfaces against the promoted R2 GGUFs and enforces the Chrome Desktop latency/RAM budget before Milestone 2 closes.
 * **`step-b10-voice-tts` (B10):** Implements `OUT-C` slot states (`STANDBY` / `ONLINE` / `SPEAKING`), iOS `SAFE_GUARD` manual **`[ Read aloud ]`** button, and Service Manual audio diagnostics behind `VITE_ENABLE_PHASE3_VOICE`.
 * **`step-b11-ears-stt` (B11):** Implements `IN-D` `tap-to-toggle` push-to-talk button, inline `BROWSER CLOUD STT` consent card, `aria-live="polite"` interim transcript strip, and `LOCKED · BRAIN BUSY` state behind `VITE_ENABLE_PHASE3_EARS`.
 * **`step-b12-qa-cross-device` (B12):** Verifies Desktop (`16:9`), Tablet (`3:4`), and Mobile (`9:16`) responsive layouts, WCAG 2.2 AA contrast & keyboard navigation, `prefers-reduced-motion`, 1-Click onboarding, and all runtime banner/recovery flows across physical devices.

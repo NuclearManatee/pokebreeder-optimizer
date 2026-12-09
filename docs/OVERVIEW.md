@@ -104,10 +104,10 @@ Guided Terminal / Presets ──────────────────
 | `vendor/pokeapi-api-data/` | Commit-pinned Git submodule (`B00`/`B01`) | `update = none`; supplies offline PokéAPI JSONs strictly to `tools/etl`. |
 | `packages/core` | Pure isomorphic TS (`B02`) | Zero Node/DOM/WASM imports: contracts (`BreederQueryIR`, `BreederEnginePort`, `GraphScene`, `TerminalSchema`), `catalog.ts`, `parseDsl()`, read-only Cypher compiler, `CORE.3-R` solver, `MockBreederEngine`. |
 | `packages/relate-node` | Node/TS adapter (`B01`/`B02`) | Thin wrapper over `@relate/relate` implementing `GraphRunner` for CLI, ETL, Synth, and Eval. Never imported by `apps/web`. |
-| `apps/web` | React + Vite + Tailwind v4 (`B07a`–`B11`) | Static frontend deployed on Netlify (`COOP: same-origin`, `COEP: require-corp`), streaming WASM seed + GGUFs from Cloudflare R2 Custom Domain into OPFS. |
+| `apps/web` | React + Vite + Tailwind v4 (`B07a1`–`B11`) | Static frontend deployed on Netlify (`COOP: same-origin`, `COEP: require-corp`), streaming WASM seed + GGUFs from Cloudflare R2 Custom Domain into OPFS. |
 | `apps/cli` | Node/TS CLI (`B05`) | Headless CLI (`@relate/relate` + local `llama-server`) delivering `< 5 min` reproducible parity with the Web App. |
 | `tools/etl`, `tools/synth`, `tools/eval` | Node/TS offline pipelines (`B01`, `B03a`/`B03b`, `B05`) | Offline PokéAPI submodule ETL (`update = none`), Program-First + 3-stage APIGen synthetic pipeline (`deepseek-v4.1-flash` + `gpt-oss:120b` + `gemma4`), and 13-metric Golden Eval harness. |
-| `infra/local-test-lab` & `scripts/` | Docker + Node ops (`B00`, `B06`, `B07a`, `B07b`, `B13`) | RustFS + Toxiproxy + Caddy TLS + Playwright chaos lab, R2 atomic publisher, deploy header auditor, and repo hygiene/license gates. |
+| `infra/local-test-lab` & `scripts/` | Docker + Node ops (`B00`, `B06`, `B07a1`, `B07a2`, `B07b`, `B13`) | RustFS + Toxiproxy + Caddy TLS + Playwright chaos lab, R2 atomic publisher, deploy header auditor, and repo hygiene/license gates. |
 | `tests/e2e/` | Playwright suites (`B06`–`B09`) | Chaos (`infra-chaos.spec.ts`) and Eyes/Brain end-to-end verification. |
 | `ml/` | Ephemeral Python on RunPod (`B04a`/`B04b`) | Sole Python zone (`01_token_ledger.py`, `02_train_lora_qat.py`, `03_export_gguf.sh`); zero domain logic, zero vendored `unsloth*` code, zero tracked weights. |
 
@@ -115,7 +115,7 @@ Guided Terminal / Presets ──────────────────
 
 ## 4. Domain Map & Reading Path
 
-All technical specifications are normalized into 11 single-source-of-truth domain documents under `docs/domains/` and orchestrated across 17 execution blocks (B00–B02, B03a/b, B04a/b, B05–B06, B07a/b, B08–B13) in `docs/steps/GRAPH.md`:
+All technical specifications are normalized into 11 single-source-of-truth domain documents under `docs/domains/` and orchestrated across 20 execution blocks (B00–B02, B03a/b, B04a/b, B05–B06, B07a1/a2/b, B08a/b, B09a/b, B10–B13) in `docs/steps/GRAPH.md`:
 
 | Domain ID (`okf`) | File | Normative Scope |
 | :--- | :--- | :--- |

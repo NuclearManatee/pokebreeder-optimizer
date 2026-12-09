@@ -9,8 +9,8 @@ okf:
   depends_on:
     - "step-b05-eval-cli"
     - "step-b07b-r2-publish"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09b-ui-brain-promotion"
   references_domains:
     - "domain-infra-wasm-r2"
     - "domain-eval-and-cli"
@@ -39,8 +39,8 @@ elevator_pitch: >
 | `I2` | CLI reproducibility (`QA-04`) & `Q3_K_M` iOS gate (`QA-05`) rules | `Domain Spec` | `domain-eval-and-cli` (`docs/domains/eval-and-cli.md` §§1, 3.2–3.3) | Confirm `< 5 min` fresh-clone CLI parity and `ios_device_qa_verified` unlock rules. |
 | `I3` | UI state sync, responsive layout, a11y & optional audio `QA-09` spec | `Domain Spec` | `domain-ui-decoupling` (§3), `domain-ui-design-system` (§§2.3, 3.3–3.4) & `domain-audio-voice-ears` (§4) | Confirm 3-breakpoint layout, WCAG 2.2 AA, recovery banners, and conditional `QA-09` checklist. |
 | `I4` | Promoted `eval-report-final.json` & headless CLI (`apps/cli`) | `Artifact` | `step-b05-eval-cli` (`docs/reports/eval-report-final.json`, `apps/cli`) | Verify `brain_plus` (`Q4_K_M`) has `promotable_to_r2 === true` and `wllama` parity gate passed. |
-| `I5` | Live Netlify production URL, `?diag=1` & R2 Custom Domain assets | `Artifact` | `step-b07b-r2-publish` (`netlify.toml`/`DiagHarness.tsx` via `step-b07a-infra-wasm`, R2 `manifest.json`) | Run `npm run verify:headers -- <prod-url>` (exit `0`) and confirm real seed + GGUF SHA-256s. |
-| `I6` | Complete Milestone 1 (*Eyes*), Milestone 2 (*Brain*), & optional Phase 3 builds | `Artifact` | `step-b08-ui-eyes`, `step-b09-ui-brain` (optional `step-b10-voice-tts`, `step-b11-ears-stt`) | Confirm all upstream feature work is complete and Phase 3 is frozen as of Dec 10 evening. |
+| `I5` | Live Netlify production URL, `?diag=1` & R2 Custom Domain assets | `Artifact` | `step-b07b-r2-publish` (`netlify.toml`/`DiagHarness.tsx` via `step-b07a1-infra-eyes` + `step-b07a2-infra-brain`, R2 `manifest.json`) | Run `npm run verify:headers -- <prod-url>` (exit `0`) and confirm real seed + GGUF SHA-256s. |
+| `I6` | Complete Milestone 1b (*Eyes*), Milestone 2b (*Brain*), & optional Phase 3 builds | `Artifact` | `step-b08b-ui-eyes-wasm`, `step-b09b-ui-brain-promotion` (optional `step-b10-voice-tts`, `step-b11-ears-stt`) | Confirm all upstream feature work is complete and Phase 3 is frozen as of Dec 10 evening. |
 | `I7` | Real physical test devices & clean secondary CLI machine | `Env/Tool` | Desktop Chrome/Edge + macOS Safari + physical iPhone(s) + Android/WebView + friend's clean machine (`docs/asset/HUMAN-SETUP.md` §6) | Collect devices for the ~5 min/device rapid QA protocol (`QA-01`..`QA-09`). |
 
 ---

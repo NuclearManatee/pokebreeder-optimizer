@@ -11,7 +11,8 @@ okf:
     - "step-b02-core-dsl-solver"
     - "step-b04b-training-full"
     - "step-b05-eval-cli"
-    - "step-b07a-infra-wasm"
+    - "step-b07a1-infra-eyes"
+    - "step-b07a2-infra-brain"
   references_domains:
     - "domain-infra-wasm-r2"
     - "domain-dsl-and-contracts"
@@ -19,7 +20,7 @@ okf:
     - "domain-eval-and-cli"
     - "domain-ml-training-gguf"
   produces_for:
-    - "step-b09-ui-brain"
+    - "step-b09b-ui-brain-promotion"
     - "step-b12-qa-cross-device"
     - "step-b13-submission-release"
 elevator_pitch: >
@@ -44,7 +45,7 @@ elevator_pitch: >
 | `I4` | Compressed RelateDB WASM seed | `Artifact` | `step-b01-etl-relate` (`artifacts/db/pokedex-seed-<hash>.json.gz`) | Confirm `npm run etl:validate` (`F0.4`) passes and verify seed SHA-256. |
 | `I5` | Tracked training provenance & exported GGUFs | `Artifact` | `step-b04b-training-full` (`docs/reports/training-report-final.json`, staging GGUFs) | Verify the final report validates against `training-report.schema.json` and matches `contract_version`. |
 | `I6` | Promoted eval report | `Artifact` | `step-b05-eval-cli` (`docs/reports/eval-report-final.json`) | Require `gate_decision.promotable_to_r2 === true` with `status in ["GO", "CONDITIONAL_GO", "WAIVED_GO"]` (a `WAIVED_GO` must carry `human_waiver: true` and pass the hard safety invariants). |
-| `I7` | Green browser runtime & live Netlify production deploy | `Artifact` | `step-b07a-infra-wasm` (`netlify.toml`, `manifest.ts`) | Confirm `B07a` `QG1`–`QG3` green and the Netlify production URL active. |
+| `I7` | Green browser runtime & live Netlify production deploy | `Artifact` | `step-b07a1-infra-eyes` + `step-b07a2-infra-brain` (`netlify.toml`, `manifest.ts`, workers) | Confirm `B07a1` and `B07a2` `QG1`–`QG3` green and the Netlify production URL active. |
 | `I8` | Bucket-scoped Cloudflare R2 S3 credentials | `Env/Tool` | `docs/asset/HUMAN-SETUP.md` §4 (`R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `VITE_R2_PUBLIC_URL` in `.env.local`) | Verify single-bucket Object Read/Write scope; zero Netlify PAT required. |
 
 ---
@@ -55,7 +56,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Authoring `scripts/r2-publish.mjs` (gated S3 uploader with `--with-audio` and `--rollback <manifest_version>`), running the live atomic promotion, and authoring `scripts/verify-deploy-headers.mjs` for the Netlify + R2 production audit.
-- **Out of Scope (Non-Goals):** Browser runtime, preflight, workers, or `?diag=1` harness (`B07a`); model evaluation itself (`B05`); UI integration (`B09`); physical device QA (`B12`).
+- **Out of Scope (Non-Goals):** Browser runtime, preflight, workers, or `?diag=1` harness (`B07a1`/`B07a2`); model evaluation itself (`B05`); UI integration (`B09a`/`B09b`); physical device QA (`B12`).
 - **Hard Invariants:**
   - **Zero Unverified Promotion:** Upload immutable content-addressed binaries and legal notices first; update `manifest.json` atomically last, only after schema validation, `contract_version` / `dsl_gbnf_sha256` match, legal URL checks, and a promotable eval report.
   - **Immutable Archive & Rollback:** Before overwriting root `manifest.json`, archive the previous version at `manifests/<manifest_version>.json`; rollback re-validates and atomically restores an archived manifest.
@@ -116,4 +117,4 @@ elevator_pitch: >
 - [ ] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
 - [ ] Root R2 `manifest.json` is live, schema-valid, archived, and rollback-tested.
 - [ ] Zero violations of Section 2.1 *Hard Invariants* (no promotion without a promotable eval report, immutable archive before overwrite, R2 Custom Domain as sole binary origin).
-- [ ] Handover ready to unblock `step-b09-ui-brain`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.
+- [ ] Handover ready to unblock `step-b09b-ui-brain-promotion`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.

@@ -20,10 +20,13 @@ okf:
     - "step-b04a-training-pilot"
     - "step-b04b-training-full"
     - "step-b05-eval-cli"
-    - "step-b07a-infra-wasm"
+    - "step-b07a1-infra-eyes"
+    - "step-b07a2-infra-brain"
     - "step-b07b-r2-publish"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
 elevator_pitch: >
   Builds PokéBreeder's pure isomorphic TypeScript core (packages/core) and freezes the shared
   contracts/ SSOT layer. It defines the GBNF-constrained flat DSL codec, entity alias/fuzzy
@@ -54,7 +57,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Freezing `contracts/dsl.gbnf`, `contracts/prompts.json`, and all 6 Draft 2020-12 JSON Schemas in `contracts/schemas/*.json`; implementing `packages/core` (`src/contracts/*`, `src/dsl/*`, `src/compiler/*`, `src/solver/*`, `src/schema/*`, `src/ui-mapper/*`, `src/mock/*`); wiring `scripts/check-contracts.mjs`; and running mechanical GBNF smoke verification on base `Qwen3.5-0.8B` (`Q4_K_M`).
-- **Out of Scope (Non-Goals):** Modifying ETL or `data/pokedex.rl` (`B01`), authoring `contracts/golden-eval.jsonl` (`B05`), generating synthetic datasets (`B03a`/`B03b`), Python ML training (`B04a`/`B04b`), browser OPFS/Worker orchestration (`B07a`), or React UI components (`B08`–`B09`).
+- **Out of Scope (Non-Goals):** Modifying ETL or `data/pokedex.rl` (`B01`), authoring `contracts/golden-eval.jsonl` (`B05`), generating synthetic datasets (`B03a`/`B03b`), Python ML training (`B04a`/`B04b`), browser OPFS/Worker orchestration (`B07a1`/`B07a2`), or React UI components (`B08a`–`B09b`).
 - **Hard Invariants:**
   - **Pure Isomorphic `packages/core`:** Zero Node built-ins (`fs`, `path`, `crypto`), zero DOM/React imports, and zero `@relate/*` or `wllama` imports inside `packages/core`. All database access runs strictly through the injected `GraphRunner` interface.
   - **Strictly Read-Only Cypher 25 (`domain-dsl-and-contracts` §3.3):** Compiler emits parameterized read-only openCypher (`MATCH`/`OPTIONAL MATCH`/`WHERE`/`WITH`/`RETURN`/`ORDER BY`/`LIMIT`) and throws immediately on any write/schema clause (`CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH`, `DROP`, `REMOVE`).
@@ -77,7 +80,7 @@ elevator_pitch: >
    - `solveAndRank(ir, runner)` executes parameterized Cypher via `GraphRunner`, performs evolutionary family deduplication (`domain-solver-ranking` §3.1), applies 4 intent-specific ascending lexicographic comparators (5/4/5/3 keys) with unique tie-breakers (§3.2–§3.3), and serializes `BrainTop1Payload` with action-oriented steps, domain `NOTES` (HA 60% rule, Everstone/Mints, non-Paldea regional Everstone, hatch steps), and a random 6-hex `<SOLVER_RESULT nonce="...">` wrapper.
 4. **UI Contracts, View-Model Mapper & `MockBreederEngine` (`D6`, `D7`):**
    - Exports `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`), declarative `TerminalFieldDescriptor[]` + `TerminalPreset[]` (`src/schema/`), and `mapSolveToTurnResult()` (`src/ui-mapper/`) producing purely typographic/geometric `GraphScene` + `ResultCard[]` (`domain-ui-decoupling` §2).
-   - Implements `MockBreederEngine` (`src/mock/`, ~15–20 Gen 9 fixtures) simulating *Silly Brain* vs. *Brain Plus*, `ProgressBus` heartbeats, `abstain` static templates, `[]` empty states, and iOS `SAFE_GUARD` profiles so `B08` can execute immediately in parallel.
+   - Implements `MockBreederEngine` (`src/mock/`, ~15–20 Gen 9 fixtures) simulating *Silly Brain* vs. *Brain Plus*, `ProgressBus` heartbeats, `abstain` static templates, `[]` empty states, and iOS `SAFE_GUARD` profiles so `B08a` can execute immediately in parallel.
 
 ---
 
@@ -91,7 +94,7 @@ elevator_pitch: >
 | `D4` | `packages/core/src/compiler/*` (`cypher-compiler.ts`, `read-only-guard.ts`, `compiler.test.ts`) | `packages/core` | `tracked` | Parameterized read-only Cypher 25 compiler across all 3 solver intents & sub-modes + write-clause rejection tests. | `QG2`, `QG3` |
 | `D5` | `packages/core/src/solver/*` (`dedup.ts`, `ranking.ts`, `brain-payload.ts`, `solver.ts`, `ranking.test.ts`) | `packages/core` | `tracked` | `CORE.3-R` family deduplication, 4 intent-specific lexicographic comparators (5/4/5/3 keys), `[]` no-relaxation, `BrainTop1Payload` (`K = 1`) + 5 mandatory ranking invariants. | `QG2`, `QG3` |
 | `D6` | `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`; consumes `seed.ts` read-only), `src/schema/*`, `src/ui-mapper/*` | `packages/core` | `tracked` | Isomorphic TS interfaces (`BreederQueryIR`, `BreederEnginePort`, `EngineTurnResult`, `ProgressBus` interface), `TerminalFieldDescriptor[]`, `GraphScene` mapper, and Gate 2 probes for `B04a`/`B04b`. | `QG1`, `QG2` |
-| `D7` | `packages/core/src/mock/*` (`fixtures.ts`, `mock-engine.ts`, `mock-engine.test.ts`) | `packages/core` | `tracked` | Deterministic `MockBreederEngine` (~15–20 Gen 9 species, `ProgressBus`, *Silly*/*Plus*, `SAFE_GUARD`, `[]`, `abstain`) unblocking `B08`. | `QG2` |
+| `D7` | `packages/core/src/mock/*` (`fixtures.ts`, `mock-engine.ts`, `mock-engine.test.ts`) | `packages/core` | `tracked` | Deterministic `MockBreederEngine` (~15–20 Gen 9 species, `ProgressBus`, *Silly*/*Plus*, `SAFE_GUARD`, `[]`, `abstain`) unblocking `B08a`. | `QG2` |
 
 ---
 
@@ -135,4 +138,4 @@ elevator_pitch: >
 - [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
 - [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [x] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` Brain payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
-- [x] Handover ready to unblock `step-b03a-synth-pilot`, `step-b03b-synth-full`, `step-b04a-training-pilot`, `step-b04b-training-full`, `step-b05-eval-cli`, `step-b07a-infra-wasm`, `step-b07b-r2-publish`, `step-b08-ui-eyes`, and `step-b09-ui-brain`.
+- [x] Handover ready to unblock `step-b03a-synth-pilot`, `step-b03b-synth-full`, `step-b04a-training-pilot`, `step-b04b-training-full`, `step-b05-eval-cli`, `step-b07a1-infra-eyes`, `step-b07a2-infra-brain`, `step-b07b-r2-publish`, `step-b08a-ui-eyes-mock`, `step-b08b-ui-eyes-wasm`, `step-b09a-ui-brain-local`, and `step-b09b-ui-brain-promotion`.

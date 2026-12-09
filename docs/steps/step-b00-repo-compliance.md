@@ -13,8 +13,8 @@ okf:
     - "step-b01-etl-relate"
     - "step-b02-core-dsl-solver"
     - "step-b06-local-test-lab"
-    - "step-b07a-infra-wasm"
-    - "step-b08-ui-eyes"
+    - "step-b07a1-infra-eyes"
+    - "step-b08a-ui-eyes-mock"
 elevator_pitch: >
   Bootstraps the PokéBreeder monorepo on native npm workspaces (Node >= 22), enforces
   unidirectional dependency boundaries, and activates the four-tier licensing and IP hygiene
@@ -60,7 +60,7 @@ All human-only actions live here. `[HUMAN]` rows block the agent; the agent halt
 | B3 | `[HUMAN]` | RunPod account + credits + SSH/API key (test pod → `nvidia-smi` → **Terminate**); optional HF token if `Qwen/Qwen3.5-0.8B` is gated | Before `B04` | `nvidia-smi`, pod terminated | 20 min |
 | B4 | `[HUMAN]` | Install `llama.cpp` (`llama-server` / `llama-cli`) | Before `B05` | `llama-server --version` | 10 min |
 | B5a | `[HUMAN]` | Cloudflare R2 bucket + CORS + bucket-scoped S3 token (needed by `B04` staging upload) | Before `B04` | `aws s3 ls --endpoint-url $R2_ENDPOINT` | 20 min |
-| B5b | `[HUMAN]` | R2 Custom Domain + **CORP Transform Rule**; Netlify account + repo import | Before `B07a`/`B07b` | `curl -I https://<r2-domain>` shows `CORP: cross-origin`, `npx netlify status` | 25 min |
+| B5b | `[HUMAN]` | R2 Custom Domain + **CORP Transform Rule**; Netlify account + repo import | Before `B07a1`/`B07b` | `curl -I https://<r2-domain>` shows `CORP: cross-origin`, `npx netlify status` | 25 min |
 | B6 | `[HUMAN]` | Devpost account + Relate hackathon registration; reserve test devices (iPhone, Android/WebView, macOS Safari, clean second laptop) | Before `B12`/`B13` | registration + device calendar | 10 min |
 | B7 | `[HUMAN]` | Copy `.env.example` → `.env.local`, fill every key | As keys arrive | `git check-ignore .env.local` and clean `git status --short` | 5 min |
 
@@ -93,7 +93,7 @@ VITE_ENABLE_WASM_AUDIO=false
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Root monorepo directory scaffold (`packages/*`, `apps/*`, `tools/*`, `contracts/`, `data/`, `scripts/`, `infra/local-test-lab/`, `tests/e2e/`, `ml/`, `docs/reports/.gitkeep`, `legal/`, `vendor/`, `artifacts/`), native `npm workspaces` root `package.json` + `package-lock.json`, shared `tsconfig.base.json`, workspace stub manifests/configs (`@pokebreeder/core` including `GraphRunner` + `packages/core/src/contracts/` scaffold with `seed.ts` (`PokedexSeedPayload`), `@pokebreeder/relate-node`, etc.), root `AGENTS.md`, root `LICENSE`, `THIRD_PARTY_NOTICES.md`, initial compliance sections in `README.md`, `.gitignore`, `.gitmodules` (`update = none`), `.env.example`, `contracts/schemas/*.json` scaffold, and automated hygiene/contract check scripts (`scripts/check-repo-hygiene.mjs`, `scripts/check-contracts.mjs`).
-- **Out of Scope (Non-Goals):** Implementing ETL ingestion or generating `data/pokedex.rl` (`B01`), authoring `contracts/dsl.gbnf` / `contracts/prompts.json` / TS domain contracts (`B02`), configuring Docker Test Lab containers (`B06`), authoring `netlify.toml` / R2 deploy scripts (`B07a`/`B07b`), or writing React, CLI, or Python ML code (`B04`, `B05`, `B08`–`B11`).
+- **Out of Scope (Non-Goals):** Implementing ETL ingestion or generating `data/pokedex.rl` (`B01`), authoring `contracts/dsl.gbnf` / `contracts/prompts.json` / TS domain contracts (`B02`), configuring Docker Test Lab containers (`B06`), authoring `netlify.toml` / R2 deploy scripts (`B07a1`/`B07a2`/`B07b`), or writing React, CLI, or Python ML code (`B04`, `B05`, `B08`–`B11`).
 - **Hard Invariants:**
   - **Native `npm` Only:** Use Node >= 22 and `npm workspaces` with a single root `package-lock.json`. Never introduce `pnpm`, `yarn`, `bun`, `pnpm-workspace.yaml`, or `workspace:*` version syntax; reference internal packages via `"0.1.0"` or `"*"` and declare every direct import in the consuming workspace's `package.json`.
   - **Unidirectional Dependency DAG:** `packages/core` remains pure isomorphic TypeScript (zero Node built-ins, DOM, WASM, or `@relate/*` imports); `packages/relate-node` is never imported by `apps/web`; Python is confined strictly to `ml/`.
@@ -173,4 +173,4 @@ VITE_ENABLE_WASM_AUDIO=false
 - [x] Zero violations of Section 2.1 *Hard Invariants* (native `npm` only, strict DAG direction, `vendor/pokeapi-api-data` pinned with `update = none`, full `domain-licensing-and-ip` compliance).
 - [x] Section 1.2 Stage A human setup is complete and verified (Git repo + remote, toolchain, PokeAPI SHA approved); Stage B items are tracked and verified before their consuming blocks.
 - [x] `legal/LICENSE-APACHE-2.0.txt` and `legal/MODIFICATIONS.md` exist; root `typecheck`, `test`, `check:hygiene`, `check:licenses`, and `check:all` scripts are defined and pass.
-- [x] Handover ready to unblock parallel execution of `step-b01-etl-relate`, `step-b02-core-dsl-solver`, `step-b06-local-test-lab`, `step-b07a-infra-wasm`, and `step-b08-ui-eyes`.
+- [x] Handover ready to unblock parallel execution of `step-b01-etl-relate`, `step-b02-core-dsl-solver`, `step-b06-local-test-lab`, `step-b07a1-infra-eyes`, and `step-b08a-ui-eyes-mock`.

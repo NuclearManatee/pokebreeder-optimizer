@@ -19,8 +19,10 @@ okf:
     - "step-b03a-synth-pilot"
     - "step-b03b-synth-full"
     - "step-b05-eval-cli"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
 elevator_pitch: >
   Defines PokéBreeder's deterministic deduplication, five-key lexicographic ranking, and Top-1
   Brain payload architecture ("Full in Eyes, Top-1 in Brain"). Running identically across RelateDB
@@ -311,5 +313,5 @@ Evaluated on Pokémon with `flame-body`, `magma-armor`, or `steam-engine` (dedup
 * **`step-b02-core-dsl-solver` (B02):** Implements `rankAndDeduplicate()`, all four comparator suites, `BrainTop1Payload` serialization, and `packages/core/src/solver/ranking.test.ts`.
 * **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Execute the real solver during Program-First generation and Stage 2 APIGen verification to produce ground-truth `BrainTop1Payload` prompts for Task B prose training.
 * **`step-b05-eval-cli` (B05):** Evaluates `Graph Result Equivalence` and `Empty-Result Honesty` against deterministic `SolveResponse` outputs and uses the exact same `BrainTop1Payload` serializer in `apps/cli` and `tools/eval`.
-* **`step-b08-ui-eyes` (B08):** Renders the complete deduplicated `solutions` array in Result Cards and highlights `solutions[0]` in the Graph Viewer, plus target + active-constraint chips + `emptyReason` on `[]`.
-* **`step-b09-ui-brain` (B09):** Feeds serialized `brainPayload` (strictly `K = 1` or `0`) into Task B `wllama` generation and enforces the `abstain` static-pool short-circuit.
+* **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Render the complete deduplicated `solutions` array in Result Cards and highlight `solutions[0]` in the Graph Viewer, plus target + active-constraint chips + `emptyReason` on `[]`, first on the mock and then on the real RelateDB seed.
+* **`step-b09a-ui-brain-local` / `step-b09b-ui-brain-promotion` (B09a / B09b):** Feed serialized `brainPayload` (strictly `K = 1` or `0`) into Task B `wllama` generation and enforce the `abstain` static-pool short-circuit, first on the pilot substitute and then on the promoted weights.

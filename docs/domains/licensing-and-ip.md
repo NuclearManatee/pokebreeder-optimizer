@@ -26,7 +26,8 @@ okf:
     - "step-b04a-training-pilot"
     - "step-b04b-training-full"
     - "step-b07b-r2-publish"
-    - "step-b08-ui-eyes"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
     - "step-b10-voice-tts"
     - "step-b13-submission-release"
 elevator_pitch: >
@@ -77,7 +78,7 @@ This document is the single source of truth for open-source licensing boundaries
 | **UI Branding & Disclaimer SSOT** | `apps/web/src/config/branding.ts` | Centralized `APP_NAME` (`PokéBreeder`) and disclaimer copy rendered across: (1) **Hero / Header Utility Bar**: `PokéBreeder — An Unofficial Offline Breeding-Graph Terminal for Pokémon`, clickable `LOCAL-ONLY · OPFS` badge opening the `"Local-Only & Storage"` modal with `"Clear local cache / OPFS"` button, and `About / Tech Stack` (`?diag=1`); (2) **Persistent Footer Nameplate**: links (`GitHub`, `Relate Hackathon`, `RelateDB`, `PokéAPI`, `Licenses & Credits` modal, `Clear OPFS Cache`) + verbatim disclaimer: *"Unofficial, non-commercial fan project built for educational and hackathon purposes. Pokémon and all related names and trademarks are the property of Nintendo, Creatures Inc., and GAME FREAK inc. This project is not affiliated with, endorsed by, or sponsored by Nintendo or The Pokémon Company. Structured game data is sourced from the community-maintained PokéAPI project."*; (3) **Shell & Brand Rules**: original 90s benchtop terminal (no classic red Pokédex + blue lens + 3 LEDs; hardware labeled `HatchDeck`/`Field Unit`/`BREEDER UNIT MK-I`), zero ads/donations/trackers, and unmodified Relate/Neo4j logo if displayed. |
 | **Repository & Devpost Disclosure** | `/README.md` | Project overview, AI/synthetic dataset transparency disclosure, and IP disclaimer. |
 
-**Standing ownership policy:** every construction block that adds a production dependency or font updates `THIRD_PARTY_NOTICES.md` in the same PR/step (enforced during `B08` for `@xyflow/react`, `@dagrejs/dagre`, `@fontsource/*`, and audited in `B13-PRE`).
+**Standing ownership policy:** every construction block that adds a production dependency or font updates `THIRD_PARTY_NOTICES.md` in the same PR/step (enforced during `B08a` for `@xyflow/react`, `@dagrejs/dagre`, `@fontsource/*`, and audited in `B13-PRE`).
 
 ### 2.3 Canonical R2 `manifest.json` Attribution Block
 ```json
@@ -161,6 +162,6 @@ Executed locally and before release (`B00`, `B13-PRE`) as part of the root verif
 * **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Restrict teacher/judge API calls to permissive models (`deepseek-v4.1-flash`, `gpt-oss:120b`, `gemma4`) and exclude `glm-5.4` / `glm-5.3`.
 * **`step-b04a-training-pilot` / `step-b04b-training-full` (B04a / B04b):** Isolate `unsloth*` inside ephemeral RunPod installs (`ml/requirements-training.txt`), keep GGUFs out of Git, and populate Apache-2.0 weight attribution metadata.
 * **`step-b07b-r2-publish` (B07b):** Enforces `manifest.json` `attribution` schema compliance, self-hosted R2 legal notices, and bucket-scoped R2 credentials.
-* **`step-b08-ui-eyes` (B08):** Enforces zero-sprite typographic Graph Viewer rendering, self-hosted permissive fonts, and centralized disclaimers via `apps/web/src/config/branding.ts`.
+* **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Enforce zero-sprite typographic Graph Viewer rendering, self-hosted permissive fonts, and centralized disclaimers via `apps/web/src/config/branding.ts` across both the mock and real-WASM builds.
 * **`step-b10-voice-tts` (B10):** Enforces zero Pokémon cries/game audio rips, procedural Web Audio synthesis, and permissive-only licenses for any optional Level 3 WASM voice assets.
 * **`step-b13-submission-release` (B13):** Runs final B13-PRE compliance audit (`scripts/check-repo-hygiene.mjs`), verifies live R2 legal URLs, and includes required AI/IP disclosures in `README.md` and Devpost submission.

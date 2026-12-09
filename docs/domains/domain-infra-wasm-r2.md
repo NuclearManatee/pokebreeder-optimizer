@@ -22,10 +22,13 @@ okf:
       relation: "surfaced_by"
   produces_for:
     - "step-b06-local-test-lab"
-    - "step-b07a-infra-wasm"
+    - "step-b07a1-infra-eyes"
+    - "step-b07a2-infra-brain"
     - "step-b07b-r2-publish"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
     - "step-b10-voice-tts"
     - "step-b12-qa-cross-device"
     - "step-b13-submission-release"
@@ -44,7 +47,7 @@ elevator_pitch: >
 
 ## 1. Scope & Normative Invariants
 
-This document is the single source of truth for the domain-agnostic browser runtime platform (`INFRA-WASM`, `B07a`/`B07b`) and its reproducible local chaos-testing harness (`LOCAL-TEST-LAB`, `B06`). It covers Netlify hosting headers, Cloudflare R2 asset distribution, atomic OPFS streaming, hardware capability tiering, WebGPU/WASM worker management, multi-tab locking, Crash-Sentinel protection, and the `?diag=1` diagnostic harness.
+This document is the single source of truth for the domain-agnostic browser runtime platform (`INFRA-WASM`, `B07a1`/`B07a2`/`B07b`) and its reproducible local chaos-testing harness (`LOCAL-TEST-LAB`, `B06`). It covers Netlify hosting headers, Cloudflare R2 asset distribution, atomic OPFS streaming, hardware capability tiering, WebGPU/WASM worker management, multi-tab locking, Crash-Sentinel protection, and the `?diag=1` diagnostic harness.
 
 ### Non-Negotiable Invariants
 1. **Strict Cross-Origin Isolation (`COOP` / `COEP`):** Production (`netlify.toml`), local preview (`apps/web/vite.config.ts`), and `LOCAL-TEST-LAB` (`Caddyfile`) must serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so `crossOriginIsolated === true` and `SharedArrayBuffer` unlocks multi-threaded WASM. Zero third-party scripts, external CDN fonts, or unisolated media URLs may break `require-corp`.
@@ -119,13 +122,13 @@ Emitted by `scripts/r2-publish.mjs` and fetched by `apps/web/src/infra/manifest.
 | Path | Workspace / Role | Responsibility |
 | :--- | :--- | :--- |
 | `apps/web/src/infra/manifest.ts` | `apps/web` | Fetches and validates R2 `manifest.json`, checks `contract_version` + `dsl_gbnf_sha256` parity, resolves active model variant. |
-| `apps/web/src/infra/*` *(preflight, guards, workers/)* | `apps/web` | Capability detection (`BootCapabilities`), tier/profile resolver (`BrainExecutionProfile`), OPFS storage/`navigator.locks` guard, Crash-Sentinel, WebGPU watchdog, RelateDB & `wllama` workers, and `ProgressBus` (see module tree & preflight interfaces below). (a) `opfsStreamer.ts` + `r2Client.ts` handle the 5 s `HEAD` probe and resumable `Range: 206` + `If-Range: ETag` `.part -> .ready` streaming for `pokedex-seed-<12-hex>.json.gz`, while `wllama.worker.ts` delegates GGUF caching/download to `wllama v4.0`'s native OPFS `CacheManager` (`useCache: true`, `parallelDownloads: 1` on low-RAM) paired with pre-download quota checks and stale-hash GC on model switch; (b) internal module helper signatures (`crashSentinel.ts`, `storageGuard.ts`, `webgpuGuard.ts`, `progressBus.ts`, internal worker RPC message unions) are implementation-owned by `B07a` so long as they satisfy the frozen `BootCapabilities`, `BrainExecutionProfile`, `ProgressBus`, and `BreederEnginePort` contracts. |
+| `apps/web/src/infra/*` *(preflight, guards, workers/)* | `apps/web` | Capability detection (`BootCapabilities`), tier/profile resolver (`BrainExecutionProfile`), OPFS storage/`navigator.locks` guard, Crash-Sentinel, WebGPU watchdog, RelateDB & `wllama` workers, and `ProgressBus` (see module tree & preflight interfaces below). (a) `opfsStreamer.ts` + `r2Client.ts` handle the 5 s `HEAD` probe and resumable `Range: 206` + `If-Range: ETag` `.part -> .ready` streaming for `pokedex-seed-<12-hex>.json.gz`, while `wllama.worker.ts` delegates GGUF caching/download to `wllama v4.0`'s native OPFS `CacheManager` (`useCache: true`, `parallelDownloads: 1` on low-RAM) paired with pre-download quota checks and stale-hash GC on model switch; (b) internal module helper signatures (`crashSentinel.ts`, `storageGuard.ts`, `webgpuGuard.ts`, `progressBus.ts`, internal worker RPC message unions) are implementation-owned by `B07a1`/`B07a2` so long as they satisfy the frozen `BootCapabilities`, `BrainExecutionProfile`, `ProgressBus`, and `BreederEnginePort` contracts. |
 | `apps/web/src/diag/DiagHarness.tsx` | `apps/web` | Diagnostic route activated via `?diag=1`; displays `crossOriginIsolated`, `hasSharedArrayBuffer`, `tier`, `webgpuStatus`, `backend`, OPFS quota, R2 5 s `HEAD` probe, and worker smoke controls for Playwright and physical QA. |
 | `scripts/r2-publish.mjs` | Root ops script | Validates `training-report.json` + `eval-report.json` + legal notices, uploads immutable DB seed & GGUFs to R2, and atomically writes `manifest.json`. |
 | `scripts/verify-deploy-headers.mjs` | Root ops script | Audits live Netlify URL (`COOP`, `COEP`) and R2 Custom Domain (`200`, `206`, `Accept-Ranges: bytes`, `ETag`, `Content-Length`, `Content-Range`, `CORP: cross-origin`). |
 | `scripts/docker-seed-r2.mjs` | Root ops script | Seeds local RustFS S3 bucket with dummy or real test artifacts and `manifest.json` inside `LOCAL-TEST-LAB`. |
 | `infra/local-test-lab/` | Local test lab (`B06`) | `docker-compose.test.yml` (RustFS, r2-seed, Toxiproxy, `netlify serve`, Caddy, Playwright), `Caddyfile` (`app.test`, `r2.test`, `embedder.test` with `tls internal`), and `run-e2e.sh`. |
-| `tests/e2e/infra-chaos.spec.ts` | E2E suite (`B06`/`B07a`) | Automated Playwright chaos suite verifying headers, Range 206 resume, OPFS commit, WebGPU fallback, multi-tab lock, Crash-Sentinel, and `embedder.test` isolation. |
+| `tests/e2e/infra-chaos.spec.ts` | E2E suite (`B06`/`B07a1`/`B07a2`) | Automated Playwright chaos suite verifying headers, Range 206 resume, OPFS commit, WebGPU fallback, multi-tab lock, Crash-Sentinel, and `embedder.test` isolation. |
 
 #### Verified Module Tree & Preflight TypeScript Interfaces (`apps/web/src/infra/`)
 * **Canonical files (source reconciliation):** `manifest.ts`, `preflight.ts` (`probeBootCapabilities()`, `preflightEyes()`, `preflightBrain(modelMeta)`), `crashSentinel.ts`, `storageGuard.ts`, `r2Client.ts` (or reconciled `opfsStreamer.ts` + `tiering.ts`), `webgpuGuard.ts`, `progressBus.ts`, `workers/relate.worker.ts`, `workers/wllama.worker.ts` (note: audio guards live under `apps/web/src/infra/audio/` per `domain-audio-voice-ears`).
@@ -213,7 +216,7 @@ export interface BrainExecutionProfile {
 
 **Scope:** `opfsStreamer.ts` executes explicit `Range: 206` + `If-Range: ETag` `.part -> .ready` streaming (with `sizeBytes` + streaming SHA-256 via `hash-wasm`) for `pokedex-seed-<12-hex>.json.gz`, while `wllama.worker.ts` uses `wllama v4.0`'s native OPFS `CacheManager` (`useCache: true`, `parallelDownloads: 1` on low-RAM) guarded by pre-download quota checks (`(quota - usage) >= missingBytes * 1.3`), stale-hash GC on `Silly Brain` <-> `Brain Plus` switch, GGUF magic/integrity verification, and `clearAllCache()`. The lifecycle below applies to both paths.
 
-**Resumable GGUF Decision Gate (`B07a`):** before wiring the 533 MB GGUF path, run a 15-minute spike on `wllama v4.0`'s `CacheManager`. If it does not expose `.part` byte offsets or HTTP `If-Range` resume, fall back to streaming GGUFs through `opfsStreamer.ts` (same `Range: 206` + `.part -> .ready` + SHA-256) and pass the verified OPFS `File`/`Blob` to `wllama.loadModel([file])`. Record the chosen mechanism in `B07a QG2` and align `B09` / `ui-design-system.md` §3.3 assertions to it.
+**Resumable GGUF Decision Gate (`B07a2`):** before wiring the 533 MB GGUF path, run a 15-minute spike on `wllama v4.0`'s `CacheManager`. If it does not expose `.part` byte offsets or HTTP `If-Range` resume, fall back to streaming GGUFs through `opfsStreamer.ts` (same `Range: 206` + `.part -> .ready` + SHA-256) and pass the verified OPFS `File`/`Blob` to `wllama.loadModel([file])`. Record the chosen mechanism in `B07a2 QG2-B` and align `B09a`/`B09b` / `ui-design-system.md` §3.3 assertions to it.
 
 1. **Pre-Download Quota & Switch GC:** Before streaming any GGUF, check `navigator.storage.estimate()` for sufficient residual quota (switching between *Silly Brain* and *Brain Plus* can otherwise approach ~1.06 GB). On `CONSERVATIVE` / `SAFE_GUARD`—and during model switching—purge stale `.gguf` and `.part` files whose hash does not match the active target before streaming.
 2. **Resumable Chunked Fetch (`Range: 206` + `If-Range: ETag`):** Stream downloads directly into an OPFS temporary file (`<filename>.part`). On mid-download network drop, resume from the persisted byte offset sending `Range: bytes=<offset>-` and `If-Range: <ETag>` so ETag changes restart cleanly while valid drops resume without re-fetching from `0 MB`.
@@ -282,10 +285,11 @@ Mirrors production topology locally with zero cloud dependency and zero Python:
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
 * **`step-b06-local-test-lab` (B06):** Builds `infra/local-test-lab/` (`docker-compose.test.yml`, `Caddyfile`, `run-e2e.sh`), `scripts/docker-seed-r2.mjs`, and the Playwright chaos harness (`tests/e2e/infra-chaos.spec.ts`).
-* **`step-b07a-infra-wasm` (B07a):** Implements `netlify.toml`, `apps/web/vite.config.ts`, `apps/web/src/infra/*`, and `apps/web/src/diag/DiagHarness.tsx`.
+* **`step-b07a1-infra-eyes` (B07a1):** Implements `netlify.toml`, `apps/web/vite.config.ts`, the Eyes half of `apps/web/src/infra/*` (`manifest`, preflight stages 1–2, tiering, storage guard, `ProgressBus`, seed streamer, `relate.worker`), and the Eyes controls of `apps/web/src/diag/DiagHarness.tsx`.
+* **`step-b07a2-infra-brain` (B07a2):** Implements `wllama.worker.ts`, Stage-3 `preflightBrain`, GGUF streaming/GC, Crash-Sentinel, WebGPU watchdog, Mobile Guard, and the Brain controls of `DiagHarness.tsx`.
 * **`step-b07b-r2-publish` (B07b):** Implements `scripts/r2-publish.mjs` and `scripts/verify-deploy-headers.mjs`, and publishes/audits the production R2 `manifest.json`.
-* **`step-b08-ui-eyes` (B08):** Consumes the RelateDB WASM Worker, `ProgressBus`, OPFS/`in-memory` status indicators, and *"Clear local cache / OPFS"* control inside the *Eyes* shell.
-* **`step-b09-ui-brain` (B09):** Consumes the `wllama` Worker, `manifest.ts` model switch (*Silly Brain* <-> *Brain Plus*), Mobile Guard (`SAFE_GUARD`), Crash-Sentinel, and `Abort` controls.
+* **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Render the OPFS/`in-memory` status indicators and *"Clear local cache / OPFS"* control in the shell, then consume the RelateDB WASM Worker and `ProgressBus` once bound.
+* **`step-b09a-ui-brain-local` / `step-b09b-ui-brain-promotion` (B09a / B09b):** Consume the `wllama` Worker, `manifest.ts` model switch (*Silly Brain* <-> *Brain Plus*), Mobile Guard (`SAFE_GUARD`), Crash-Sentinel, and `Abort` controls, first on the pilot substitute and then on the live manifest.
 * **`step-b10-voice-tts` (B10):** Consumes `DeviceTier` / `BootCapabilities` outputs from `probeBootCapabilities()` and `preflightBrain()` for tier-aware audio gating.
 * **`step-b12-qa-cross-device` (B12):** Validates `?diag=1`, WebGPU/WASM fallback (`QA-02`), Range 206 + OPFS + multi-tab (`QA-03`), physical iPhone `SAFE_GUARD` / `Q3_K_M` / Crash-Sentinel (`QA-05`), macOS Safari (`QA-06`), Android (`QA-07`), and WebViews/Brave (`QA-08`).
 * **`step-b13-submission-release` (B13):** Runs final `scripts/verify-deploy-headers.mjs <production-netlify-url>` audit and verifies atomic R2 `manifest.json` integrity during `B13-PRE`.

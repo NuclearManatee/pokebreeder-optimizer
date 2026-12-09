@@ -10,7 +10,7 @@ okf:
     - "step-b01-etl-relate"
     - "step-b02-core-dsl-solver"
     - "step-b04b-training-full"
-    - "step-b07a-infra-wasm"
+    - "step-b07a2-infra-brain"
   references_domains:
     - "domain-eval-and-cli"
     - "domain-dsl-and-contracts"
@@ -45,7 +45,7 @@ elevator_pitch: >
 | `I5` | Isomorphic core DSL parser, Cypher compiler & solver | `Artifact` | `step-b02-core-dsl-solver` (`packages/core`) | Verify `npm run test -w packages/core` passes with exit code `0`. |
 | `I6` | Exported GGUF weights & canonical training provenance | `Artifact` | `step-b04b-training-full` (`artifacts/models/*.gguf`, tracked `docs/reports/training-report-final.json`) + base `Qwen/Qwen3.5-0.8B` (`Q4_K_M`) | Verify `docs/reports/training-report-final.json` validates against `training-report.schema.json` and shares `contract_version`. |
 | `I7` | Local `llama-server` binary & `gemma4` Ollama Cloud API key | `Env/Tool` | Host `llama-server` (`llama.cpp`) + `OLLAMA_API_KEY` in `.env.local` (`docs/asset/HUMAN-SETUP.md` §§2, 5) | Confirm `llama-server` accepts per-request `grammar` on `POST /completion` (Task A only, never global `--grammar-file`) and `cache_prompt: false`. |
-| `I8` | Browser WASM workers & OPFS harness (for `QG3` parity) | `Artifact` | `step-b07a-infra-wasm` (`apps/web/src/infra/workers/{wllama,relate}.worker.ts`) | Required for `B05 QG3` (`tools/eval/wllama-parity.spec.ts`); Phase A (`D1` Golden Eval) and Phase B CLI/`llama-server` eval (`QG1`–`QG2`) do not wait on `B07a`. |
+| `I8` | Browser WASM workers & OPFS harness (for `QG3` parity) | `Artifact` | `step-b07a2-infra-brain` (`apps/web/src/infra/workers/{wllama,relate}.worker.ts`) | Required for `B05 QG3` (`tools/eval/wllama-parity.spec.ts`); Phase A (`D1` Golden Eval) and Phase B CLI/`llama-server` eval (`QG1`–`QG2`) do not wait on `B07a1`/`B07a2`. |
 
 ---
 
@@ -117,7 +117,7 @@ elevator_pitch: >
   - **Blocking Threshold (Pass/Fail):** `brain_plus` (`Q4_K_M`) achieves `GO`, `CONDITIONAL_GO`, or `WAIVED_GO` with `promotable_to_r2 === true`; **all 13 metrics in `domain-eval-and-cli` §3.2 are enforced** (key examples: *Graph Result Equivalence* $\ge 88\%$ and $\ge +25$ pp over *Silly Brain*, *GBNF Pass* $\ge 99\%$, *Empty `[]` Honesty* $\ge 92\%$, *Entity Hallucination* $\le 2\%$, *Prose Faithfulness* $\ge 92\%$). `WAIVED_GO` requires `human_waiver: true` and the non-waivable hard safety gates (`domain-eval-and-cli` §3.3). `Q3_K_M` stays `promotable_to_r2: false` until `B12` `QA-05` physical iPhone verification.
 - **`QG3` · 20-Case Browser `wllama v4.0` Parity Gate (Metric #13):**
   - **Covers:** `D3`, `D6`
-  - **Command / Procedure:** Execute `tools/eval/wllama-parity.spec.ts` in headless Chromium against promoted `brain_plus` (`Q4_K_M`), using `B07a`'s real `wllama.worker.ts` + `relate.worker.ts`.
+  - **Command / Procedure:** Execute `tools/eval/wllama-parity.spec.ts` in headless Chromium against promoted `brain_plus` (`Q4_K_M`), using `B07a2`'s real `wllama.worker.ts` + `B07a1`'s `relate.worker.ts`.
   - **Blocking Threshold (Pass/Fail):** `100%` `BreederQueryIR` + solver-result parity between `wllama v4.0` and `llama-server` at `temperature = 0`, `0` GBNF hangs/crashes, `0` `<think>` leakage.
 - **`QG4` · Report Promotion & Repo Hygiene Gate:**
   - **Covers:** `D1`, `D6`

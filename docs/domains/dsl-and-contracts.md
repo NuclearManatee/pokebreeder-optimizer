@@ -21,10 +21,13 @@ okf:
     - "step-b04a-training-pilot"
     - "step-b04b-training-full"
     - "step-b05-eval-cli"
-    - "step-b07a-infra-wasm"
+    - "step-b07a1-infra-eyes"
+    - "step-b07a2-infra-brain"
     - "step-b07b-r2-publish"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
     - "step-b13-submission-release"
 elevator_pitch: >
   Defines PokéBreeder's flat natural-language DSL, GBNF grammar, stateless Task A/B prompt
@@ -69,7 +72,7 @@ This document is the single source of truth for `CORE.1` (flat DSL syntax, GBNF 
 | `contracts/schemas/dataset-row.schema.json` | JSON Schema 2020-12 | `B02`/`B03a` → `tools/synth`, `ml/01_token_ledger.py` | Discriminated schema for Task A (`dsl`) and Task B (`prose`) JSONL rows (`train`/`val`/`test`). |
 | `contracts/schemas/training-report.schema.json` | JSON Schema 2020-12 | `B04a`/`B04b` → `ml/`, `tools/eval`, `scripts/r2-publish.mjs` | Validates RunPod output (`artifacts/models/training-report.json`): token ledger stats, val losses, GGUF SHA-256 inventory. |
 | `contracts/schemas/eval-report.schema.json` | JSON Schema 2020-12 | `B05` → `tools/eval`, `docs/reports/*-final.json` | Validates comparative `silly_brain` vs. `brain_plus` metrics, hostile category breakdown, and `go_no_go` verdict. |
-| `contracts/schemas/manifest.schema.json` | JSON Schema 2020-12 | `B02` (schema author) → `B07a` (`apps/web/src/infra/manifest.ts`), `B07b` (`scripts/r2-publish.mjs`) | Validates atomic R2 `manifest.json` (`contract_version`, `dsl_gbnf_sha256`, `attribution`, `database.seed`, `models.silly_brain`, `models.brain_plus`). |
+| `contracts/schemas/manifest.schema.json` | JSON Schema 2020-12 | `B02` (schema author) → `B07a1` (`apps/web/src/infra/manifest.ts`), `B07b` (`scripts/r2-publish.mjs`) | Validates atomic R2 `manifest.json` (`contract_version`, `dsl_gbnf_sha256`, `attribution`, `database.seed`, `models.silly_brain`, `models.brain_plus`). |
 
 ### 2.2 Flat DSL Grammar Structure (`CORE.1` — Baseline Form A)
 
@@ -361,8 +364,8 @@ All runtime modules in `apps/web`, `apps/cli`, `tools/synth`, and `tools/eval` d
 * **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Generate and Stage-1 validate Task A/B JSONL datasets against `contracts/dsl.gbnf`, `contracts/prompts.json`, and `contracts/schemas/dataset-row.schema.json`.
 * **`step-b04a-training-pilot` / `step-b04b-training-full` (B04a / B04b):** Read `contracts/prompts.json` and `contracts/dsl.gbnf` inside `ml/` for chat-template parity and smoke tests, and emit `training-report.json` matching `training-report.schema.json`.
 * **`step-b05-eval-cli` (B05):** Authors `contracts/golden-eval.jsonl`, runs `tools/eval` emitting `eval-report.json` (`eval-report.schema.json`), and exposes `apps/cli` over `BreederQueryIR` + `GraphRunner`.
-* **`step-b07a-infra-wasm` (B07a):** Consumes `manifest.schema.json` and `contracts/prompts.json` for the browser runtime.
+* **`step-b07a1-infra-eyes` / `step-b07a2-infra-brain` (B07a1 / B07a2):** Consume `manifest.schema.json` and `contracts/prompts.json` for the browser Eyes and Brain runtimes respectively.
 * **`step-b07b-r2-publish` (B07b):** Publishes and validates R2 `manifest.json` against `manifest.schema.json`, enforcing `contract_version` and `dsl_gbnf_sha256` parity.
-* **`step-b08-ui-eyes` (B08):** Consumes `packages/core/src/contracts/` (`BreederEnginePort`, `EngineTurnResult`, `TerminalFieldDescriptor[]`, `GraphScene`) and `MockBreederEngine` to build *Eyes* independently of `CORE.2`/`CORE.3`.
-* **`step-b09-ui-brain` (B09):** Integrates `contracts/dsl.gbnf`, `contracts/prompts.json`, and the static `abstain` pool into the `wllama` orchestrator and chat UI.
+* **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Consume `packages/core/src/contracts/` (`BreederEnginePort`, `EngineTurnResult`, `TerminalFieldDescriptor[]`, `GraphScene`) and `MockBreederEngine` to build *Eyes* independently of `CORE.2`/`CORE.3`, then bind to the real worker.
+* **`step-b09a-ui-brain-local` / `step-b09b-ui-brain-promotion` (B09a / B09b):** Integrate `contracts/dsl.gbnf`, `contracts/prompts.json`, and the static `abstain` pool into the `wllama` orchestrator and chat UI, first against the pilot substitute and then the promoted weights.
 * **`step-b13-submission-release` (B13):** Runs `npm run contracts:check` and promotes verified `docs/reports/eval-report-final.json` prior to submission freeze.

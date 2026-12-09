@@ -11,7 +11,7 @@ okf:
   references_domains:
     - "domain-infra-wasm-r2"
   produces_for:
-    - "step-b07a-infra-wasm"
+    - "step-b07a1-infra-eyes"
 elevator_pitch: >
   Builds PokéBreeder's Dockerized Local Test Lab (infra/local-test-lab/) and Playwright chaos E2E
   suite to validate browser WASM infrastructure deterministically before cloud deployment. By
@@ -38,7 +38,7 @@ elevator_pitch: >
 
 ### 2.1 Scope Boundary & Hard Invariants
 - **In Scope:** Implementing `infra/local-test-lab/docker-compose.test.yml`, `infra/local-test-lab/Caddyfile`, `infra/local-test-lab/run-e2e.sh`, `scripts/docker-seed-r2.mjs`, and `tests/e2e/infra-chaos.spec.ts` wired to `npm run lab:test` and `npm run lab:down`.
-- **Out of Scope (Non-Goals):** Implementing production browser runtime modules (`apps/web/src/infra/*`), `?diag=1` UI (`DiagHarness.tsx`), `netlify.toml` (`B07a`), or live Cloudflare R2 publishing (`B07b`); running physical cross-device QA against production URLs (`B12`).
+- **Out of Scope (Non-Goals):** Implementing production browser runtime modules (`apps/web/src/infra/*`), `?diag=1` UI (`DiagHarness.tsx`), `netlify.toml` (`B07a1`/`B07a2`), or live Cloudflare R2 publishing (`B07b`); running physical cross-device QA against production URLs (`B12`).
 - **Hard Invariants:**
   - **Zero Python & Zero Cloud Dependency (`domain-infra-wasm-r2` §3.4):** Entire stack runs in Docker + Node/TypeScript using RustFS, Toxiproxy, `netlify serve`, Caddy (`tls internal`), and Playwright—zero cloud R2 credits or external internet access required during test execution.
   - **Exact Production Origin & Header Parity:** Replicate cross-origin split across three local HTTPS domains (`app.test` -> `netlify serve` with `COOP: same-origin` & `COEP: require-corp`; `r2.test` -> Toxiproxy -> RustFS with `CORP: cross-origin`, `Accept-Ranges: bytes`, `ETag`, and CORS; `embedder.test` -> cross-origin framing probe).
@@ -108,4 +108,4 @@ elevator_pitch: >
 - [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
 - [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [x] Zero violations of Section 2.1 *Hard Invariants* (zero Python or cloud R2 dependency during local chaos runs, exact `COOP`/`COEP`/`CORP`/`Range: 206` parity across `app.test`/`r2.test`/`embedder.test`, deterministic cleanup via `npm run lab:down`).
-- [x] Handover ready to unblock `step-b07a-infra-wasm` chaos verification.
+- [x] Handover ready to unblock `step-b07a1-infra-eyes` and `step-b07a2-infra-brain` chaos verification.

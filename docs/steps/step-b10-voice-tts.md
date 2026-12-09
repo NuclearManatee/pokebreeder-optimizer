@@ -7,8 +7,8 @@ done: false
 okf:
   version: "1.0"
   depends_on:
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09b-ui-brain-promotion"
   references_domains:
     - "domain-audio-voice-ears"
     - "domain-ui-design-system"
@@ -37,8 +37,8 @@ elevator_pitch: >
 | `I1b` | `OUT-C` Hardware Bay slot, Service Manual & iOS `[ Read aloud ]` UI | `Domain Spec` | `domain-ui-design-system` (`docs/domains/ui-design-system.md` §§2.4, 3.5) | Confirm `OUT-C` sibling button/`[i]` pattern, `STANDBY` cut-line, and `SAFE_GUARD` `[ Read aloud ]`. |
 | `I2` | Hardware device tiers (`FULL`, `CONSERVATIVE`, `SAFE_GUARD`) | `Domain Spec` | `domain-infra-wasm-r2` (`docs/domains/domain-infra-wasm-r2.md` §3.1) | Confirm tier outputs exposed by `probeBootCapabilities()` / `preflightBrain()`. |
 | `I3` | Audio IP & asset licensing exclusions | `Domain Spec` | `domain-licensing-and-ip` (`docs/domains/licensing-and-ip.md` §§1, 3.3) | Confirm zero Pokémon cries/rips and permissive-only licenses for any optional Level 3 WASM voice. |
-| `I4` | Milestone 1 (*Eyes*) live on Netlify under `COOP`/`COEP` | `Artifact` | `step-b08-ui-eyes` (`apps/web`) | **Mandatory Entry Gate:** verify *Eyes* + *Guided Terminal* + *Graph Viewer* live with `crossOriginIsolated === true`. |
-| `I5` | Milestone 2 (*Brain Plus* promoted & within Chrome Desktop budget) | `Artifact` | `step-b09-ui-brain` (`apps/web`) | **Mandatory Entry Gate:** verify *Brain Plus* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM) before **Dec 10, 14:00 CET**. |
+| `I4` | Milestone 1b (*Eyes*) live on Netlify under `COOP`/`COEP` | `Artifact` | `step-b08b-ui-eyes-wasm` (`apps/web`) | **Mandatory Entry Gate:** verify *Eyes* + *Guided Terminal* + *Graph Viewer* live with `crossOriginIsolated === true`. |
+| `I5` | Milestone 2b (*Brain Plus* promoted & within Chrome Desktop budget) | `Artifact` | `step-b09b-ui-brain-promotion` (`apps/web`) | **Mandatory Entry Gate:** verify *Brain Plus* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM) before **Dec 10, 14:00 CET**. |
 
 ---
 

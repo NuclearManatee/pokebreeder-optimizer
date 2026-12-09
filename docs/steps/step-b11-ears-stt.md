@@ -7,7 +7,7 @@ done: false
 okf:
   version: "1.0"
   depends_on:
-    - "step-b09-ui-brain"
+    - "step-b09b-ui-brain-promotion"
     - "step-b10-voice-tts"
   references_domains:
     - "domain-audio-voice-ears"
@@ -35,7 +35,7 @@ elevator_pitch: >
 | `I1` | Optional STT architecture, cloud disclosure, coordinator locks & cut-line spec | `Domain Spec` | `domain-audio-voice-ears` (`docs/domains/domain-audio-voice-ears.md` §§1–4) | Read §§1–4; confirm `EarsAdapter`, `requiresCloudDisclosure`, `busy-brain` lock, and L2/L3 cutoffs. |
 | `I2` | Chat input dispatch & `BreederEnginePort` decoupling rules | `Domain Spec` | `domain-ui-decoupling` (`docs/domains/ui-decoupling.md` §§1–2) | Confirm transcripts feed `BrainChatPanel` (`askNaturalLanguage`) without touching `packages/core`. |
 | `I2b` | `IN-D` Hardware Bay slot, `tap-to-toggle` & `LOCKED · BRAIN BUSY` UI | `Domain Spec` | `domain-ui-design-system` (`docs/domains/ui-design-system.md` §§2.4, 3.5) | Confirm `IN-D` sibling button/`[i]` pattern, `aria-live="polite"` interim strip, and inline consent. |
-| `I3` | Milestone 2 (*Brain Plus* live & within Chrome Desktop budget) | `Artifact` | `step-b09-ui-brain` (`apps/web/src/components/brain/BrainChatPanel.tsx`) | **Mandatory Entry Gate:** verify *Brain Plus* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM). |
+| `I3` | Milestone 2b (*Brain Plus* live & within Chrome Desktop budget) | `Artifact` | `step-b09b-ui-brain-promotion` (`apps/web/src/components/brain/BrainChatPanel.tsx`) | **Mandatory Entry Gate:** verify *Brain Plus* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM). |
 | `I4` | Audio contracts, tier gating, procedural earcons & `AudioCoordinator` | `Artifact` | `step-b10-voice-tts` (`apps/web/src/infra/audio/{types.ts,gating.ts,earcons.ts,coordinator.ts}`) | Verify `B10` `QG1`–`QG3` pass before **Dec 10, 14:00 CET** (Level 3 requires core + L1/L2 closed by Dec 9 evening). |
 
 ---

@@ -15,7 +15,7 @@ elevator_pitch: >
   docs/, the single-source-of-truth hierarchy across domains/ and contracts/, rules for resolving
   okf frontmatter dependencies before writing code, mandatory step self-consistency protocols, and
   global verification and escalation rules. Hidden from the hackathon Graph Viewer via
-  viewer_visibility: hidden, it ensures deterministic execution across all 17 construction blocks
+  viewer_visibility: hidden, it ensures deterministic execution across all 20 construction blocks
   (B00–B13) without architectural drift or duplicate specifications.
 ---
 
@@ -30,8 +30,8 @@ docs/
 ├── AGENTS.md                  # This operational manual (kind: agents, viewer_visibility: hidden)
 ├── OVERVIEW.md                # Root Graph Viewer node: system vision, RelateDB dual-store, monorepo map
 ├── steps/
-│   ├── GRAPH.md               # Master DAG of the 17 construction blocks (B00–B13), tracks & cut-lines
-│   └── step-b00-*.md .. step-b13-*.md   # Self-contained 5-section Work Orders (B03, B04, B07 split into a + b; no subfolders)
+│   ├── GRAPH.md               # Master DAG of the 20 construction blocks (B00–B13), tracks & cut-lines
+│   └── step-b00-*.md .. step-b13-*.md   # Self-contained 5-section Work Orders (B03, B04, B07, B08, B09 split into a/b; B07a further into b07a1/b07a2; no subfolders)
 ├── domains/                   # Normative technical specifications (11 files, single source of truth)
 │   ├── licensing-and-ip.md    # id: domain-licensing-and-ip
 │   ├── schema-gen9-relate.md  # id: domain-schema-gen9-relate
@@ -65,8 +65,8 @@ Every Markdown file in `docs/` begins with a YAML frontmatter block containing `
 Before planning or modifying code for any construction block `BXX`, a coding agent **must** execute this context-loading sequence:
 1. **Read `docs/steps/GRAPH.md` and the target `docs/steps/step-bXX-*.md`:** Inspect `okf.depends_on`, `okf.references_domains`, and `okf.produces_for`.
 2. **Load All Referenced Domains:** Read every file listed in `okf.references_domains` in full. Treat their *Non-Negotiable Invariants* and *Edge Cases, Failure Modes & Guardrails* as binding constraints.
-3. **Phase-Gated Early Unlock:** An agent may start an explicitly documented early phase of a downstream block once its phase-specific inputs are satisfied (`B05 Phase A` after `B01 + B02`; `B08 D1–D6` after `B00 + B02` via `MockBreederEngine`), while block closure (`DoD`) strictly requires all `okf.depends_on` blocks green. (Pilot vs. full ML/synth passes are explicitly separated into `B03a -> B04a -> B03b -> B04b`.)
-4. **Verify Upstream Handover (`okf.depends_on`):** Read each prerequisite step's Section 3 (*Deliverables*) and Section 5 (*Definition of Done*) to confirm that required files, schemas, or generated artifacts exist and pass their quality gates (unless an explicit mock input is authorized in `I#`, such as `MockBreederEngine` in `B08`).
+3. **Phase-Gated Early Unlock:** An agent may start an explicitly documented early phase of a downstream block once its phase-specific inputs are satisfied (`B05 Phase A` after `B01 + B02`; `B08a D1–D8` after `B00 + B01 + B02` via `MockBreederEngine`), while block closure (`DoD`) strictly requires all `okf.depends_on` blocks green. (Pilot vs. full ML/synth passes are explicitly separated into `B03a -> B04a -> B03b -> B04b`.)
+4. **Verify Upstream Handover (`okf.depends_on`):** Read each prerequisite step's Section 3 (*Deliverables*) and Section 5 (*Definition of Done*) to confirm that required files, schemas, or generated artifacts exist and pass their quality gates (unless an explicit mock input is authorized in `I#`, such as `MockBreederEngine` in `B08a`).
 5. **Preserve Handover Contracts (`okf.produces_for`):** Inspect downstream consumers listed in `okf.produces_for` so exported function signatures, file paths, and report schemas do not break downstream blocks.
 6. **Graph Viewer Filtering:** Parsers building the judge Graph Viewer skip nodes with `viewer_visibility: "hidden"` (`docs/AGENTS.md`), anchor on `id: "overview"`, and render directed edges from `okf.depends_on`, `okf.references_domains`, `okf.produces_for`, and `okf.related_to`.
 
@@ -98,7 +98,7 @@ Run the relevant root verification scripts before closing any task or pull reque
 * `npm run check:all` — Full repository verification umbrella executed at block handover and pre-submission freeze (`B13-PRE`).
 
 ### Escalation & Non-Relaxation Policy
-* **Halt Only on Missing Hard Specs, and Escalate:** Halt and escalate strictly when a **Hard Invariant**, a **cross-boundary JSON/GBNF/Prompt contract** (`contracts/*`), or a **blocking Go/No-Go threshold** is missing or marked `[TBD]`. Coding agents are explicitly authorized to define and concretize internal or package-level TypeScript interfaces (`RankedSolution`, `ActionSolution`, `ResultCard`, `ProgressEvent`, `TerminalPreset`, `CatalogItem`, `GraphRunner`, and internal `apps/web/src/infra/*` helper/RPC types) during `B02` and `B07a`, so long as they strictly satisfy all normative field rules, invariants, and JSON Schemas in `docs/domains/*.md` and `contracts/schemas/*.json`.
+* **Halt Only on Missing Hard Specs, and Escalate:** Halt and escalate strictly when a **Hard Invariant**, a **cross-boundary JSON/GBNF/Prompt contract** (`contracts/*`), or a **blocking Go/No-Go threshold** is missing or marked `[TBD]`. Coding agents are explicitly authorized to define and concretize internal or package-level TypeScript interfaces (`RankedSolution`, `ActionSolution`, `ResultCard`, `ProgressEvent`, `TerminalPreset`, `CatalogItem`, `GraphRunner`, and internal `apps/web/src/infra/*` helper/RPC types) during `B02`, `B07a1`, and `B07a2`, so long as they strictly satisfy all normative field rules, invariants, and JSON Schemas in `docs/domains/*.md` and `contracts/schemas/*.json`.
 * **Never Relax Failing Gates:** If a model checkpoint, ETL check, or browser chaos test fails a `QG#` threshold or `B05` Go/No-Go criterion, fix the underlying defect or follow the domain's documented fallback/cut-line—never weaken test assertions or lower threshold numbers to force a pass.
 * **Contract Freeze Protection:** Never edit `contracts/dsl.gbnf`, `contracts/prompts.json`, or `contracts/schemas/*.json` unilaterally during downstream blocks (`B03a`–`B13`). Any contract revision requires updating `dsl_gbnf_sha256` and `contract_version` simultaneously and re-running `npm run contracts:check`.
 * **Standing Dependency Attribution Policy:** Any block adding a production npm package, self-hosted font, or R2 weight asset must update `/THIRD_PARTY_NOTICES.md` before closing its DoD (`domain-licensing-and-ip` §2.2).

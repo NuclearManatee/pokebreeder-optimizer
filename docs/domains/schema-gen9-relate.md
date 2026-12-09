@@ -20,8 +20,9 @@ okf:
     - "step-b03a-synth-pilot"
     - "step-b03b-synth-full"
     - "step-b05-eval-cli"
-    - "step-b07a-infra-wasm"
-    - "step-b08-ui-eyes"
+    - "step-b07a1-infra-eyes"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
     - "step-b13-submission-release"
 elevator_pitch: >
   Specifies PokéBreeder's Strict Generation 9 (Scarlet & Violet plus DLC) breeding domain and its
@@ -135,7 +136,7 @@ Create primary-key lookup indexes on `slug` for all 5 node labels (`:Pokemon(slu
 
 ### 2.6 Normative Browser Seed Serialization & WASM Hydration Contract
 
-The shared TypeScript interface lives in `packages/core/src/contracts/seed.ts` (written by `B01` `tools/etl/src/build-stores.ts`, read by `B07a` `apps/web/src/infra/workers/relate.worker.ts`):
+The shared TypeScript interface lives in `packages/core/src/contracts/seed.ts` (written by `B01` `tools/etl/src/build-stores.ts`, read by `B07a1` `apps/web/src/infra/workers/relate.worker.ts`):
 
 ```ts
 export interface PokedexSeedPayload {
@@ -240,7 +241,7 @@ export interface PokedexSeedPayload {
    * All Strict SV Baby Pokémon (`pichu`, `azurill`, `chingling`, `bonsly`, `happiny`, `munchlax`, `riolu`, etc.) resolve to a valid `baseStageSlug` and `firstBreedableStageSlug` with **zero Incense item dependencies** (Incenses removed in Gen 9).
    * `ursaluna-bloodmoon` has `canBreed === false`; `ditto` cannot target itself; `manaphy`/`phione` (if in roster) carry zero `phione -> manaphy` `:EVOLVES_TO` edges.
 4. **Hop-Distance Distribution Report:** Compute and log the exact histogram of minimum classic breeding hops (`1-hop`, `2-hop`, `3-hop`, `4+-hop`, `Mirror-Herb-only`, `unreachable`) across all Strict SV `(Pokemon, EggMove)` pairs to empirically validate coverage under `maxHops = 3`.
-5. **Golden Cypher Suite (15–20 Fixed Cases) & Dual-Store Parity:** Execute 15–20 deterministic Cypher cases covering 1-hop and 2–3-hop chains, `forbid_trade` / `forbid_evo_items` pruning, Baby Pokémon (`pichu`, `riolu`), regional Everstone forms (`wooper-paldea` vs. `wooper`, `vulpix-alola`), `ditto` with genderless/male-only targets, Mirror Herb vs. `volt-tackle`, Hidden Abilities, Hatch Boosters, Nature lookup, and intentional empty (`[]`) bundles—asserting identical result sets between `data/pokedex.rl` (`@relate/relate`) and `pokedex-seed-<12-hex>.json.gz` loaded into `@relate/relate-wasm` (in-memory `new RelateDb()` in Node Vitest `validate.test.ts`; `opfs://` parity verified in browser Playwright during `B07a`/`B08`).
+5. **Golden Cypher Suite (15–20 Fixed Cases) & Dual-Store Parity:** Execute 15–20 deterministic Cypher cases covering 1-hop and 2–3-hop chains, `forbid_trade` / `forbid_evo_items` pruning, Baby Pokémon (`pichu`, `riolu`), regional Everstone forms (`wooper-paldea` vs. `wooper`, `vulpix-alola`), `ditto` with genderless/male-only targets, Mirror Herb vs. `volt-tackle`, Hidden Abilities, Hatch Boosters, Nature lookup, and intentional empty (`[]`) bundles—asserting identical result sets between `data/pokedex.rl` (`@relate/relate`) and `pokedex-seed-<12-hex>.json.gz` loaded into `@relate/relate-wasm` (in-memory `new RelateDb()` in Node Vitest `validate.test.ts`; `opfs://` parity verified in browser Playwright during `B07a1`/`B08b`).
 
 ---
 
@@ -262,6 +263,6 @@ export interface PokedexSeedPayload {
 * **`step-b02-core-dsl-solver` (B02):** Consumes `packages/core/src/generated/catalog.ts` and compiles read-only Cypher 25 queries against the 5-node / 4-edge schema.
 * **`step-b03a-synth-pilot` / `step-b03b-synth-full` (B03a / B03b):** Sample valid and intentionally impossible Gen 9 queries directly from `data/pokedex.rl` during Program-First generation and Stage 2 APIGen execution checks.
 * **`step-b05-eval-cli` (B05):** Runs headless CLI queries and Golden Eval execution equivalence checks against `data/pokedex.rl` via `packages/relate-node`.
-* **`step-b07a-infra-wasm` (B07a):** Publishes `artifacts/db/pokedex-seed-<12-hex>.json.gz` to R2/RustFS under `manifest.json` (`database.seed`) and hydrates `@relate/relate-wasm` in OPFS.
-* **`step-b08-ui-eyes` (B08):** Queries the hydrated WASM store via `BreederEnginePort` / Cypher Console and uses `catalog.ts` for Guided Terminal autocomplete.
+* **`step-b07a1-infra-eyes` (B07a1):** Publishes `artifacts/db/pokedex-seed-<12-hex>.json.gz` to R2/RustFS under `manifest.json` (`database.seed`) and hydrates `@relate/relate-wasm` in OPFS.
+* **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Use `catalog.ts` for Guided Terminal autocomplete, then query the hydrated WASM store via `BreederEnginePort` / Cypher Console.
 * **`step-b13-submission-release` (B13):** Re-runs offline ETL and `tools/etl/validate.test.ts` during `B13-PRE` to certify reproducibility and persistent `data/pokedex.rl` delivery.

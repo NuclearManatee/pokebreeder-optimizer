@@ -20,8 +20,10 @@ okf:
       relation: "visualized_by"
   produces_for:
     - "step-b02-core-dsl-solver"
-    - "step-b08-ui-eyes"
-    - "step-b09-ui-brain"
+    - "step-b08a-ui-eyes-mock"
+    - "step-b08b-ui-eyes-wasm"
+    - "step-b09a-ui-brain-local"
+    - "step-b09b-ui-brain-promotion"
     - "step-b11-ears-stt"
     - "step-b12-qa-cross-device"
 elevator_pitch: >
@@ -39,7 +41,7 @@ elevator_pitch: >
 
 ## 1. Scope & Normative Invariants
 
-This document is the single source of truth for decoupling `apps/web` (React UI, *Eyes* Graph Viewer, *Guided Terminal*, *Cypher Console*, Settings modal, and *Brain* chat) from `packages/core` internals (`CORE.1` flat DSL syntax, `CORE.2` Cypher compilation, `CORE.3-R` solver) and browser WASM workers (`INFRA-WASM`). Its primary goal is enabling `step-b08-ui-eyes` (B08) to build, animate, and E2E-test the entire interface in parallel with `B01`–`B04` without rework when DSL phrasing or solver internals evolve.
+This document is the single source of truth for decoupling `apps/web` (React UI, *Eyes* Graph Viewer, *Guided Terminal*, *Cypher Console*, Settings modal, and *Brain* chat) from `packages/core` internals (`CORE.1` flat DSL syntax, `CORE.2` Cypher compilation, `CORE.3-R` solver) and browser WASM workers (`INFRA-WASM`). Its primary goal is enabling `step-b08a-ui-eyes-mock` (B08a) to build, animate, and E2E-test the entire interface in parallel with `B01`–`B07a2` without rework when DSL phrasing or solver internals evolve.
 
 ### Non-Negotiable Invariants
 1. **DSL Is Never UI State:** `apps/web` must never construct, parse, tokenize, or validate flat DSL strings or Cypher queries. Both manual *Guided Terminal* inputs and LLM-generated DSL converge on the canonical `BreederQueryIR` object in `packages/core/src/contracts/`.
@@ -69,7 +71,7 @@ All four contract modules live in `packages/core/src/contracts/` with **zero** N
    disabledWhen?: (draft: ActiveQueryDraft) => boolean;
    ```
 3. **Pattern C — `BreederEnginePort` & `MockBreederEngine` (`engine-port.ts` + `packages/core/src/mock/`):**
-   * `apps/web` binds exclusively to `BreederEnginePort`. During parallel B08 development, the app mounts a deterministic `MockBreederEngine` seeded with ~15–20 iconic Gen 9 Pokémon fixtures (e.g., Squirtle, Horsea, Axew, Eevee, Espeon, Pichu, Vulpix-Alola, Wooper-Paldea, Ditto) that simulates:
+   * `apps/web` binds exclusively to `BreederEnginePort`. During parallel B08a development, the app mounts a deterministic `MockBreederEngine` seeded with ~15–20 iconic Gen 9 Pokémon fixtures (e.g., Squirtle, Horsea, Axew, Eevee, Espeon, Pichu, Vulpix-Alola, Wooper-Paldea, Ditto) that simulates:
      * Progressive boot of *Eyes* and *Brain* with realistic `ProgressBus` heartbeats (`< 250 ms`).
      * *Silly Brain* vs. *Brain Plus* toggle contrast (coarse/erroneous output on *Silly*, grounded Top-1 output on *Plus*).
      * All four `EngineTurnResult` outcomes (`solved`, `empty`, `abstained` via the real static refusal pool, and typed `error` states).
@@ -84,7 +86,7 @@ All four contract modules live in `packages/core/src/contracts/` with **zero** N
 | :--- | :---: | :--- |
 | `SessionSettings`, `ActiveQueryDraft`, `BreederQueryIR` | **Yes** (read/write via Settings & Guided Terminal) | `packages/core/src/contracts/query-ir.ts` |
 | `TerminalFieldDescriptor[]` & `TerminalPreset[]` | **Yes** (read-only schema driving Guided Terminal) | `packages/core/src/contracts/terminal-schema.ts` |
-| `CatalogItem` (`id`, `label`, `kind`, `tags`) | **Yes** (autocomplete, chips, geometric badges) | `packages/core` (mock fixture in B08, then `generated/catalog.ts` from B01) |
+| `CatalogItem` (`id`, `label`, `kind`, `tags`) | **Yes** (autocomplete, chips, geometric badges) | `packages/core` (mock fixture in B08a, then `generated/catalog.ts` from B01) |
 | `EngineTurnResult`, `GraphScene`, `ResultCard[]`, `QueryExecutionTrace` | **Yes** (rendering results, subgraph, live trace) | `packages/core/src/contracts/engine-port.ts` & `graph-vm.ts` |
 | `BootCapabilities`, `BrainExecutionProfile`, `ProgressBus` (impl), OPFS cache controls | **Yes** (LEDs, progress bars, Mobile Guard, Settings gear) | `apps/web/src/infra/` (`domain-infra-wasm-r2`; TS interface `ProgressEvent`/`ProgressBus` in `packages/core/src/contracts/engine-port.ts`) |
 | Flat DSL syntax & `contracts/dsl.gbnf` | **No** (opaque `trace.dslText` string only) | `contracts/` + `packages/core/src/dsl/` |
@@ -288,7 +290,9 @@ To preserve the precedence rule (*Settings = session defaults; DSL = per-turn ov
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
 * **`step-b02-core-dsl-solver` (B02):** Publishes the four canonical TypeScript contract files in `packages/core/src/contracts/`, the `SolveResponse -> GraphScene / ResultCard[]` mapper, `TerminalFieldDescriptor[]`, `TerminalPreset[]`, and `MockBreederEngine`.
-* **`step-b08-ui-eyes` (B08):** Builds the progressive-disclosure Web App Shell, *Eyes* (*Graph Viewer*, *Guided Terminal*, *Cypher Console*, Settings modal, `branding.ts`) against `BreederEnginePort` + `MockBreederEngine`, then wires the real RelateDB WASM Worker.
-* **`step-b09-ui-brain` (B09):** Connects *Brain* chat streaming, *Silly Brain* <-> *Brain Plus* toggle, live `QueryExecutionTrace` transparency panel, `"Turn override"` synchronization into *Guided Terminal*, and instant `abstain` static-pool rendering via `WorkerBreederEngine`.
+* **`step-b08a-ui-eyes-mock` (B08a):** Builds the progressive-disclosure Web App Shell, *Eyes* (*Graph Viewer*, *Guided Terminal*, *Cypher Console*, Settings modal, `branding.ts`) against `BreederEnginePort` + `MockBreederEngine`.
+* **`step-b08b-ui-eyes-wasm` (B08b):** Wires the same shell to the real RelateDB WASM Worker through `WorkerBreederEngine` and proves OPFS reload reuse.
+* **`step-b09a-ui-brain-local` (B09a):** Connects *Brain* chat streaming, *Silly Brain* <-> *Brain Plus* toggle, live `QueryExecutionTrace` transparency panel, `"Turn override"` synchronization into *Guided Terminal*, and instant `abstain` static-pool rendering via `WorkerBreederEngine` on the pilot GGUF substitute.
+* **`step-b09b-ui-brain-promotion` (B09b):** Re-runs the Brain experience on the promoted R2 weights and enforces the Chrome Desktop budget gate.
 * **`step-b11-ears-stt` (B11):** Dispatches finalized STT transcripts into `BrainChatPanel` -> `BreederEnginePort.askNaturalLanguage()` without coupling audio code to `packages/core` internals.
 * **`step-b12-qa-cross-device` (B12):** Validates Desktop and iOS `SAFE_GUARD` UX flows, `"Turn override"` / `"Reset to Settings"` behavior, empty `[]` interactive chips, and UI branding/disclaimer compliance across devices.

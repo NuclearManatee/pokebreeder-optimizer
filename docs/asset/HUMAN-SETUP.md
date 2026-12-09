@@ -38,7 +38,7 @@ Verify: a minimal `curl https://ollama.com/api/chat` call with the key returns a
 
 Verify: `aws s3 ls --endpoint-url $R2_ENDPOINT`.
 
-**4b · R2 Custom Domain + CORP Transform Rule + Netlify (before B07a/B07b):**
+**4b · R2 Custom Domain + CORP Transform Rule + Netlify (before B07a1/B07b):**
 1. Bind the Custom Domain (`assets.pokebreeder.app`) and add the **Response Header Transform Rule**
    emitting `Cross-Origin-Resource-Policy: cross-origin`.
 2. Set `VITE_R2_PUBLIC_URL` in `.env.local`.
