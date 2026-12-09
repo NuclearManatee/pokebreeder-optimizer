@@ -1,0 +1,164 @@
+@import "tailwindcss";
+
+@theme {
+  /* Outer Chassis & Cel-Shaded Framing */
+  --color-chassis-bg: #0b111a;
+  --color-chassis-surface: #111a27;
+  --color-ink-border: #070b12;
+  --shadow-cel-sm: 2px 2px 0 #070b12;
+  --shadow-cel-md: 3px 3px 0 #070b12;
+
+  /* Left Deck - Cyan Breeder Terminal (NEVER use white text on --color-deck-cyan) */
+  --color-deck-cyan: #00a8b8;
+  --color-deck-cyan-deep: #005f6b;
+  --color-ink-on-cyan: #07131a;
+
+  /* Right Deck - Cobalt Oscilloscope & Workspace */
+  --color-deck-cobalt: #1b3b82;
+  --color-deck-cobalt-deep: #13295c;
+  --color-ink-light: #f1f5f9;
+  --color-ink-muted: #cbd5e1;
+
+  /* Amber CRT Monitor (Single-Shot Terminal) */
+  --color-crt-bg: #140e04;
+  --color-crt-text: #ffb833;
+  --color-crt-muted: #d99626;
+  --color-crt-border: #664510;
+
+  /* Phosphor-Green Oscilloscope (Graph, Cypher, Guided) */
+  --color-scope-bg: #06160e;
+  --color-scope-text: #4ade80;
+  --color-scope-secondary: #86efac;
+  --color-scope-grid: #133824;
+
+  /* Semantic States, LEDs, Focus & Banners */
+  --color-status-online: #22c55e;
+  --color-status-warn: #facc15;
+  --color-status-error: #f43f5e;
+  --color-status-off: #64748b;
+  --color-ink-on-warn: #0a0e14;
+
+  /* Self-Hosted COEP-Safe Font Stacks (SIL OFL 1.1) */
+  --font-display: "Chakra Petch", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--color-chassis-bg);
+    color: var(--color-ink-light);
+    font-family: var(--font-mono);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-status-warn);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: var(--color-deck-cyan);
+    color: var(--color-ink-on-cyan);
+  }
+}
+
+@layer components {
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0;
+    z-index: 100;
+    padding: 0.5rem 0.75rem;
+    background: var(--color-status-warn);
+    color: var(--color-ink-on-warn);
+    font-weight: 700;
+  }
+
+  .skip-link:focus {
+    left: 0.5rem;
+    top: 0.5rem;
+  }
+
+  .crt-scanlines {
+    background-image: repeating-linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--color-crt-text) 6%, transparent) 0px,
+      color-mix(in srgb, var(--color-crt-text) 6%, transparent) 1px,
+      transparent 1px,
+      transparent 3px
+    );
+  }
+
+  .scope-grid {
+    background-image:
+      linear-gradient(var(--color-scope-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--color-scope-grid) 1px, transparent 1px);
+    background-size: 24px 24px;
+  }
+
+  .cel-frame {
+    border: 2px solid var(--color-ink-border);
+    box-shadow: var(--shadow-cel-md);
+  }
+
+  .phosphor-pulse {
+    animation: phosphor-pulse 2.4s ease-in-out infinite;
+  }
+
+  .edge-dash {
+    animation: edge-dash 1.6s linear infinite;
+  }
+}
+
+@keyframes phosphor-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@keyframes edge-dash {
+  to {
+    stroke-dashoffset: -12;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+[data-reduced-motion="true"] *,
+[data-reduced-motion="true"] *::before,
+[data-reduced-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}

@@ -3,7 +3,7 @@ id: "step-b08a-ui-eyes-mock"
 title: "B08a · Web Scaffold & Give Me Eyes UI on MockBreederEngine"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
