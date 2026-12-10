@@ -141,16 +141,19 @@ describe('SingleShotTerminal', () => {
     const ask = screen.getByRole('button', { name: '[ ASK ]' });
     expect((ask as HTMLButtonElement).disabled).toBe(true);
     expect(ask.getAttribute('aria-describedby')).toBe('ask-unavailable-reason');
-    expect(screen.getByText('Brain arrives in B09a - use Guided Breeder')).not.toBeNull();
+    expect(screen.getByText('Boot CPU-B from the Hardware Bay to enable Brain')).not.toBeNull();
   });
 
-  it('wires the prompt input to the global / hotkey target', () => {
+  it('wires an auto-resizing textarea to the global / hotkey target', () => {
     useSessionMock.mockReturnValue(makeSession(null, 'idle'));
     render(<SingleShotTerminal />);
 
     const input = screen.getByLabelText(/Ask a Gen 9 breeding question/);
+    expect(input.tagName).toBe('TEXTAREA');
     expect(input.id).toBe('terminal-prompt');
     expect(input.getAttribute('data-hotkey-target')).toBe('terminal');
+    expect(input.className).toContain('max-h-36');
+    expect(screen.getByLabelText('CLI output')).not.toBeNull();
   });
 
   it('enables STOP only while solving and calls abort', async () => {
@@ -182,11 +185,11 @@ describe('SingleShotTerminal', () => {
 
     const input = screen.getByLabelText(/Ask a Gen 9 breeding question/);
     await user.type(input, 'teach squirtle dragon dance');
-    expect((input as HTMLInputElement).value).toBe('teach squirtle dragon dance');
+    expect((input as HTMLTextAreaElement).value).toBe('teach squirtle dragon dance');
 
     await user.click(screen.getByRole('button', { name: '[ CLEAR ]' }));
 
-    expect((input as HTMLInputElement).value).toBe('');
+    expect((input as HTMLTextAreaElement).value).toBe('');
     expect(screen.queryByText('Horsea -> Squirtle')).toBeNull();
     expect(screen.getByText(/SYSTEM STANDBY/)).not.toBeNull();
   });
@@ -200,24 +203,23 @@ describe('SingleShotTerminal', () => {
     await user.type(input, 'hello');
     await user.keyboard('{Control>}{Enter}{/Control}');
 
-    expect((input as HTMLInputElement).value).toBe('hello');
+    expect((input as HTMLTextAreaElement).value).toBe('hello');
   });
 
-  it('toggles the inline help panel and closes it with Escape', async () => {
+  it('opens CLI help in a labelled modal and closes it with Escape', async () => {
     const user = userEvent.setup();
     useSessionMock.mockReturnValue(makeSession(null, 'idle'));
     render(<SingleShotTerminal />);
 
-    const helpButton = screen.getByRole('button', { name: 'Toggle single-shot terminal help' });
-    expect(helpButton.getAttribute('aria-expanded')).toBe('false');
+    const helpButton = screen.getByRole('button', { name: 'CLI help' });
     expect(screen.queryByText(/focuses the prompt/)).toBeNull();
 
     await user.click(helpButton);
-    expect(helpButton.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByRole('dialog', { name: 'CLI Help' })).not.toBeNull();
     expect(screen.getByText(/focuses the prompt/)).not.toBeNull();
 
     await user.keyboard('{Escape}');
-    expect(helpButton.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText(/focuses the prompt/)).toBeNull();
   });
 

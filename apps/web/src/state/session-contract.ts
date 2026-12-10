@@ -32,6 +32,11 @@ export interface SessionActions {
   saveSettings(next: SessionSettings): void;
   resetSettings(): void;
   solve(next?: ActiveQueryDraft): Promise<void>;
+  /** Brain turn: LLM orchestration; hydrates the same draft/turn state as solve(). */
+  ask(
+    prompt: string,
+    opts: { brainTier: 'silly' | 'plus'; onToken?: (chunk: string) => void }
+  ): Promise<void>;
   runCypher(query: string): Promise<unknown>;
   abort(): void;
   selectPath(pathId: string): void;

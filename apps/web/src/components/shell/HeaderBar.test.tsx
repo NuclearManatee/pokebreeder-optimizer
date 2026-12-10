@@ -11,65 +11,28 @@ function renderBar(
   overrides: Partial<ComponentProps<typeof HeaderBar>> = {}
 ): {
   container: HTMLElement;
-  onToggleReducedMotion: ReturnType<typeof vi.fn>;
   onOpenDiag: ReturnType<typeof vi.fn>;
 } {
-  const onToggleReducedMotion = vi.fn();
   const onOpenDiag = vi.fn();
-  const { container } = render(
-    <HeaderBar
-      storageMode="ram"
-      reducedMotion={false}
-      onToggleReducedMotion={onToggleReducedMotion}
-      onOpenDiag={onOpenDiag}
-      {...overrides}
-    />
-  );
-  return { container, onToggleReducedMotion, onOpenDiag };
+  const { container } = render(<HeaderBar onOpenDiag={onOpenDiag} {...overrides} />);
+  return { container, onOpenDiag };
 }
 
 describe('HeaderBar', () => {
-  it('renders the unit nameplate and the correct storage badge for each mode', () => {
+  it('renders the app nameplate and one information button', () => {
     const { container } = renderBar();
-    const header = container.querySelector('header');
-    expect(header).not.toBeNull();
-    expect(screen.getByText(BRANDING.unitName)).not.toBeNull();
+    expect(container.querySelector('header')).not.toBeNull();
     expect(screen.getByRole('heading', { name: BRANDING.title })).not.toBeNull();
-
-    const badge = screen.getByRole('button', { name: BRANDING.storage.ram });
-    expect(badge.getAttribute('title')).toBe(BRANDING.storage.ramTooltip);
-    expect(screen.queryByRole('button', { name: BRANDING.storage.opfs })).toBeNull();
+    expect(screen.getByText(BRANDING.subtitle)).not.toBeNull();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Information and diagnostics' }).textContent).toBe('[i]');
   });
 
-  it('shows the persistent-storage badge and tooltip in OPFS mode', () => {
-    renderBar({ storageMode: 'opfs' });
-    expect(screen.getByRole('button', { name: BRANDING.storage.opfs }).getAttribute('title')).toBe(
-      BRANDING.storage.opfsTooltip
-    );
-  });
-
-  it('mirrors the reduced-motion state in aria-pressed and label, and toggles it', async () => {
-    const user = userEvent.setup();
-    const { onToggleReducedMotion } = renderBar();
-    const toggle = screen.getByRole('button', { name: '[ REDUCED MOTION: OFF ]' });
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-
-    await user.click(toggle);
-    expect(onToggleReducedMotion).toHaveBeenCalledTimes(1);
-  });
-
-  it('marks reduced motion pressed when enabled', () => {
-    renderBar({ reducedMotion: true });
-    const toggle = screen.getByRole('button', { name: '[ REDUCED MOTION: ON ]' });
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('opens Diag from the [ DIAG ] button and from the storage badge', async () => {
+  it('opens information and diagnostics from the [i] button', async () => {
     const user = userEvent.setup();
     const { onOpenDiag } = renderBar();
 
-    await user.click(screen.getByRole('button', { name: '[ DIAG ]' }));
-    await user.click(screen.getByRole('button', { name: BRANDING.storage.ram }));
-    expect(onOpenDiag).toHaveBeenCalledTimes(2);
+    await user.click(screen.getByRole('button', { name: 'Information and diagnostics' }));
+    expect(onOpenDiag).toHaveBeenCalledTimes(1);
   });
 });

@@ -42,12 +42,12 @@ describe('tab labels', () => {
       'GUIDED BREEDER',
       'CYPHER CONSOLE',
     ]);
-    expect(MOBILE_TAB_LABELS.terminal).toBe('TERMINAL');
+    expect(MOBILE_TAB_LABELS.terminal).toBe('CLI');
     expect(MOBILE_TABS.map((tab) => MOBILE_TAB_LABELS[tab])).toEqual([
-      'TERMINAL',
-      'GRAPH VIEW',
-      'GUIDED BREEDER',
-      'CYPHER CONSOLE',
+      'SETTINGS',
+      'MODULES',
+      'CLI',
+      'GUI',
     ]);
   });
 });

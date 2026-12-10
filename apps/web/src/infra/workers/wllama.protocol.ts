@@ -28,7 +28,19 @@ export interface BrainDownloadParams {
 export type MainToBrainWorker =
   | { type: 'load'; params: BrainLoadParams }
   | { type: 'download'; params: BrainDownloadParams }
-  | { type: 'infer'; id: number; prompt: string; grammar?: string; max_tokens?: number; temperature?: number }
+  | {
+      type: 'infer';
+      id: number;
+      /** Chat system message (Task A/B system prompts from contracts/prompts.json). */
+      system?: string;
+      prompt: string;
+      grammar?: string;
+      max_tokens?: number;
+      temperature?: number;
+      repeat_penalty?: number;
+      /** When true the worker emits { type: 'token' } chunks before { type: 'done' }. */
+      stream?: boolean;
+    }
   | { type: 'abort'; id?: number }
   | { type: 'pause' }
   | { type: 'clearCache' }

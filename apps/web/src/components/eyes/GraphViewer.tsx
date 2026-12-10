@@ -186,12 +186,13 @@ function GraphSceneViewer({
         </div>
       </div>
 
-      <div className="scope-grid h-[320px] min-h-11 w-full flex-1 border-2 border-scope-grid bg-scope-bg">
+      <div className="scope-grid h-[320px] min-h-11 w-full border-2 border-scope-grid bg-scope-bg">
         <ReactFlow
           nodes={nodes}
           edges={edges}
           nodeTypes={nodeTypes}
-          fitView={false}
+          fitView
+          fitViewOptions={{ padding: 0.1 }}
           nodesDraggable={false}
           nodesConnectable={false}
           elementsSelectable={false}

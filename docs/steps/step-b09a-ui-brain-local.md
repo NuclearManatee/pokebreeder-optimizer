@@ -48,7 +48,7 @@ elevator_pitch: >
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
-- **In Scope:** `askNaturalLanguage()` in `workerBreederEngine.ts`, Brain activation/switch/Mobile Guard/Crash-Sentinel UI, `brainStore`, streaming chat with `Abort`, live trace drawer, turn-override sync, and a local-manifest E2E using the pilot GGUF (`D1–D6`).
+- **In Scope:** `askNaturalLanguage()` in `workerBreederEngine.ts`, Brain activation/switch/Mobile Guard/Crash-Sentinel UI, `brainStore`, streaming chat with `Abort`, live trace drawer, turn-override sync, a local-manifest E2E using the pilot GGUF (`D1–D6`), and dev-only pilot tooling (`D7`: a loopback pilot origin plus a `?r2=<origin>` override) for manual Brain testing.
 - **Out of Scope (Non-Goals):** Modifying `contracts/dsl.gbnf`, `contracts/prompts.json`, or `packages/core` solver rules; fine-tuning or quantizing GGUFs; production R2 promotion and the Chrome budget gate (`B09b`); optional TTS/STT (`B10`–`B11`).
 - **Hard Invariants:**
   - **Lazy User-Triggered Model Download Only (`domain-infra-wasm-r2` §1):** Never download weights on page load; `preflightBrain()` runs strictly on *Give me brain* activation, an explicit `SAFE_GUARD` opt-in, or a tier switch.
@@ -74,7 +74,7 @@ elevator_pitch: >
 3. **Streaming UI, Trace & Cross-Panel Sync (`D4`, `D5`):**
    - `BrainChatPanel.tsx` is single-shot (`ASK / CLEAR / STOP / ?`), buffers tokens with `requestAnimationFrame`, renders AST-sanitized Markdown (no streaming state for instant `abstain`), passes `paused` to `GraphViewer`, and shows a collapsible read-only `DSL -> Cypher` trace (`dslText`, `cypherQuery`, `activeOverrides`, `timingsMs`).
    - Every completed turn lights the resolved subgraph in Eyes and syncs `ActiveQueryDraft` + **`TURN OVERRIDE`** pills into Guided Breeder and the Machine Settings summary.
-4. **Local Manifests & E2E (`D5`, `D6`):** A tracked `LOCAL-TEST-LAB` manifest fixture points both tiers at the pilot GGUF; Playwright covers boot, tier switch, `[]`, `abstain`, `Abort`, and Eyes sync.
+4. **Local Manifests, Dev Origin & E2E (`D5`, `D6`, `D7`):** A tracked `LOCAL-TEST-LAB` manifest fixture points both tiers at the pilot GGUF; `pilot-dev-origin.mjs` serves that manifest, the GGUF and the seed on loopback so a plain `npm run dev` can be pointed at it with `?r2=<loopback origin>` (URL overrides are loopback-only); Playwright covers boot, tier switch, `[]`, `abstain`, `Abort`, and Eyes sync.
 
 ## 3. Deliverables
 
@@ -86,6 +86,7 @@ elevator_pitch: >
 | `D4` | `apps/web/src/components/brain/{BrainChatPanel.tsx,StreamingMessage.tsx,ExecutionTraceDrawer.tsx}` | `apps/web` | `tracked` | `rAF` AST-sanitized Markdown chat, `Abort`, instant static `abstain` card, live *DSL -> Cypher* trace. | `QG1`, `QG2-F` |
 | `D5` | `tests/e2e/brain-local-e2e.spec.ts` | Root (`tests/e2e/`) | `tracked` | Playwright suite for tier switch, `[]`, `abstain`, turn overrides, `Abort`, and `SAFE_GUARD` on the pilot model. | `QG2-F`, `QG3` |
 | `D6` | `infra/local-test-lab/fixtures/manifest.pilot.json` | `infra/local-test-lab` | `tracked` | Local manifest mapping `silly_brain` and `brain_plus` to the gitignored pilot GGUF with matching `contract_version`. | `QG2-F` |
+| `D7` | `infra/local-test-lab/pilot-dev-origin.mjs` | `infra/local-test-lab` | `tracked` | Dev-only loopback origin serving the pilot manifest, GGUF and seed (Range, CORS, CORP) plus the `?r2=<origin>` override for manual Brain testing. Never referenced by production config. | `QG1` |
 
 ## 4. Testing & Quality Gates
 
@@ -97,12 +98,13 @@ elevator_pitch: >
 | `D3` | Unit tests for orchestration & `abstain` short-circuit | `npm run test -w apps/web -- src/engine` | Asserts `disablePromptCache: true`, `enable_thinking=False`, 0 DB/Task B calls on `abstain`, and `shown: 0 \| 1` on Task B. |
 | `D4` | Streaming sanitizer & trace rendering tests | `npm run test -w apps/web -- src/components/brain` | Rejects raw HTML injection in the Markdown stream; renders `dslText`, `cypherQuery`, and `"Turn override"` badges accurately. |
 | `D5`, `D6` | Full browser E2E on `LOCAL-TEST-LAB` with the pilot manifest | `npx playwright test tests/e2e/brain-local-e2e.spec.ts` | Validates cold boot, tier switch contrast, `[]` honesty, `abstain`, `Abort` mid-stream, and Eyes/Guided sync. |
+| `D7` | Manual pilot smoke via the dev origin | `node infra/local-test-lab/pilot-dev-origin.mjs` + `npm run dev` + open `/?r2=http://127.0.0.1:4174` | Serves the pilot manifest/GGUF/seed on loopback; CPU-B boots the pilot and a typed question returns a Brain turn without any production URL. |
 
 ### 4.2 Block-Level Quality Gates (Cross-Deliverable & Go/No-Go)
 
 - **`QG1` · Stateless Inference & Decoupling Boundary Gate:**
-  - **Covers:** `D1`–`D4`
-  - **Command / Procedure:** `npm run typecheck && npm run test -w apps/web` + static import audit on `apps/web/src/components/brain/`
+  - **Covers:** `D1`–`D4`, `D7`
+  - **Command / Procedure:** `npm run typecheck && npm run test -w apps/web` + static import audit on `apps/web/src/components/brain/` + `node --check infra/local-test-lab/pilot-dev-origin.mjs`
   - **Blocking Threshold (Pass/Fail):** Exit code `0`; zero direct `wllama`/`@relate/*` imports inside React components; `disablePromptCache: true` and `enable_thinking=False` enforced on every LLM call.
 - **`QG2-F` · Milestone 2a Functional Gate (pilot model, budget deferred):**
   - **Covers:** `D1`–`D6`
@@ -115,7 +117,7 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D6` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git; pilot GGUF stays gitignored).
+- [ ] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git; pilot GGUF stays gitignored).
 - [ ] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`, certifying Milestone 2a (Brain playable end-to-end on the authorized pilot substitute).
 - [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [ ] Zero violations of Section 2.1 *Hard Invariants* (lazy download, stateless `disablePromptCache`/`enable_thinking=False`, `abstain` short-circuit, `K = 1`, immutable `SessionSettings`, `SAFE_GUARD`, pilot containment).

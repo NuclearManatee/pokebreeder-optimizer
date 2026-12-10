@@ -25,9 +25,17 @@ interface PendingSolve {
   resolve: (result: EngineTurnResult) => void;
 }
 
+interface PendingAsk {
+  prompt: string;
+  opts: { brainTier: 'silly' | 'plus'; sessionSettings: SessionSettings; onToken?: (chunk: string) => void };
+  signal?: AbortSignal;
+  resolve: (result: EngineTurnResult) => void;
+}
+
 /** Deterministic port: each solve is resolved by the test, so races are observable. */
 class ControllableEngine implements BreederEnginePort {
   readonly pending: PendingSolve[] = [];
+  readonly pendingAsk: PendingAsk[] = [];
 
   getTerminalSchema(): TerminalFieldDescriptor[] {
     return [];
@@ -47,8 +55,14 @@ class ControllableEngine implements BreederEnginePort {
     });
   }
 
-  async askNaturalLanguage(): Promise<EngineTurnResult> {
-    throw new Error('askNaturalLanguage is not used by these tests');
+  async askNaturalLanguage(
+    prompt: string,
+    opts: { brainTier: 'silly' | 'plus'; sessionSettings: SessionSettings; onToken?: (chunk: string) => void },
+    signal?: AbortSignal
+  ): Promise<EngineTurnResult> {
+    return new Promise<EngineTurnResult>((resolve) => {
+      this.pendingAsk.push({ prompt, opts, signal, resolve });
+    });
   }
 
   async runReadOnlyCypher(): Promise<unknown> {
@@ -144,6 +158,35 @@ describe('apps/web/src/state · sessionStore', () => {
     expect(result.current.draft.intent).toBe('breeding_plan');
     expect(result.current.draft.entities.targetPokemon).toBe('squirtle');
     expect(result.current.draft.overrides).toEqual({ allowMirrorHerb: true });
+    expect(localStorage.getItem(SESSION_SETTINGS_STORAGE_KEY)).toBeNull();
+  });
+
+  it('ask() hydrates the same draft/turn state as solve() and never writes settings', async () => {
+    const engine = new ControllableEngine();
+    const { result } = renderHook(() => useSession(), { wrapper: wrapperFor(engine) });
+
+    act(() => {
+      void result.current.ask('mirror herb dragon dance on squirtle', { brainTier: 'plus' });
+    });
+    expect(result.current.status).toBe('solving');
+    expect(engine.pendingAsk).toHaveLength(1);
+
+    const query = effectiveQuery({ allowMirrorHerb: true });
+    const turn = solvedTurn(query);
+    if (turn.kind === 'solved') {
+      turn.trace.origin = 'brain';
+      turn.trace.activeOverrides = ['allowMirrorHerb'];
+    }
+
+    await act(async () => {
+      engine.pendingAsk[0]!.resolve(turn);
+    });
+
+    expect(result.current.status).toBe('idle');
+    expect(result.current.turn?.trace?.origin).toBe('brain');
+    expect(result.current.turn?.trace?.activeOverrides).toEqual(['allowMirrorHerb']);
+    expect(result.current.draft.overrides).toEqual({ allowMirrorHerb: true });
+    expect(engine.pendingAsk[0]!.opts.sessionSettings).toEqual(DEFAULT_SETTINGS);
     expect(localStorage.getItem(SESSION_SETTINGS_STORAGE_KEY)).toBeNull();
   });
 

@@ -1,7 +1,7 @@
 export const DECK_TABS = ['graph', 'guided', 'cypher'] as const;
 export type DeckTab = (typeof DECK_TABS)[number];
 
-export const MOBILE_TABS = ['terminal', 'graph', 'guided', 'cypher'] as const;
+export const MOBILE_TABS = ['settings', 'modules', 'terminal', 'gui'] as const;
 export type MobileTab = (typeof MOBILE_TABS)[number];
 
 export const DECK_TAB_LABELS: Record<DeckTab, string> = {
@@ -11,8 +11,10 @@ export const DECK_TAB_LABELS: Record<DeckTab, string> = {
 };
 
 export const MOBILE_TAB_LABELS: Record<MobileTab, string> = {
-  terminal: 'TERMINAL',
-  ...DECK_TAB_LABELS,
+  settings: 'SETTINGS',
+  modules: 'MODULES',
+  terminal: 'CLI',
+  gui: 'GUI',
 };
 
 /** Roving-tabindex helper shared by both tablists (ArrowLeft/Right/Home/End). */

@@ -4,6 +4,7 @@ import { APP_META } from '../../config/app-meta';
 import { BRANDING } from '../../config/branding';
 import { resolveDeviceTier } from '../../infra/tiering';
 import { useSession } from '../../state/sessionStore';
+import { BrainActivationCard } from '../brain/BrainActivationCard';
 import { Modal } from './Modal';
 
 /** The four seated modules of the Hardware Bay. */
@@ -110,7 +111,10 @@ export function ServiceManualModal({
           <>
             <button
               type="button"
-              onClick={onBootEyes}
+              onClick={() => {
+                onBootEyes();
+                onClose();
+              }}
               className="min-h-11 rounded-sm border-2 border-ink-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn hover:brightness-110"
             >
               [ INSERT &amp; BOOT MODULE ]
@@ -196,6 +200,12 @@ export function ServiceManualModal({
             <DiagnosticRow label="contract_version" value={shownContractVersion} />
           </dl>
         </section>
+      ) : null}
+
+      {slotKey === 'cpu-b' ? (
+        <div className="mt-3">
+          <BrainActivationCard />
+        </div>
       ) : null}
 
       {slotKey === 'cpu-b' ? (

@@ -1,0 +1,63 @@
+{
+  "schema_version": "1.0.0",
+  "manifest_version": "rel-20261210T000000Z-799c85c",
+  "published_at": "2026-12-10T00:00:00Z",
+  "git_sha": "71902a1a61ac041a6ea15b5d58a5e20912621b9b",
+  "contract_version": "dsl-v1-799c85c7dbf5",
+  "dsl_gbnf_sha256": "799c85c7dbf5ca92ebb45b90886f9005baaca6d95c7fb34e661de835b64e33d6",
+  "attribution": {
+    "upstream_model": "Qwen/Qwen3.5-0.8B",
+    "license": "Apache-2.0",
+    "license_url": "https://r2.test/poke-breeder-test/legal/LICENSE-APACHE-2.0.txt",
+    "notice_url": "https://r2.test/poke-breeder-test/legal/THIRD_PARTY_NOTICES.md",
+    "modifications_url": "https://r2.test/poke-breeder-test/legal/MODIFICATIONS.md",
+    "data_attribution": "PokeAPI/api-data (BSD-3-Clause)"
+  },
+  "database": {
+    "seed": {
+      "url": "https://r2.test/poke-breeder-test/db/pokedex-seed-a736df6cb172.json.gz",
+      "filename": "pokedex-seed-a736df6cb172.json.gz",
+      "sizeBytes": 375447,
+      "sha256": "a736df6cb17229fec5223757b3e0a03c9b7c734122953fd7c242c61a7ed1c92b",
+      "compression": "gzip",
+      "uncompressedSizeBytes": 10420465,
+      "domainPerimeter": "strict-gen9-scarlet-violet"
+    }
+  },
+  "models": {
+    "silly_brain": {
+      "display_name": "Silly Brain (Pilot Substitute)",
+      "base_model": "Qwen/Qwen3.5-0.8B",
+      "variants": {
+        "q4_k_m": {
+          "url": "https://r2.test/poke-breeder-test/models/pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
+          "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
+          "quant": "Q4_K_M",
+          "sizeBytes": 534701920,
+          "sha256": "2a41fd0d4e197b689b817e8887f9ff6964dda15bdda0be4eae7f0987508ca093",
+          "recommendedMinRamMb": 4096,
+          "targetTier": "desktop_default"
+        }
+      }
+    },
+    "brain_plus": {
+      "display_name": "Brain Plus (Pilot Substitute)",
+      "base_model": "Qwen/Qwen3.5-0.8B",
+      "training_run_id": "train-20261209T100759Z-pilot",
+      "eval_id": "eval-20261209T100759Z-pilot",
+      "variants": {
+        "q4_k_m": {
+          "url": "https://r2.test/poke-breeder-test/models/pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
+          "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
+          "quant": "Q4_K_M",
+          "sizeBytes": 534701920,
+          "sha256": "2a41fd0d4e197b689b817e8887f9ff6964dda15bdda0be4eae7f0987508ca093",
+          "recommendedMinRamMb": 4096,
+          "targetTier": "desktop_default"
+        },
+        "q4_k_s": null,
+        "q3_k_m": null
+      }
+    }
+  }
+}

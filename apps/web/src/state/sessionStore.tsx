@@ -132,6 +132,38 @@ export function SessionProvider({ children, engine, settingsSeed }: SessionProvi
     [commitDraft, invalidateRequests]
   );
 
+  const applyTurnResult = useCallback(
+    (result: EngineTurnResult) => {
+      setTurn(result);
+      if (result.kind === 'solved' || result.kind === 'empty') {
+        // Hydrate from the effective IR: intent / entities / overrides are
+        // owned by the result, never re-merged from stored settings.
+        const effective = result.query;
+        commitDraft({
+          schemaVersion: 'ir-v1',
+          intent: effective.intent,
+          entities: { ...effective.entities },
+          constraints: {
+            ...effective.constraints,
+            excludedFamilies: [...effective.constraints.excludedFamilies],
+          },
+          overrides: { ...effective.overrides },
+          ...(effective.abstainReason ? { abstainReason: effective.abstainReason } : {}),
+        });
+        setActivePathId(result.graph.activePathId ?? null);
+        setStatus('idle');
+      } else if (result.kind === 'abstained') {
+        setActivePathId(null);
+        setStatus('idle');
+      } else {
+        setLastError(result.message);
+        setActivePathId(null);
+        setStatus('error');
+      }
+    },
+    [commitDraft]
+  );
+
   const solve = useCallback(
     async (next?: ActiveQueryDraft): Promise<void> => {
       const requestId = ++solveRequestIdRef.current;
@@ -148,39 +180,49 @@ export function SessionProvider({ children, engine, settingsSeed }: SessionProvi
         const result = await resolvedEngine.solveStructured(target, settingsRef.current, controller.signal);
         if (requestId !== solveRequestIdRef.current || controller.signal.aborted) return;
 
-        setTurn(result);
-        if (result.kind === 'solved' || result.kind === 'empty') {
-          // Hydrate from the effective IR: intent / entities / overrides are
-          // owned by the result, never re-merged from stored settings.
-          const effective = result.query;
-          commitDraft({
-            schemaVersion: 'ir-v1',
-            intent: effective.intent,
-            entities: { ...effective.entities },
-            constraints: {
-              ...effective.constraints,
-              excludedFamilies: [...effective.constraints.excludedFamilies],
-            },
-            overrides: { ...effective.overrides },
-            ...(effective.abstainReason ? { abstainReason: effective.abstainReason } : {}),
-          });
-          setActivePathId(result.graph.activePathId ?? null);
-          setStatus('idle');
-        } else if (result.kind === 'abstained') {
-          setActivePathId(null);
-          setStatus('idle');
-        } else {
-          setLastError(result.message);
-          setActivePathId(null);
-          setStatus('error');
-        }
+        applyTurnResult(result);
       } catch (error) {
         if (requestId !== solveRequestIdRef.current || controller.signal.aborted) return;
         setLastError(error instanceof Error ? error.message : String(error));
         setStatus('error');
       }
     },
-    [commitDraft, resolvedEngine]
+    [applyTurnResult, commitDraft, resolvedEngine]
+  );
+
+  const ask = useCallback(
+    async (
+      prompt: string,
+      opts: { brainTier: 'silly' | 'plus'; onToken?: (chunk: string) => void }
+    ): Promise<void> => {
+      const requestId = ++solveRequestIdRef.current;
+      solveControllerRef.current?.abort();
+      const controller = new AbortController();
+      solveControllerRef.current = controller;
+
+      setStatus('solving');
+      setLastError(null);
+
+      try {
+        const result = await resolvedEngine.askNaturalLanguage(
+          prompt,
+          {
+            brainTier: opts.brainTier,
+            // SessionSettings are read-only here; turn overrides live on the IR.
+            sessionSettings: settingsRef.current,
+            ...(opts.onToken ? { onToken: opts.onToken } : {}),
+          },
+          controller.signal
+        );
+        if (requestId !== solveRequestIdRef.current || controller.signal.aborted) return;
+        applyTurnResult(result);
+      } catch (error) {
+        if (requestId !== solveRequestIdRef.current || controller.signal.aborted) return;
+        setLastError(error instanceof Error ? error.message : String(error));
+        setStatus('error');
+      }
+    },
+    [applyTurnResult, resolvedEngine]
   );
 
   const runCypher = useCallback(
@@ -315,6 +357,7 @@ export function SessionProvider({ children, engine, settingsSeed }: SessionProvi
       saveSettings,
       resetSettings,
       solve,
+      ask,
       runCypher,
       abort,
       selectPath,
@@ -340,6 +383,7 @@ export function SessionProvider({ children, engine, settingsSeed }: SessionProvi
       saveSettings,
       resetSettings,
       solve,
+      ask,
       runCypher,
       abort,
       selectPath,

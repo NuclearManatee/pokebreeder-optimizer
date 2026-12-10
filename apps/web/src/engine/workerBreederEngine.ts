@@ -12,13 +12,17 @@ import {
   type TerminalPreset,
   type GraphRunner,
   type SolveResponse,
+  type QueryExecutionTrace,
+  DslParseError,
   deriveEffectiveIr,
   getActiveOverrides,
   selectAbstainMessage,
   formatDsl,
+  parseDsl,
   compileQueryToCypher,
   solveBreederQuery,
   mapSolveToTurnResult,
+  serializeBrainPayload,
   createProgressBus,
   TERMINAL_FIELDS,
   TERMINAL_PRESETS,
@@ -26,6 +30,9 @@ import {
 } from '@pokebreeder/core';
 
 import type { ProgressBus } from '@pokebreeder/core';
+
+import dslGbnf from '../../../../contracts/dsl.gbnf?raw';
+import promptsContract from '../../../../contracts/prompts.json';
 
 import { probeBootCapabilities, type BootCapabilities } from '../infra/boot-capabilities';
 import type { WebEnginePort, BrainExecutionProfile } from '../infra/create-web-engine';
@@ -47,6 +54,26 @@ export interface WorkerBreederEngineOptions {
   workerFactory?: () => Worker;
   progressBus?: ProgressBus;
   autoBoot?: boolean;
+  /** Local LLM port (wllama worker client in production, a fake in tests). */
+  brain?: BrainLlmPort;
+}
+
+/** One stateless LLM call. Task A sets `grammar`; Task B streams via `onToken`. */
+export interface BrainGenerationRequest {
+  system: string;
+  prompt: string;
+  grammar?: string;
+  maxTokens: number;
+  temperature: 0;
+  repeatPenalty?: number;
+  disablePromptCache: true;
+  enableThinking: false;
+  onToken?: (chunk: string) => void;
+  signal?: AbortSignal;
+}
+
+export interface BrainLlmPort {
+  generate(request: BrainGenerationRequest): Promise<string>;
 }
 
 // Avoid importing createMockBrainProfile from create-web-engine (circular-ish); define locally.
@@ -141,6 +168,7 @@ export class WorkerBreederEngine implements WebEnginePort {
   private readonly capabilities: BootCapabilities;
   private readonly brainProfile: BrainProfile;
   private readonly bus: ProgressBus;
+  private readonly brain: BrainLlmPort | undefined;
   private readonly options: WorkerBreederEngineOptions;
 
   private worker: Worker | null = null;
@@ -166,6 +194,7 @@ export class WorkerBreederEngine implements WebEnginePort {
     this.safeGuard = opts.safeGuard ?? this.capabilities.safeGuard;
     this.brainProfile = createMockBrainProfile(this.safeGuard);
     this.bus = opts.progressBus ?? new ProgressBusImpl();
+    this.brain = opts.brain;
     this.storageMode = opts.storageMode ?? 'in-memory';
     if (opts.manifest) this.manifest = opts.manifest;
     if (opts.worker) this.worker = opts.worker;
@@ -535,9 +564,179 @@ export class WorkerBreederEngine implements WebEnginePort {
     }
   }
 
-  async askNaturalLanguage(): Promise<EngineTurnResult> {
-    // Eyes path only; Brain added in B09a.
-    return { kind: 'error', errorCode: 'WASM_TRAP', message: 'Brain not wired in B08b.' };
+  async askNaturalLanguage(
+    prompt: string,
+    opts: {
+      brainTier: 'silly' | 'plus';
+      sessionSettings: SessionSettings;
+      onToken?: (chunk: string) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<EngineTurnResult> {
+    const aborted = (): EngineTurnResult => ({
+      kind: 'error',
+      errorCode: 'ABORTED',
+      message: 'Request aborted.',
+    });
+
+    if (signal?.aborted) return aborted();
+    if (!this.brain) {
+      return {
+        kind: 'error',
+        errorCode: 'OOM_GUARD',
+        message: 'Local Brain is unavailable in this build. Use the Guided Breeder.',
+      };
+    }
+
+    let llmTaskA = 0;
+    let llmTaskB = 0;
+
+    // ---- Task A: DSL with GBNF (stateless, cache off, thinking off) --------
+    const taskAStart = nowMs();
+    let dslText: string;
+    try {
+      dslText = await this.brain.generate({
+        system: promptsContract.tasks.dsl.system_prompt,
+        prompt,
+        grammar: dslGbnf,
+        maxTokens: promptsContract.tasks.dsl.max_tokens,
+        temperature: 0,
+        repeatPenalty: promptsContract.tasks.dsl.repeat_penalty,
+        disablePromptCache: true,
+        enableThinking: false,
+        ...(signal ? { signal } : {}),
+      });
+    } catch (err) {
+      return this.mapBrainFailure(err, signal);
+    }
+    llmTaskA = Math.round(nowMs() - taskAStart);
+    if (signal?.aborted) return aborted();
+
+    // ---- Parse + overlay SessionSettings (never mutating them) -----------
+    let ir: BreederQueryIR;
+    let activeOverrides: QueryExecutionTrace['activeOverrides'];
+    let maxHopsAdjustment: QueryExecutionTrace['maxHopsAdjustment'];
+    try {
+      const parsed = parseDsl(dslText, opts.sessionSettings);
+      ir = deriveEffectiveIr(parsed, opts.sessionSettings);
+      activeOverrides = getActiveOverrides(ir, opts.sessionSettings);
+      maxHopsAdjustment = maxHopsAdjustmentNote(
+        parsed.constraints.maxHops,
+        ir.constraints.maxHops,
+        opts.sessionSettings.maxHops
+      );
+    } catch (err) {
+      const code =
+        err instanceof DslParseError && err.code === 'ENTITY_UNRESOLVED' ? 'ENTITY_UNRESOLVED' : 'WASM_TRAP';
+      return {
+        kind: 'error',
+        errorCode: code,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    // ---- Deterministic abstain short-circuit (zero DB, zero Task B) ------
+    this.bus.emit({ stage: 'ir_parsed', message: `Mode: ${ir.intent}` });
+
+    if (ir.intent === 'abstain') {
+      const reason = ir.abstainReason ?? 'off_topic';
+      return {
+        kind: 'abstained',
+        query: ir,
+        reason,
+        staticMessage: selectAbstainMessage(reason, prompt),
+        trace: {
+          origin: 'brain',
+          dslText,
+          cypherQuery: null,
+          activeOverrides,
+          maxHopsAdjustment,
+          timingsMs: { llmTaskA, compile: 0, db: 0, solve: 0 },
+        },
+      };
+    }
+
+    // ---- RelateDB solve -> full solutions in Eyes + K = 1 payload --------
+    let plan!: ReturnType<typeof compileQueryToCypher>;
+    let solve!: SolveResponse;
+    let compileMs = 0;
+    let solveMs = 0;
+    let dbMs = 0;
+    try {
+      const compileStart = nowMs();
+      plan = compileQueryToCypher(ir);
+      compileMs = Math.round(nowMs() - compileStart);
+
+      const solveStart = nowMs();
+      const runner: GraphRunner = {
+        query: async <T = Record<string, unknown>>(cypher: string, params?: Record<string, unknown>) => {
+          const dbStart = nowMs();
+          const rows = await this.runWorkerQuery(cypher, params, signal);
+          dbMs += nowMs() - dbStart;
+          return rows as T[];
+        },
+      };
+      solve = await solveBreederQuery(ir, runner);
+      solveMs = Math.round(nowMs() - solveStart);
+    } catch (err) {
+      return this.mapBrainFailure(err, signal);
+    }
+    if (signal?.aborted) return aborted();
+
+    const serializedPayload = serializeBrainPayload(solve.brainPayload);
+
+    // ---- Task B: prose over the nonce-delimited Top-1 payload ------------
+    const taskBStart = nowMs();
+    let prose: string;
+    try {
+      prose = await this.brain.generate({
+        system: promptsContract.tasks.prose.system_prompt,
+        prompt: `${prompt}\n\n${serializedPayload}`,
+        maxTokens: promptsContract.tasks.prose.max_tokens,
+        temperature: 0,
+        repeatPenalty: promptsContract.tasks.prose.repeat_penalty,
+        disablePromptCache: true,
+        enableThinking: false,
+        onToken: (chunk) => {
+          if (!signal?.aborted) opts.onToken?.(chunk);
+        },
+        ...(signal ? { signal } : {}),
+      });
+    } catch (err) {
+      return this.mapBrainFailure(err, signal);
+    }
+    llmTaskB = Math.round(nowMs() - taskBStart);
+    if (signal?.aborted) return aborted();
+
+    const trace: QueryExecutionTrace = {
+      origin: 'brain',
+      dslText,
+      cypherQuery: plan.cypher,
+      cypherParams: plan.params,
+      activeOverrides,
+      maxHopsAdjustment,
+      timingsMs: {
+        llmTaskA,
+        compile: compileMs,
+        db: Math.round(dbMs),
+        solve: Math.max(0, solveMs - Math.round(dbMs)),
+        llmTaskB,
+      },
+    };
+
+    return mapSolveToTurnResult(ir, solve, trace, prose);
+  }
+
+  private mapBrainFailure(err: unknown, signal?: AbortSignal): Extract<EngineTurnResult, { kind: 'error' }> {
+    const isAbort =
+      signal?.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError') ||
+      (err instanceof Error && err.name === 'AbortError');
+    if (isAbort) {
+      return { kind: 'error', errorCode: 'ABORTED', message: 'Request aborted.' };
+    }
+    const infra = toInfraError(err);
+    return { kind: 'error', errorCode: mapToEngineErrorCode(infra.code), message: infra.message };
   }
 
   async clearAllCache(): Promise<void> {
@@ -564,6 +763,10 @@ export class WorkerBreederEngine implements WebEnginePort {
 }
 
 // Helpers
+function nowMs(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
 function safeStorage(which: 'local' | 'session'): Storage | null {
   try {
     if (which === 'local' && typeof localStorage !== 'undefined') return localStorage;

@@ -1,0 +1,49 @@
+import type { ReactNode } from 'react';
+
+import { brainStore, useBrainStore, type BrainStore } from '../../state/brainStore';
+import { useSession } from '../../state/sessionStore';
+import { ExecutionTraceDrawer } from './ExecutionTraceDrawer';
+import { StreamingMessage } from './StreamingMessage';
+
+export interface BrainChatPanelProps {
+  store?: BrainStore;
+}
+
+/**
+ * Brain chat surface (D4): rAF-throttled Markdown prose, instant static abstain
+ * card (never a streaming state) and the read-only DSL -> Cypher trace drawer.
+ */
+export function BrainChatPanel({ store = brainStore }: BrainChatPanelProps): ReactNode {
+  const brain = useBrainStore(store);
+  const session = useSession();
+  const turn = session.turn;
+  const brainTurn = turn && turn.trace?.origin === 'brain' ? turn : null;
+  const abstain = brainTurn?.kind === 'abstained' ? brainTurn : null;
+  const streaming = brain.inferring;
+
+  return (
+    <section data-testid="brain-chat" aria-label="Brain chat" className="mt-2 space-y-2">
+      <p className="font-mono text-[10px] tracking-[0.08em] text-crt-muted uppercase">
+        CPU-B {brain.status} · {brain.tier === 'silly' ? 'SILLY BRAIN' : 'BRAIN PLUS'}
+        {streaming ? ' · STREAMING' : ''}
+      </p>
+
+      {streaming || brain.streamingText.length > 0 ? (
+        <StreamingMessage text={brain.streamingText} streaming={streaming} />
+      ) : null}
+
+      {abstain ? (
+        <div
+          data-testid="brain-abstain-card"
+          role="status"
+          className="rounded-sm border-2 border-status-warn bg-scope-bg p-2 font-mono text-xs text-scope-text"
+        >
+          <p className="font-display font-bold text-status-warn">STATIC REFUSAL · {abstain.reason}</p>
+          <p className="mt-1 whitespace-pre-wrap break-words">{abstain.staticMessage}</p>
+        </div>
+      ) : null}
+
+      <ExecutionTraceDrawer trace={brainTurn?.trace ?? null} />
+    </section>
+  );
+}

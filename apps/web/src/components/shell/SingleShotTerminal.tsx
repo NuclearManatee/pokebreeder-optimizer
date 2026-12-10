@@ -1,11 +1,16 @@
-import { useEffect, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { EngineTurnResult } from '@pokebreeder/core';
 
 import { toPlainText } from '../../lib/sanitize';
+import { useBrainStore } from '../../state/brainStore';
 import { useSession } from '../../state/sessionStore';
+import { BrainChatPanel } from '../brain/BrainChatPanel';
+import { Modal } from './Modal';
 
-/** DECISION 2B: ASK stays disabled in B08a; Brain is wired in B09a. */
-const ASK_DISABLED_REASON = 'Brain arrives in B09a - use Guided Breeder';
+/** ASK is enabled only once the local Brain worker is online (B09a). */
+const ASK_DISABLED_REASON = 'Boot CPU-B from the Hardware Bay to enable Brain';
+const ASK_READY_REASON = 'Brain online · Ctrl/Cmd+Enter asks once';
+const HELP_TITLE_ID = 'terminal-help-title';
 
 function openGuidedTab(): void {
   window.dispatchEvent(new CustomEvent('eyes:open-tab', { detail: 'guided' }));
@@ -39,8 +44,8 @@ function TurnOutput({ turn }: { turn: EngineTurnResult | null }): ReactNode {
   if (!turn) {
     return (
       <p className="text-sm text-crt-muted">
-        SYSTEM STANDBY · Type a question and press Ctrl/Cmd+Enter. Brain arrives in B09a — open the
-        Guided Breeder tab to solve now.
+        SYSTEM STANDBY · Type a question and press Ctrl/Cmd+Enter. Boot CPU-B in Active Modules to
+        enable Brain, or open the Guided Breeder tab to solve now.
       </p>
     );
   }
@@ -84,22 +89,39 @@ function TurnOutput({ turn }: { turn: EngineTurnResult | null }): ReactNode {
  */
 export function SingleShotTerminal() {
   const session = useSession();
+  const brain = useBrainStore();
+  const promptRef = useRef<HTMLTextAreaElement | null>(null);
   const [prompt, setPrompt] = useState('');
   const [outputCleared, setOutputCleared] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const { turn } = session;
+  const canAsk = brain.status === 'online';
 
   useEffect(() => {
     setOutputCleared(false);
   }, [turn]);
 
+  useEffect(() => {
+    const textarea = promptRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    const maxHeight = 144;
+    textarea.style.height = `${Math.max(44, Math.min(textarea.scrollHeight, maxHeight))}px`;
+    textarea.style.overflowY = textarea.scrollHeight > maxHeight ? 'auto' : 'hidden';
+  }, [prompt]);
+
   const visibleTurn = outputCleared ? null : turn;
   const isSolving = session.status === 'solving';
 
+  function submitPrompt(): void {
+    if (!canAsk || prompt.trim().length === 0) return;
+    void session.ask?.(prompt, { brainTier: brain.tier });
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    // DECISION 2B: no engine call while ASK is disabled.
+    submitPrompt();
   }
 
   function handleClear(): void {
@@ -111,110 +133,109 @@ export function SingleShotTerminal() {
     session.abort();
   }
 
-  function handlePromptKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
+  function handlePromptKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
     if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      // DECISION 2B: keep the value; ASK is disabled in B08a.
-    }
-  }
-
-  function handleSectionKeyDown(event: KeyboardEvent<HTMLElement>): void {
-    if (event.key === 'Escape' && helpOpen) {
-      event.stopPropagation();
-      setHelpOpen(false);
+      submitPrompt();
     }
   }
 
   return (
     <section
-      aria-labelledby="single-shot-title"
-      onKeyDown={handleSectionKeyDown}
+      aria-label="CLI conversation"
       className="rounded-sm border-2 border-ink-border bg-chassis-surface p-3 shadow-cel-md"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 id="single-shot-title" className="font-display text-sm font-bold tracking-[0.15em] text-deck-cyan uppercase">
-          Breeder Terminal · Single-Shot
-        </h2>
-        <span className="font-mono text-[11px] text-ink-muted">LEFT DECK · MEM-A STANDBY</span>
-      </div>
-
       <section
         aria-live="polite"
-        aria-label="Single-shot terminal output"
-        className="crt-scanlines mt-3 min-h-24 rounded-sm border-2 border-crt-border bg-crt-bg p-3 text-crt-text"
+        aria-label="CLI output"
+        className="crt-scanlines min-h-40 rounded-sm border-2 border-crt-border bg-crt-bg p-3 text-crt-text"
       >
         <TurnOutput turn={visibleTurn} />
+        {brain.status !== 'ejected' || turn?.trace?.origin === 'brain' ? <BrainChatPanel /> : null}
       </section>
 
       <p className="sr-only" aria-live="polite">
         {isSolving ? 'Solving. Stop is available.' : 'Idle. Stop is unavailable.'}
       </p>
 
-      <form onSubmit={handleSubmit} noValidate className="mt-3 flex flex-wrap items-stretch gap-2">
+      <form onSubmit={handleSubmit} noValidate className="mt-3 flex flex-col gap-2">
         <label htmlFor="terminal-prompt" className="sr-only">
           Ask a Gen 9 breeding question (press / to focus, Ctrl/Cmd+Enter to ask)
         </label>
-        <input
+        <textarea
+          ref={promptRef}
           id="terminal-prompt"
           data-hotkey-target="terminal"
-          type="text"
+          rows={2}
           value={prompt}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={handlePromptKeyDown}
           placeholder="Ask a Gen 9 breeding question... ( / to focus )"
           autoComplete="off"
-          className="min-h-11 min-w-0 flex-1 rounded-sm border-2 border-crt-border bg-chassis-bg px-3 font-mono text-sm text-ink-light placeholder:text-ink-muted"
+          className="min-h-11 max-h-36 w-full resize-none overflow-y-hidden rounded-sm border-2 border-crt-border bg-chassis-bg px-3 py-2 font-mono text-sm text-ink-light placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-scope-text"
         />
-        <button
-          type="submit"
-          disabled
-          aria-describedby="ask-unavailable-reason"
-          className="min-h-11 rounded-sm border-2 border-crt-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          [ ASK ]
-        </button>
-        <button
-          type="button"
-          onClick={handleClear}
-          className="min-h-11 rounded-sm border-2 border-ink-border bg-chassis-surface px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110"
-        >
-          [ CLEAR ]
-        </button>
-        <button
-          type="button"
-          onClick={handleStop}
-          disabled={!isSolving}
-          className="min-h-11 rounded-sm border-2 border-status-error bg-status-error/20 px-3 font-mono text-xs font-bold text-ink-light disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          [ STOP ]
-        </button>
-        <button
-          type="button"
-          onClick={() => setHelpOpen((open) => !open)}
-          aria-expanded={helpOpen}
-          aria-controls="terminal-help-panel"
-          aria-label="Toggle single-shot terminal help"
-          className="min-h-11 min-w-11 rounded-sm border-2 border-ink-border bg-chassis-surface px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110"
-        >
-          [ ? ]
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="submit"
+            disabled={!canAsk}
+            aria-describedby="ask-unavailable-reason"
+            className="min-h-11 rounded-sm border-2 border-crt-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            [ ASK ]
+          </button>
+          <button
+            type="button"
+            onClick={handleClear}
+            className="min-h-11 rounded-sm border-2 border-ink-border bg-chassis-surface px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110"
+          >
+            [ CLEAR ]
+          </button>
+          <button
+            type="button"
+            onClick={handleStop}
+            disabled={!isSolving}
+            className="min-h-11 rounded-sm border-2 border-status-error bg-status-error/20 px-3 font-mono text-xs font-bold text-ink-light disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            [ STOP ]
+          </button>
+          <button
+            type="button"
+            onClick={() => setHelpOpen(true)}
+            aria-haspopup="dialog"
+            aria-label="CLI help"
+            className="min-h-11 min-w-11 rounded-sm border-2 border-ink-border bg-chassis-surface px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110"
+          >
+            [ ? ]
+          </button>
+        </div>
       </form>
 
       <p id="ask-unavailable-reason" className="mt-1 font-mono text-[11px] text-ink-muted">
-        {ASK_DISABLED_REASON}
+        {canAsk ? ASK_READY_REASON : ASK_DISABLED_REASON}
       </p>
 
-      {helpOpen ? (
-        <div
-          id="terminal-help-panel"
-          role="region"
-          aria-label="Single-shot terminal help"
-          className="mt-3 rounded-sm border-2 border-deck-cyan-deep bg-chassis-bg p-3 font-mono text-xs text-ink-muted"
-        >
-          <p>/ focuses the prompt. Ctrl/Cmd+Enter asks once Brain is wired (B09a); use the Guided Breeder tab to solve now.</p>
-          <p className="mt-1">[ CLEAR ] resets the prompt and terminal output. [ STOP ] aborts the active turn. Press Escape to close this panel.</p>
+      <Modal
+        open={helpOpen}
+        titleId={HELP_TITLE_ID}
+        onClose={() => setHelpOpen(false)}
+        footer={
+          <button
+            type="button"
+            onClick={() => setHelpOpen(false)}
+            className="min-h-11 rounded-sm border-2 border-ink-border bg-chassis-bg px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110"
+          >
+            [ CLOSE ]
+          </button>
+        }
+      >
+        <h2 id={HELP_TITLE_ID} className="font-display text-base font-bold text-deck-cyan">
+          CLI Help
+        </h2>
+        <div className="mt-2 font-mono text-xs text-ink-muted">
+          <p>/ focuses the prompt. Ctrl/Cmd+Enter asks once CPU-B is online; use the Guided Breeder tab anytime.</p>
+          <p className="mt-1">[ CLEAR ] resets the prompt and terminal output. [ STOP ] aborts the active turn. Escape closes this dialog.</p>
         </div>
-      ) : null}
+      </Modal>
     </section>
   );
 }

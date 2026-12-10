@@ -4,6 +4,7 @@ import type { ActiveQueryDraft } from '@pokebreeder/core';
 import { APP_META } from '../config/app-meta';
 import { createWebEngine } from '../infra/create-web-engine';
 import { WorkerBreederEngine } from '../engine/workerBreederEngine';
+import { brainStore, resolveR2BaseUrl, useBrainStore } from '../state/brainStore';
 import { BRANDING } from '../config/branding';
 import { resolveDeviceTier } from '../infra/tiering';
 import { SessionProvider, useSession } from '../state/sessionStore';
@@ -19,6 +20,7 @@ import { GuidedTerminal } from '../components/eyes/GuidedTerminal';
 import { ResultCards } from '../components/eyes/ResultCards';
 import { DiagModal } from '../components/shell/DiagModal';
 import { FooterDisclaimer } from '../components/shell/FooterDisclaimer';
+import { HardwareBay } from '../components/shell/HardwareBay';
 import { HeaderBar } from '../components/shell/HeaderBar';
 import { TabList } from '../components/shell/TabList';
 import { SettingsStrip } from '../components/shell/SettingsStrip';
@@ -37,7 +39,9 @@ function syncDiagUrl(open: boolean): void {
 
 function GraphPanel(): ReactNode {
   const session = useSession();
+  const brain = useBrainStore();
   const turn = session.turn;
+  const paused = session.brainProfile.pauseGraphDuringInference || brain.inferring;
 
   if (!turn) {
     return (
@@ -56,7 +60,7 @@ function GraphPanel(): ReactNode {
         <GraphViewer
           scene={turn.graph}
           intent={turn.solve.intent}
-          paused={session.brainProfile.pauseGraphDuringInference}
+          paused={paused}
           activePathId={activePathId}
           onSelectPath={session.selectPath}
           onAction={session.applyAction}
@@ -99,7 +103,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
   const isMobile = useMediaQuery(MOBILE_QUERY);
   const { reducedMotion, toggleReducedMotion } = useReducedMotion();
   const [deckTab, setDeckTab] = useState<DeckTab>('graph');
-  const [mobileTab, setMobileTab] = useState<MobileTab>('terminal');
+  const [mobileTab, setMobileTab] = useState<MobileTab>('settings');
   const [diagOpen, setDiagOpen] = useState(initialDiagOpen);
 
   const tier = resolveDeviceTier(session.capabilities);
@@ -121,7 +125,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
     session.replaceDraft(preset.ir);
     void session.solve(preset.ir);
     setDeckTab('graph');
-    setMobileTab('graph');
+    setMobileTab('gui');
   }, [session]);
 
   const runScenario = useCallback(
@@ -157,7 +161,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
       session.replaceDraft(draft);
       void session.solve(draft);
       setDeckTab('graph');
-      setMobileTab('graph');
+      setMobileTab('gui');
     },
     [session]
   );
@@ -180,10 +184,10 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
       const detail = (event as CustomEvent<string>).detail;
       if (detail === 'guided') {
         setDeckTab('guided');
-        setMobileTab('guided');
+        setMobileTab('gui');
       } else if (detail === 'cypher') {
         setDeckTab('cypher');
-        setMobileTab('cypher');
+        setMobileTab('gui');
       }
     };
     window.addEventListener('eyes:open-tab', onOpenTab);
@@ -197,7 +201,8 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
       : undefined;
   const nodesVisited = turn && (turn.kind === 'solved' || turn.kind === 'empty') ? turn.graph.nodes.length : undefined;
 
-  const panelLabelledBy = (tab: DeckTab): string => (isMobile ? `mobile-tab-${tab}` : `deck-tab-${tab}`);
+  const mobilePanelClass = (tab: MobileTab): string =>
+    isMobile && mobileTab !== tab ? 'hidden' : 'min-w-0';
 
   return (
     <div className="flex min-h-dvh flex-col bg-chassis-bg text-ink-light">
@@ -206,9 +211,6 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
       </a>
 
       <HeaderBar
-        storageMode={session.capabilities.storageMode}
-        reducedMotion={reducedMotion}
-        onToggleReducedMotion={toggleReducedMotion}
         onOpenDiag={openDiag}
       />
 
@@ -226,7 +228,6 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
             active={mobileTab}
             onChange={(tab) => {
               setMobileTab(tab);
-              if (tab !== 'terminal') setDeckTab(tab);
             }}
             idPrefix="mobile"
             ariaLabel="Workbench views"
@@ -237,82 +238,105 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
 
       <main
         id="main-workbench"
-        className={
-          isMobile ? 'flex flex-1 flex-col gap-3 p-3' : 'grid flex-1 gap-3 p-3 lg:grid-cols-[minmax(360px,44%)_1fr]'
-        }
+        className="flex flex-1 flex-col gap-3 p-3 lg:flex-row lg:items-start"
       >
-        <div
-          id="panel-terminal"
-          role={isMobile ? 'tabpanel' : undefined}
-          aria-labelledby={isMobile ? 'mobile-tab-terminal' : undefined}
-          className={isMobile && mobileTab !== 'terminal' ? 'hidden' : 'flex flex-col gap-3'}
-        >
-          <TerminalShell
-            onBootEyes={bootEyes}
-            onScenario={runScenario}
-            bootMs={bootMs}
-            nodesVisited={nodesVisited}
-            contractVersion={APP_META.contractVersion}
-          />
+        {/* Masonry-style desktop columns (plain flexbox for compatibility):
+            each column flows independently, so CLI and GUI never share a row height. */}
+        <div className="contents lg:flex lg:min-w-0 lg:w-[44%] lg:shrink-0 lg:flex-col lg:gap-3">
+          <div
+            id="panel-settings"
+            role={isMobile ? 'tabpanel' : undefined}
+            aria-labelledby={isMobile ? 'mobile-tab-settings' : undefined}
+            className={`${mobilePanelClass('settings')} order-1`}
+          >
+            <SettingsStrip />
+          </div>
+
+          <div
+            id="panel-terminal"
+            role={isMobile ? 'tabpanel' : undefined}
+            aria-labelledby={isMobile ? 'mobile-tab-terminal' : undefined}
+            className={`${mobilePanelClass('terminal')} order-3`}
+          >
+            <TerminalShell onBootEyes={bootEyes} onScenario={runScenario} />
+          </div>
         </div>
 
-        <section
-          aria-label="Eyes workspace"
-          className={isMobile && mobileTab === 'terminal' ? 'hidden' : 'flex min-w-0 flex-col gap-3'}
-        >
-          <div className="cel-frame flex min-w-0 flex-col gap-2 bg-deck-cobalt p-3">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-sm font-bold tracking-[0.12em] text-ink-light">
-                OSCILLOSCOPE / EYES WORKSPACE
-              </h2>
-              <span className="font-mono text-[10px] text-ink-muted">{BRANDING.unitName}</span>
-            </div>
+        <div className="contents lg:flex lg:min-w-0 lg:flex-1 lg:flex-col lg:gap-3">
+          <div
+            id="panel-modules"
+            role={isMobile ? 'tabpanel' : undefined}
+            aria-labelledby={isMobile ? 'mobile-tab-modules' : undefined}
+            className={`${mobilePanelClass('modules')} order-2`}
+          >
+            <HardwareBay
+              onBootEyes={bootEyes}
+              bootMs={bootMs}
+              nodesVisited={nodesVisited}
+              contractVersion={APP_META.contractVersion}
+            />
+          </div>
 
-            {!isMobile ? (
+          <section
+            id="panel-gui"
+            role={isMobile ? 'tabpanel' : undefined}
+            aria-labelledby={isMobile ? 'mobile-tab-gui' : undefined}
+            aria-label={isMobile ? undefined : 'GUI workspace'}
+            className={`${mobilePanelClass('gui')} order-4 flex min-w-0 flex-col gap-3`}
+          >
+            <div className="cel-frame flex min-w-0 flex-col gap-2 bg-deck-cobalt p-3">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 className="font-display text-sm font-bold tracking-[0.12em] text-ink-light">
+                  GUI
+                </h2>
+                <span className="font-mono text-[10px] text-ink-muted">{BRANDING.unitName}</span>
+              </div>
+
               <TabList
                 tabs={DECK_TABS}
                 labels={DECK_TAB_LABELS}
                 active={deckTab}
                 onChange={setDeckTab}
                 idPrefix="deck"
-                ariaLabel="Eyes surfaces"
+                ariaLabel="GUI surfaces"
               />
-            ) : null}
 
-            <div
-              id="panel-graph"
-              role="tabpanel"
-              aria-labelledby={panelLabelledBy('graph')}
-              className={deckTab === 'graph' ? 'min-w-0' : 'hidden'}
-            >
-              <GraphPanel />
+              <div
+                id="panel-graph"
+                role="tabpanel"
+                aria-labelledby="deck-tab-graph"
+                className={deckTab === 'graph' ? 'min-w-0' : 'hidden'}
+              >
+                <GraphPanel />
+              </div>
+              <div
+                id="panel-guided"
+                role="tabpanel"
+                aria-labelledby="deck-tab-guided"
+                className={deckTab === 'guided' ? 'min-w-0' : 'hidden'}
+              >
+                <GuidedTerminal />
+              </div>
+              <div
+                id="panel-cypher"
+                role="tabpanel"
+                aria-labelledby="deck-tab-cypher"
+                className={deckTab === 'cypher' ? 'min-w-0' : 'hidden'}
+              >
+                <CypherConsole />
+              </div>
             </div>
-            <div
-              id="panel-guided"
-              role="tabpanel"
-              aria-labelledby={panelLabelledBy('guided')}
-              className={deckTab === 'guided' ? 'min-w-0' : 'hidden'}
-            >
-              <GuidedTerminal />
-            </div>
-            <div
-              id="panel-cypher"
-              role="tabpanel"
-              aria-labelledby={panelLabelledBy('cypher')}
-              className={deckTab === 'cypher' ? 'min-w-0' : 'hidden'}
-            >
-              <CypherConsole />
-            </div>
-          </div>
-
-          <div className="text-ink-light">
-            <SettingsStrip />
-          </div>
-        </section>
+          </section>
+        </div>
       </main>
 
       <FooterDisclaimer />
-      <DiagModal open={diagOpen} onClose={closeDiag} />
+      <DiagModal
+        open={diagOpen}
+        onClose={closeDiag}
+        reducedMotion={reducedMotion}
+        onToggleReducedMotion={toggleReducedMotion}
+      />
     </div>
   );
 }
@@ -320,9 +344,11 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
 export function App(): ReactNode {
   const [route] = useState(readLocationRoute);
   const engine = useMemo(() => {
-    const r2 = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_R2_PUBLIC_URL;
+    // `?r2=` (dev pilot origin) / runtime override keep the same build usable
+    // against LOCAL-TEST-LAB; production only reads VITE_R2_PUBLIC_URL.
+    const r2 = resolveR2BaseUrl();
     if (r2 && typeof Worker !== 'undefined') {
-      return new WorkerBreederEngine({ r2BaseUrl: r2 });
+      return new WorkerBreederEngine({ r2BaseUrl: r2, brain: brainStore.createLlmPort() });
     }
     return createWebEngine();
   }, []);

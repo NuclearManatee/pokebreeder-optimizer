@@ -1,5 +1,4 @@
 import { useSession } from '../../state/sessionStore';
-import { HardwareBay } from './HardwareBay';
 import { SingleShotTerminal } from './SingleShotTerminal';
 import { TraceStrip } from '../eyes/TraceStrip';
 
@@ -8,9 +7,6 @@ export type TerminalScenario = 'multi-hop' | 'mirror-herb' | 'empty' | 'abstain'
 export interface TerminalShellProps {
   onBootEyes(): void;
   onScenario(scenario: TerminalScenario): void;
-  bootMs?: number;
-  nodesVisited?: number;
-  contractVersion?: string | null;
 }
 
 const SCENARIOS: ReadonlyArray<{ id: TerminalScenario; label: string }> = [
@@ -20,8 +16,8 @@ const SCENARIOS: ReadonlyArray<{ id: TerminalScenario; label: string }> = [
   { id: 'abstain', label: 'ABSTAIN' },
 ];
 
-/** Left Deck: cold-landing hero, quick scenarios, single-shot CRT, trace and 4-slot bay. */
-export function TerminalShell({ onBootEyes, onScenario, bootMs, nodesVisited, contractVersion }: TerminalShellProps) {
+/** CLI: cold-landing hero, quick scenarios, single-shot CRT and trace. */
+export function TerminalShell({ onBootEyes, onScenario }: TerminalShellProps) {
   const session = useSession();
   const cold = session.turn === null;
 
@@ -33,7 +29,7 @@ export function TerminalShell({ onBootEyes, onScenario, bootMs, nodesVisited, co
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="left-deck-title" className="font-display text-sm font-bold tracking-[0.12em]">
-            BREEDER TERMINAL · SINGLE-SHOT
+            CLI
           </h2>
           <span className="font-mono text-[10px] font-bold">MEM-A {cold ? 'STANDBY' : 'ONLINE'}</span>
         </div>
@@ -65,13 +61,6 @@ export function TerminalShell({ onBootEyes, onScenario, bootMs, nodesVisited, co
         <SingleShotTerminal />
         <TraceStrip />
       </section>
-
-      <HardwareBay
-        onBootEyes={onBootEyes}
-        bootMs={bootMs}
-        nodesVisited={nodesVisited}
-        contractVersion={contractVersion}
-      />
     </div>
   );
 }

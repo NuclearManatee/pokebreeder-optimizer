@@ -151,7 +151,15 @@ export function MachineSettingsModal({ open, onClose }: MachineSettingsModalProp
           <label htmlFor="machine-settings-max-hops" className="font-mono text-xs font-bold text-ink-light">
             Max Hops (1–3 · Settings-only):
           </label>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              aria-label="Decrease max hops"
+              onClick={() => patch({ maxHops: Math.max(1, draft.maxHops - 1) as SessionSettings['maxHops'] })}
+              className="min-h-11 min-w-11 rounded-sm border-2 border-ink-border bg-chassis-surface font-mono text-xs font-bold text-ink-light hover:brightness-110"
+            >
+              [ - ]
+            </button>
             <input
               id="machine-settings-max-hops"
               type="range"
@@ -162,6 +170,14 @@ export function MachineSettingsModal({ open, onClose }: MachineSettingsModalProp
               onChange={(event) => patch({ maxHops: Number(event.target.value) as SessionSettings['maxHops'] })}
               className="min-h-11 flex-1"
             />
+            <button
+              type="button"
+              aria-label="Increase max hops"
+              onClick={() => patch({ maxHops: Math.min(3, draft.maxHops + 1) as SessionSettings['maxHops'] })}
+              className="min-h-11 min-w-11 rounded-sm border-2 border-ink-border bg-chassis-surface font-mono text-xs font-bold text-ink-light hover:brightness-110"
+            >
+              [ + ]
+            </button>
             <output htmlFor="machine-settings-max-hops" className="min-w-6 font-mono text-sm font-bold text-status-warn">
               {draft.maxHops}
             </output>

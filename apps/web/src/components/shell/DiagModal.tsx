@@ -11,6 +11,8 @@ const TITLE_ID = 'diag-modal-title';
 export interface DiagModalProps {
   open: boolean;
   onClose(): void;
+  reducedMotion?: boolean;
+  onToggleReducedMotion?: () => void;
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -23,10 +25,12 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 /** `?diag=1` snapshot plus a tiny deterministic state lab for QA. */
-export function DiagModal({ open, onClose }: DiagModalProps) {
+export function DiagModal({ open, onClose, reducedMotion, onToggleReducedMotion }: DiagModalProps) {
   const session = useSession();
   const caps = session.capabilities;
   const tier = resolveDeviceTier(caps);
+  const storageTooltip = caps.storageMode === 'opfs' ? BRANDING.storage.opfsTooltip : BRANDING.storage.ramTooltip;
+  const motionEnabled = reducedMotion ?? caps.reducedMotion;
 
   const baseDraft = (): ActiveQueryDraft => ({
     schemaVersion: 'ir-v1',
@@ -80,6 +84,18 @@ export function DiagModal({ open, onClose }: DiagModalProps) {
       <h2 id={TITLE_ID} className="mb-2 font-display text-base font-bold text-deck-cyan">
         {BRANDING.diag.title}
       </h2>
+      <h3 className="mt-3 mb-1 font-display text-sm font-bold text-ink-light">System information</h3>
+      <p className="mb-2 font-mono text-[11px] text-ink-muted">
+        {storageTooltip}
+      </p>
+      <button
+        type="button"
+        aria-pressed={motionEnabled}
+        onClick={onToggleReducedMotion}
+        className="mb-3 min-h-11 rounded-sm border-2 border-ink-border bg-chassis-bg px-3 font-mono text-xs font-bold text-ink-light hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-scope-text"
+      >
+        [ REDUCED MOTION: {motionEnabled ? 'ON' : 'OFF'} ]
+      </button>
       <dl>
         <Row label="Build" value={APP_META.buildLabel} />
         <Row label="Engine" value={session.engine.constructor.name} />
@@ -89,7 +105,7 @@ export function DiagModal({ open, onClose }: DiagModalProps) {
         <Row label="WebGPU" value={caps.webgpu} />
         <Row label="WASM SIMD" value={caps.wasmSimd} />
         <Row label="SAFE_GUARD" value={String(caps.safeGuard)} />
-        <Row label="Reduced motion" value={String(caps.reducedMotion)} />
+        <Row label="Reduced motion" value={String(motionEnabled)} />
         <Row label="Contract version" value={APP_META.contractVersion ?? BRANDING.diag.contractVersionUnavailable} />
         <Row label="Settings max hops" value={String(session.settings.maxHops)} />
         <Row

@@ -137,6 +137,27 @@ describe('MachineSettingsModal', () => {
     expect(saveSettings).toHaveBeenCalledWith(DEFAULT_SETTINGS_VALUE);
   });
 
+  it('steps max hops with the [ - ] / [ + ] tap targets and clamps to 1..3', async () => {
+    const user = userEvent.setup();
+    const saveSettings = vi.fn();
+    useSessionMock.mockReturnValue(makeSession({ saveSettings }));
+    render(<MachineSettingsModal open onClose={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Decrease max hops' }));
+    expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('2');
+    await user.click(screen.getByRole('button', { name: 'Increase max hops' }));
+    await user.click(screen.getByRole('button', { name: 'Increase max hops' }));
+    expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('3');
+
+    await user.click(screen.getByRole('button', { name: 'Decrease max hops' }));
+    await user.click(screen.getByRole('button', { name: 'Decrease max hops' }));
+    await user.click(screen.getByRole('button', { name: 'Decrease max hops' }));
+    expect((screen.getByRole('slider') as HTMLInputElement).value).toBe('1');
+
+    await user.click(screen.getByRole('button', { name: '[ APPLY SETTINGS ]' }));
+    expect(saveSettings).toHaveBeenCalledWith(expect.objectContaining({ maxHops: 1 }));
+  });
+
   it('shows the local-only disclosure and clears the local cache', async () => {
     const user = userEvent.setup();
     const clearAllCache = vi.fn();
@@ -165,6 +186,15 @@ describe('SettingsStrip', () => {
     expect(screen.queryByRole('button', { name: '[ RESET TO SETTINGS ]' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: '[ CONFIGURE SETTINGS ]' }));
+    expect(screen.getByRole('dialog')).not.toBeNull();
+  });
+
+  it('opens Machine Settings when a summary pill is tapped', async () => {
+    const user = userEvent.setup();
+    useSessionMock.mockReturnValue(makeSession());
+    render(<SettingsStrip />);
+
+    await user.click(screen.getByRole('button', { name: /Max Hops: 3/ }));
     expect(screen.getByRole('dialog')).not.toBeNull();
   });
 
