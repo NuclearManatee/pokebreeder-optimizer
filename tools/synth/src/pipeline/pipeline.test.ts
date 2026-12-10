@@ -400,5 +400,13 @@ describe('D4 · Synchronized Grouped Splitter, Schema Validator & Exporter', () 
     });
     expect(resolveQuotaOutcome(3999, 1800, quota, 'full', true).ok).toBe(false);
     expect(resolveQuotaOutcome(4500, 1800, quota, 'pilot', true).ok).toBe(false);
+    // Explicit partial-quota waiver: only in full mode, above the cut-line floor.
+    expect(resolveQuotaOutcome(7692, 3135, quota, 'full', false, true)).toMatchObject({
+      ok: true,
+      partialQuotaWaiver: true,
+      cutLineFreeze: false,
+    });
+    expect(resolveQuotaOutcome(3999, 1800, quota, 'full', false, true).ok).toBe(false);
+    expect(resolveQuotaOutcome(4500, 1800, quota, 'pilot', false, true).ok).toBe(false);
   });
 });

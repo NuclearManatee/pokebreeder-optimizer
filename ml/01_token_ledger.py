@@ -336,6 +336,10 @@ def run_token_ledger(
             enc = codec.encode_training_example(row["messages"], max_length=max_length)
             if enc["truncated"]:
                 truncation_count += 1
+                if truncation_count <= 5:
+                    failures.append(
+                        f"{split_name} row {row_id}: {enc['total_tokens']} tokens > max_length={max_length}"
+                    )
             if enc["assistant_tokens"] <= 0:
                 zero_label_rows += 1
             if not enc["eos_in_loss_mask"]:
@@ -344,6 +348,10 @@ def run_token_ledger(
             max_gen = TASK_A_MAX_TOKENS if task == "dsl" else TASK_B_MAX_TOKENS
             if enc["prompt_tokens"] + max_gen > max_length:
                 budget_overflow_count += 1
+                if budget_overflow_count <= 5:
+                    failures.append(
+                        f"{split_name} row {row_id}: prompt {enc['prompt_tokens']} + max_tokens {max_gen} > {max_length}"
+                    )
 
             if task == "dsl":
                 task_a_lengths.append(enc["total_tokens"])

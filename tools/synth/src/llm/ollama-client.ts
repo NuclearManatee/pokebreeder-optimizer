@@ -237,12 +237,23 @@ export class OllamaCloudClient {
           }
 
           const data = (await res.json()) as {
-            message?: { content?: string };
+            message?: { content?: string; thinking?: string };
             response?: string;
+            done_reason?: string;
+            eval_count?: number;
+            prompt_eval_count?: number;
           };
-          const content = data.message?.content ?? data.response;
+          // `||` (not `??`): an empty message.content must still fall back to response.
+          const content = data.message?.content || data.response;
           if (typeof content !== 'string' || content.trim().length === 0) {
-            throw new Error('Ollama response returned empty message content.');
+            const diag = [
+              `model=${request.model}`,
+              `done_reason=${data.done_reason ?? 'unknown'}`,
+              `eval_count=${data.eval_count ?? '?'}`,
+              `prompt_eval_count=${data.prompt_eval_count ?? '?'}`,
+              `thinking=${data.message?.thinking ? 'present' : 'absent'}`,
+            ].join(' ');
+            throw new Error(`Ollama response returned empty message content (${diag}).`);
           }
           return content.trim();
         } finally {
@@ -263,8 +274,8 @@ export class OllamaCloudClient {
         const jitter = Math.floor(Math.random() * Math.max(400, baseDelay * 0.5));
         const cooldownWait = Math.max(0, this.cooldownUntilMs - Date.now());
         this.onLog?.(
-          `[ollama] retry ${attempt + 1}/${this.maxRetries} in ${Math.round((baseDelay + jitter + cooldownWait) / 1000)}s: ${
-            err instanceof Error ? err.message.slice(0, 120) : String(err)
+          `[ollama] ${request.model} retry ${attempt + 1}/${this.maxRetries} in ${Math.round((baseDelay + jitter + cooldownWait) / 1000)}s: ${
+            err instanceof Error ? err.message.slice(0, 160) : String(err)
           }`
         );
         await sleep(Math.max(baseDelay + jitter, cooldownWait));

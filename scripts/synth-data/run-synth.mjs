@@ -18,6 +18,8 @@ export function parseSynthLauncherArgs(argv) {
   let verifyOnly = false;
   let smokeApi = false;
   let acceptCutLine = false;
+  let acceptPartialQuota = false;
+  let exportOnly = false;
   let concurrency;
   let help = false;
 
@@ -63,6 +65,10 @@ export function parseSynthLauncherArgs(argv) {
       smokeApi = true;
     } else if (arg === '--accept-cut-line') {
       acceptCutLine = true;
+    } else if (arg === '--accept-partial-quota') {
+      acceptPartialQuota = true;
+    } else if (arg === '--export-only') {
+      exportOnly = true;
     } else if (arg === '--resume') {
       // Underlying pipeline automatically resumes from checkpoint.jsonl
     } else {
@@ -80,6 +86,8 @@ export function parseSynthLauncherArgs(argv) {
     verifyOnly,
     smokeApi,
     acceptCutLine,
+    acceptPartialQuota,
+    exportOnly,
     concurrency,
     help,
   };
@@ -92,6 +100,8 @@ export function buildSynthCliArgs(parsed) {
   if (parsed.verifyOnly) args.push('--verify-only');
   if (parsed.smokeApi) args.push('--smoke-api');
   if (parsed.acceptCutLine) args.push('--accept-cut-line');
+  if (parsed.acceptPartialQuota) args.push('--accept-partial-quota');
+  if (parsed.exportOnly) args.push('--export-only');
   if (parsed.concurrency !== undefined) args.push('--concurrency', String(parsed.concurrency));
   return args;
 }
@@ -109,6 +119,8 @@ Options:
   --allow-peak          Bypass UTC off-peak wait (for small/test probes only)
   --smoke-api           Run minimal connectivity probe against deepseek-v4.1-flash, gpt-oss:120b, gemma4
   --accept-cut-line     Allow the documented 4,000-5,000 A + 1,600-2,000 B volume cut-line freeze
+  --accept-partial-quota  Explicit human waiver for a partial-but-substantial volume (documented)
+  --export-only         Replay checkpoint and export without any API calls
   --concurrency <1..3>  Parallel teacher calls (capped at 3 by domain spec)
   --resume              Resume from existing checkpoint.jsonl (automatic by default)
   -h, --help            Show this help message

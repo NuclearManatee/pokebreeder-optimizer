@@ -22,6 +22,7 @@ export interface ExportOptions {
   rows: DatasetRow[];
   telemetryReport: Record<string, unknown>;
   allowDocumentedCutLine?: boolean;
+  allowPartialQuotaWaiver?: boolean;
 }
 
 export interface ValidationAuditResult {
@@ -38,6 +39,7 @@ export interface ValidationAuditResult {
     teacherCounts: Record<string, number>;
     goldenPairHoldoutRatio: number | null;
     cutLineFreeze?: boolean;
+    partialQuotaWaiver?: boolean;
   };
 }
 
@@ -114,6 +116,8 @@ export function validateDatasetSplits(
     requireTest?: boolean;
     /** Accept the documented hackathon volume cut-line (GRAPH.md §3.2) when flagged. */
     allowDocumentedCutLine?: boolean;
+    /** Accept an explicit human-authorized partial-quota waiver (documented in the summary). */
+    allowPartialQuotaWaiver?: boolean;
   } = {}
 ): ValidationAuditResult {
   const errors: string[] = [];
@@ -248,6 +252,7 @@ export function validateDatasetSplits(
   }
 
   let cutLineFreeze = false;
+  let partialQuotaWaiver = false;
   if (options.checkFullQuotas) {
     const exactQuota = taskARows === 8000 && taskBRows === 3200;
     const withinCutLine =
@@ -255,6 +260,12 @@ export function validateDatasetSplits(
     if (!exactQuota) {
       if (withinCutLine && options.allowDocumentedCutLine) {
         cutLineFreeze = true;
+      } else if (
+        options.allowPartialQuotaWaiver &&
+        taskARows >= 4000 &&
+        taskBRows >= 1600
+      ) {
+        partialQuotaWaiver = true;
       } else {
         errors.push(
           `Full quota mismatch: expected 8,000 Task A + 3,200 Task B, got ${taskARows} + ${taskBRows}.`
@@ -358,6 +369,7 @@ export function validateDatasetSplits(
       teacherCounts,
       goldenPairHoldoutRatio,
       cutLineFreeze,
+      partialQuotaWaiver,
     },
   };
 }
@@ -377,6 +389,7 @@ export function exportDatasetArtifacts(options: ExportOptions): {
     requireGoldenEval: options.mode === 'full',
     checkFullQuotas: options.mode === 'full',
     allowDocumentedCutLine: options.allowDocumentedCutLine,
+    allowPartialQuotaWaiver: options.allowPartialQuotaWaiver,
     test,
     requireTest: true,
   });
@@ -450,20 +463,26 @@ export function verifyExistingDatasetDir(
   );
 
   let allowDocumentedCutLine = false;
+  let allowPartialQuotaWaiver = false;
   const reportPath = join(datasetDir, 'synth-summary.json');
   if (existsSync(reportPath)) {
     try {
-      allowDocumentedCutLine =
-        (JSON.parse(readFileSync(reportPath, 'utf8')) as { cut_line_freeze?: boolean })
-          .cut_line_freeze === true;
+      const summary = JSON.parse(readFileSync(reportPath, 'utf8')) as {
+        cut_line_freeze?: boolean;
+        partial_quota_waiver?: boolean;
+      };
+      allowDocumentedCutLine = summary.cut_line_freeze === true;
+      allowPartialQuotaWaiver = summary.partial_quota_waiver === true;
     } catch {
       allowDocumentedCutLine = false;
+      allowPartialQuotaWaiver = false;
     }
   }
 
   return validateDatasetSplits(train, val, imatrixLines, contracts, {
     ...options,
     allowDocumentedCutLine,
+    allowPartialQuotaWaiver,
     test,
     requireTest: true,
   });

@@ -84,7 +84,9 @@ async function runHostileJudgePrompt(
       ],
       temperature: 0,
       format: JUDGE_OUTPUT_SCHEMA,
-      maxTokens: 256,
+      // 256 was too tight: a verbose verdict got truncated mid-JSON, which was
+      // then retried and finally recorded as a bogus FORMAT_OR_LENGTH FAIL.
+      maxTokens: 512,
     });
     try {
       return parseAndValidateJudgeResponse(raw);

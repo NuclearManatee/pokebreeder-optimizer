@@ -224,4 +224,20 @@ export class QueryDeduplicator {
     this.entries.push({ category, grams4, ...(grams3 ? { grams3 } : {}) });
     return { ok: true };
   }
+
+  /**
+   * Records an already-validated query (e.g. a checkpoint prior on resume)
+   * without re-running near-duplicate rejection, so a resume cannot silently
+   * drop rows that a previous run already accepted.
+   */
+  seed(category: SynthCategory, userQuery: string): void {
+    const norm = normalizeQueryKey(userQuery);
+    if (!norm) return;
+    this.exactSeen.add(norm);
+    this.entries.push({
+      category,
+      grams4: buildNgrams(norm, 4),
+      ...(category === 'out_of_scope_abstain' ? { grams3: buildNgrams(norm, 3) } : {}),
+    });
+  }
 }

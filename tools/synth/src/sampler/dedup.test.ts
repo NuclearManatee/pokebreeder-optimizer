@@ -31,4 +31,11 @@ describe('QueryDeduplicator · cross-category and golden-eval thresholds', () =>
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.reason).toBe('golden_eval_near_overlap');
   });
+
+  it('seed() re-admits an already-validated query without rejection', () => {
+    const d = new QueryDeduplicator();
+    d.seed('direct', 'How do I breed Dragon Dance onto Squirtle?');
+    expect(d.checkAndAdd('direct', 'How do I breed Dragon Dance onto Squirtle?').ok).toBe(false);
+    expect(d.checkAndAdd('direct', 'How do I breed Belly Drum onto Charmander?').ok).toBe(true);
+  });
 });

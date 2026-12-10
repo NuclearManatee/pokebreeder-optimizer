@@ -513,4 +513,39 @@ describe('D3 · Three-Stage APIGen Verification', () => {
       judgeTaskAWithGemma4(mockClient, seed, 'What EV spread should my Garchomp run?')
     ).rejects.toThrow(/402/);
   });
+
+  it('falls back to data.response when message.content is empty, and reports empty-response diagnostics', async () => {
+    const offpeakNow = () => new Date('2026-12-08T10:00:00Z');
+    const fallbackClient = new OllamaCloudClient({
+      apiKey: 'test-key-1234',
+      now: offpeakNow,
+      fetchImpl: async () =>
+        new Response(JSON.stringify({ message: { content: '' }, response: 'OK' }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+    });
+    await expect(
+      fallbackClient.chat({ model: 'gemma4', messages: [{ role: 'user', content: 'x' }] })
+    ).resolves.toBe('OK');
+
+    const emptyClient = new OllamaCloudClient({
+      apiKey: 'test-key-1234',
+      now: offpeakNow,
+      maxRetries: 0,
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            message: { content: '', thinking: 'hidden reasoning' },
+            done_reason: 'length',
+            eval_count: 256,
+            prompt_eval_count: 42,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        ),
+    });
+    await expect(
+      emptyClient.chat({ model: 'gemma4', messages: [{ role: 'user', content: 'x' }] })
+    ).rejects.toThrow(/done_reason=length.*eval_count=256.*thinking=present/);
+  });
 });

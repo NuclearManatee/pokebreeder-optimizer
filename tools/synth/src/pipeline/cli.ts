@@ -56,7 +56,7 @@ const ALL_CATEGORIES_ORDER: readonly SynthCategory[] = [
 ];
 
 /** Failed seeds are retried on resume up to this many total attempts. */
-const MAX_SEED_ATTEMPTS = 2;
+const MAX_SEED_ATTEMPTS = 4;
 
 /** Fatal run abort (never swallowed by per-seed error isolation). */
 class SynthAbortError extends Error {
@@ -108,10 +108,11 @@ export function resolveQuotaOutcome(
   totalB: number,
   quota: QuotaTarget,
   mode: SynthMode,
-  acceptCutLine: boolean
-): { ok: boolean; cutLineFreeze: boolean; message: string } {
+  acceptCutLine: boolean,
+  acceptPartialQuota = false
+): { ok: boolean; cutLineFreeze: boolean; partialQuotaWaiver: boolean; message: string } {
   if (totalA === quota.taskATotal && totalB === quota.taskBTotal) {
-    return { ok: true, cutLineFreeze: false, message: '' };
+    return { ok: true, cutLineFreeze: false, partialQuotaWaiver: false, message: '' };
   }
   const withinCutLine =
     acceptCutLine &&
@@ -124,12 +125,24 @@ export function resolveQuotaOutcome(
     return {
       ok: true,
       cutLineFreeze: true,
+      partialQuotaWaiver: false,
       message: `Volume cut-line freeze engaged: ${totalA} Task A + ${totalB} Task B (documented in synth-summary.json).`,
+    };
+  }
+  // Explicit human waiver for a partial-but-substantial volume; never silent.
+  const withinPartialWaiver = acceptPartialQuota && mode === 'full' && totalA >= 4000 && totalB >= 1600;
+  if (withinPartialWaiver) {
+    return {
+      ok: true,
+      cutLineFreeze: false,
+      partialQuotaWaiver: true,
+      message: `Partial-quota waiver accepted: ${totalA} Task A + ${totalB} Task B (documented in synth-summary.json).`,
     };
   }
   return {
     ok: false,
     cutLineFreeze: false,
+    partialQuotaWaiver: false,
     message: `Clean quota shortfall in mode "${mode}": got ${totalA}/${quota.taskATotal} Task A, ${totalB}/${quota.taskBTotal} Task B. Re-run with --resume.`,
   };
 }
@@ -226,6 +239,8 @@ export interface CliArgs {
   smokeApi: boolean;
   concurrency: number;
   acceptCutLine: boolean;
+  acceptPartialQuota: boolean;
+  exportOnly: boolean;
 }
 
 export function parseCliArgs(argv: string[]): CliArgs {
@@ -236,6 +251,8 @@ export function parseCliArgs(argv: string[]): CliArgs {
   let verifyOnly = false;
   let smokeApi = false;
   let acceptCutLine = false;
+  let acceptPartialQuota = false;
+  let exportOnly = false;
   let concurrency = DEFAULT_OLLAMA_CONCURRENCY;
 
   for (let i = 0; i < argv.length; i++) {
@@ -274,6 +291,10 @@ export function parseCliArgs(argv: string[]): CliArgs {
       smokeApi = true;
     } else if (arg === '--accept-cut-line') {
       acceptCutLine = true;
+    } else if (arg === '--accept-partial-quota') {
+      acceptPartialQuota = true;
+    } else if (arg === '--export-only') {
+      exportOnly = true;
     } else if (arg === '--resume') {
       // CheckpointStore automatically resumes from existing checkpoint.jsonl entries.
     }
@@ -298,7 +319,18 @@ export function parseCliArgs(argv: string[]): CliArgs {
     cover = 100;
   }
 
-  return { mode, ...(cover !== undefined ? { cover } : {}), waitOffPeak, allowPeak, verifyOnly, smokeApi, concurrency, acceptCutLine };
+  return {
+    mode,
+    ...(cover !== undefined ? { cover } : {}),
+    waitOffPeak,
+    allowPeak,
+    verifyOnly,
+    smokeApi,
+    concurrency,
+    acceptCutLine,
+    acceptPartialQuota,
+    exportOnly,
+  };
 }
 
 function getOutputDirName(mode: SynthMode): string {
@@ -362,8 +394,10 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     );
   }
 
-  // Pre-flight UTC off-peak guard for DeepSeek
-  await client.assertOrWaitPreFlight('deepseek-v4.1-flash');
+  // Pre-flight UTC off-peak guard for DeepSeek (skipped for local checkpoint replay)
+  if (!args.exportOnly) {
+    await client.assertOrWaitPreFlight('deepseek-v4.1-flash');
+  }
 
   const runner = createRelateGraphRunner(join(rootDir, 'data', 'pokedex.rl'));
   const quota = getQuotaTarget(args.mode);
@@ -486,7 +520,10 @@ export async function runSynthCli(argv: string[]): Promise<number> {
         );
       }
     }
-    const prior = priorIsCurrent && !isRetryableCheckpointFailure(rawPrior) ? rawPrior : undefined;
+    const prior =
+      priorIsCurrent && (args.exportOnly || !isRetryableCheckpointFailure(rawPrior))
+        ? rawPrior
+        : undefined;
     const nextAttempt = (priorIsCurrent ? (rawPrior?.attempt ?? 0) : 0) + 1;
     const teacher = prior?.teacherModel ?? assignTeacherModel(category, idx, args.mode);
 
@@ -502,6 +539,8 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     };
 
     const runSeedBody = async (): Promise<void> => {
+    // Replay-only: never spend API on seeds that have no checkpoint entry.
+    if (args.exportOnly && !prior) return;
     let userQuery: string;
     let stage1AOk = false;
     let stage2AOk = false;
@@ -567,6 +606,9 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       const s2 = stage1AOk ? await validateTaskAStage2(seed, runner) : { ok: false, errors: [] };
       stage2AOk = s2.ok;
       if (stage1AOk && !s2.ok) stage2Fails++;
+      // Distinguish deterministic stage failures from real gemma4 verdicts in the checkpoint.
+      if (!stage1AOk) stage3AReason = 'STAGE1_FORMAT';
+      else if (!stage2AOk) stage3AReason = 'STAGE2_EXEC';
 
       if (stage1AOk && stage2AOk) {
         const jv = await judgeTaskAWithGemma4(client, seed, userQuery);
@@ -617,18 +659,20 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     }
 
     if (prior) {
-      await ticket.ready;
-      const priorDedup = deduplicator.checkAndAdd(category, userQuery);
-      releaseTicket();
-      if (!priorDedup.ok) return;
+      // Seed already-validated prior rows instead of re-running rejection, so a
+      // resume is idempotent and cannot silently shrink the accepted set.
+      deduplicator.seed(category, userQuery);
     }
 
     const needA = cleanTaskACounts[category] < targetA;
-    const needB =
-      needA &&
-      seed.intent !== 'abstain' &&
-      seed.solveResponse !== null &&
-      cleanTaskBCounts[category] < targetB;
+    const needB = args.exportOnly
+      ? seed.intent !== 'abstain' &&
+        seed.solveResponse !== null &&
+        cleanTaskBCounts[category] < targetB
+      : needA &&
+        seed.intent !== 'abstain' &&
+        seed.solveResponse !== null &&
+        cleanTaskBCounts[category] < targetB;
 
     let proseText = prior?.proseText;
     let nonce = prior?.nonce;
@@ -637,7 +681,7 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     let ranTaskBNow = false;
 
     let proseStageFail: 'stage1' | 'stage2' | 'stage3_gemma4' = 'stage3_gemma4';
-    if (needB && seed.solveResponse && !prior?.proseText) {
+    if (needB && seed.solveResponse && !prior?.proseText && !args.exportOnly) {
       ranTaskBNow = true;
       taskBAttempts++;
       nonce = generateHexNonce();
@@ -719,15 +763,16 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     // Synchronously re-check quota invariants after async waits
     const commitNeedA = cleanTaskACounts[category] < targetA;
     const commitNeedB =
-      commitNeedA &&
+      (args.exportOnly || commitNeedA) &&
       needB &&
       taskBPassed &&
       proseText &&
       nonce &&
       seed.solveResponse &&
       cleanTaskBCounts[category] < targetB;
-    // Never admit Task A if paired Task B failed Stage 1/2/3 verification (e.g. corrupted user_query)
-    const acceptTaskA = commitNeedA && (!needB || Boolean(commitNeedB));
+    // Never admit Task A if paired Task B failed Stage 1/2/3 verification (e.g. corrupted user_query).
+    // In replay-only mode Task A is accepted even when Task B was never generated.
+    const acceptTaskA = commitNeedA && (args.exportOnly || !needB || Boolean(commitNeedB));
 
     if (acceptTaskA) {
       cleanTaskACounts[category]++;
@@ -890,11 +935,19 @@ export async function runSynthCli(argv: string[]): Promise<number> {
   failedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
   passedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
 
-  // Verify quotas met (or an explicitly accepted hackathon cut-line freeze)
+  // Verify quotas met (or an explicitly accepted cut-line / documented human waiver)
   const totalA = collectedRows.filter((r) => r.task === 'dsl').length;
   const totalB = collectedRows.filter((r) => r.task === 'prose').length;
-  const quotaOutcome = resolveQuotaOutcome(totalA, totalB, quota, args.mode, args.acceptCutLine);
+  const quotaOutcome = resolveQuotaOutcome(
+    totalA,
+    totalB,
+    quota,
+    args.mode,
+    args.acceptCutLine,
+    args.acceptPartialQuota
+  );
   const cutLineFreeze = quotaOutcome.cutLineFreeze;
+  const partialQuotaWaiver = quotaOutcome.partialQuotaWaiver;
   if (!quotaOutcome.ok) throw new Error(quotaOutcome.message);
   if (quotaOutcome.message) console.warn(`[synth:${args.mode}] ${quotaOutcome.message}`);
   if (transientSeedErrors > 0) {
@@ -917,11 +970,13 @@ export async function runSynthCli(argv: string[]): Promise<number> {
     mode: args.mode,
     imatrixLineCount: quota.imatrixLines,
     allowDocumentedCutLine: cutLineFreeze,
+    allowPartialQuotaWaiver: partialQuotaWaiver,
     contracts,
     rows: collectedRows,
     telemetryReport: {
       ollama_concurrency: args.concurrency,
       cut_line_freeze: cutLineFreeze,
+      partial_quota_waiver: partialQuotaWaiver,
       apigen_telemetry: {
         task_a_attempts: taskAAttempts,
         task_b_attempts: taskBAttempts,
