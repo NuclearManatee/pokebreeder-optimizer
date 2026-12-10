@@ -16,7 +16,7 @@ const REPO_ROOT = join(INFRA_DIR, '../../../..');
 const BANNED_SPECIFIERS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /^@pokebreeder\/relate-node$/, reason: 'Node RelateDB is forbidden in the browser platform' },
   { pattern: /^@relate\/relate$/, reason: 'Node RelateDB is forbidden in the browser platform' },
-  { pattern: /^@wllama\/wllama$/, reason: 'wllama belongs to B07a2 / B09a' },
+  { pattern: /^@wllama\/wllama$/, reason: 'wllama belongs to B09a (allowed only in wllama.worker.ts)' },
   { pattern: /generated\/catalog/, reason: 'Pokémon domain catalog is not platform code' },
   { pattern: /(^|\/)(solver|dsl|compiler)\//, reason: 'Pokémon domain logic is not platform code' },
   { pattern: /(^|\/)(vendor|artifacts|ml)\//, reason: 'vendor/artifacts/ml must never enter the web bundle' },
@@ -65,9 +65,11 @@ describe('apps/web/src/infra boundary', () => {
   it('imports no Pokémon domain, Node RelateDB, wllama or excluded workspace', () => {
     const violations: string[] = [];
     for (const file of files) {
+      const isWllamaWorker = file.endsWith('wllama.worker.ts');
       const source = readFileSync(file, 'utf8');
       for (const { specifier } of importSpecifiers(source)) {
         for (const banned of BANNED_SPECIFIERS) {
+          if (isWllamaWorker && specifier === '@wllama/wllama') continue;
           if (banned.pattern.test(specifier)) {
             violations.push(`${relative(REPO_ROOT, file)} -> ${specifier} (${banned.reason})`);
           }

@@ -45,6 +45,31 @@ export interface EyesPreflightResult {
   warnings: string[];
 }
 
+/** Brain runtime profile (domain-infra-wasm-r2 §2.3). Canonical home; re-exported elsewhere. */
+export interface BrainExecutionProfile {
+  tier: DeviceTier;
+  canRunLocally: boolean;
+  requiresUserOptIn: boolean;
+  optInReasons: string[];
+  r2Reachable: boolean;
+  supportsRangeResume: boolean;
+  cacheState: 'ready' | 'partial' | 'none';
+  resumeOffsetBytes: number;
+  hasEnoughQuota: boolean;
+  modelVariant: 'q4_k_m' | 'q3_k_m';
+  backend: 'webgpu' | 'wasm-simd' | 'wasm-compat';
+  webgpuStatus: 'hardware' | 'software-rejected' | 'unavailable' | 'blacklisted';
+  wllamaConfig: {
+    n_ctx: number;
+    n_batch: number;
+    n_threads: number;
+    kvCacheType: 'f16' | 'q8_0';
+    disablePromptCache: true;
+    enableThinking: false;
+  };
+  pauseGraphDuringInference: boolean;
+}
+
 export type PreflightWarning =
   | 'INCOGNITO_EPHEMERAL_MODE'
   | 'MULTI_TAB_DETECTED'

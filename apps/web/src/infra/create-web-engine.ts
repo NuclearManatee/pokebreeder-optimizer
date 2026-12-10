@@ -1,38 +1,11 @@
 import { MockBreederEngine } from '@pokebreeder/core';
 import type { BreederEnginePort, CatalogItem, CatalogKind, ProgressEvent, TerminalFieldDescriptor, TerminalPreset } from '@pokebreeder/core';
 import { probeBootCapabilities, type BootCapabilities } from './boot-capabilities';
-
+import type { BrainExecutionProfile as _BrainExecutionProfile } from './types';
 /** App cache keys only; never settings, reduced-motion, or OPFS artifacts. */
 const CACHE_KEY_PREFIX = 'pokebreeder_cache_';
 
-/**
- * Mirrors domain-infra-wasm-r2 §2.3. Defined here because the shared L0
- * `infra/types.ts` has not published this name yet; structurally identical,
- * so it stays assignable when that export lands.
- */
-export interface BrainExecutionProfile {
-  tier: 'FULL' | 'CONSERVATIVE' | 'SAFE_GUARD';
-  canRunLocally: boolean;
-  requiresUserOptIn: boolean;
-  optInReasons: string[];
-  r2Reachable: boolean;
-  supportsRangeResume: boolean;
-  cacheState: 'ready' | 'partial' | 'none';
-  resumeOffsetBytes: number;
-  hasEnoughQuota: boolean;
-  modelVariant: 'q4_k_m' | 'q3_k_m';
-  backend: 'webgpu' | 'wasm-simd' | 'wasm-compat';
-  webgpuStatus: 'hardware' | 'software-rejected' | 'unavailable' | 'blacklisted';
-  wllamaConfig: {
-    n_ctx: number;
-    n_batch: number;
-    n_threads: number;
-    kvCacheType: 'f16' | 'q8_0';
-    disablePromptCache: true;
-    enableThinking: false;
-  };
-  pauseGraphDuringInference: boolean;
-}
+export type BrainExecutionProfile = _BrainExecutionProfile;
 
 export interface CreateWebEngineOptions {
   safeGuard?: boolean;

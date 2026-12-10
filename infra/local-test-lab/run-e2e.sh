@@ -173,6 +173,7 @@ EOF
 
 if [ -f /workspace/apps/web/src/infra/workers/wllama.worker.ts ] && [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
   echo "[run-e2e] DiagHarness + Brain worker detected — running full Playwright chaos suite..."
+  export LAB_APP_URL="${LAB_APP_URL:-https://app.test}"
   exec node /workspace/node_modules/@playwright/test/cli.js test tests/e2e/infra-chaos.spec.ts
 elif [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
   # The lab serves the app through Caddy: never let Playwright start a local Vite webServer.

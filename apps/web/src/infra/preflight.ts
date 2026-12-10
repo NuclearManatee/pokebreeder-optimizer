@@ -1,5 +1,8 @@
-import { clampHardwareConcurrency } from './tiering';
-import type { BootCapabilities, EyesPreflightResult } from './types';
+import { clampHardwareConcurrency, resolveDeviceTier, resolveThreadCount } from './tiering';
+import type { BootCapabilities, BrainExecutionProfile, EyesPreflightResult } from './types';
+import { headAsset } from './r2Client';
+import { isGpuBlacklisted, probeWebGpu, type WebGpuStatus } from './webgpuGuard';
+import type { WebGpuProbeDeps } from './webgpuGuard';
 import {
   acquireStorageLock,
   estimateStorage,
@@ -171,4 +174,204 @@ export async function preflightEyes(
     usageBytes,
     warnings,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Stage 3: Brain preflight
+// ---------------------------------------------------------------------------
+
+export interface BrainModelMeta {
+  url?: string;
+  filename?: string;
+  sizeBytes?: number;
+  sha256?: string;
+  quant?: 'Q4_K_M' | 'Q4_K_S' | 'Q3_K_M';
+  recommendedMinRamMb?: number;
+  targetTier?: string;
+}
+
+export interface BrainPreflightDeps {
+  caps?: BootCapabilities;
+  head?: typeof headAsset;
+  estimate?: typeof estimateStorage;
+  r2BaseUrl?: string;
+  modelMeta?: BrainModelMeta;
+  webgpu?: WebGpuProbeDeps['gpu'];
+  webgpuStatus?: WebGpuStatus;
+  localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null | undefined;
+  sessionStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null | undefined;
+  readCacheState?: (root: unknown, filename: string) => Promise<{ ready: boolean; partBytes: number }>;
+  root?: unknown;
+  r2Reachable?: boolean;
+  supportsRangeResume?: boolean;
+  cacheState?: 'ready' | 'partial' | 'none';
+  resumeOffsetBytes?: number;
+  hasEnoughQuota?: boolean;
+  fetchImpl?: typeof fetch;
+}
+
+export async function preflightBrain(
+  a?: BootCapabilities | BrainModelMeta | BrainPreflightDeps | null,
+  b?: BrainModelMeta | BrainPreflightDeps | null,
+  c?: BrainPreflightDeps | null,
+): Promise<BrainExecutionProfile> {
+  const isCaps = (x: unknown): x is BootCapabilities =>
+    !!x && typeof x === 'object' && 'crossOriginIsolated' in (x as object) && 'deviceMemoryGB' in (x as object);
+  const isMeta = (x: unknown): x is BrainModelMeta =>
+    !!x && typeof x === 'object' && ('sizeBytes' in (x as object) || 'url' in (x as object) || 'filename' in (x as object) || 'sha256' in (x as object) || 'quant' in (x as object));
+  const isDeps = (x: unknown): x is BrainPreflightDeps =>
+    !!x && typeof x === 'object' && ('r2BaseUrl' in (x as object) || 'head' in (x as object) || 'estimate' in (x as object) || 'readCacheState' in (x as object) || 'caps' in (x as object) || 'modelMeta' in (x as object) || 'webgpuStatus' in (x as object));
+
+  let caps: BootCapabilities | undefined;
+  let modelMeta: BrainModelMeta | undefined;
+  let deps: BrainPreflightDeps = {};
+
+  for (const arg of [a, b, c]) {
+    if (arg == null) continue;
+    if (isCaps(arg)) {
+      caps = arg;
+    } else if (isMeta(arg) && !isDeps(arg)) {
+      modelMeta = arg;
+    } else {
+      deps = { ...deps, ...(arg as BrainPreflightDeps) };
+    }
+  }
+
+  if (!caps && deps.caps) caps = deps.caps;
+  if (!modelMeta && deps.modelMeta) modelMeta = deps.modelMeta;
+  if (!caps) caps = await probeBootCapabilities(readBrowserEnvironment());
+  modelMeta = modelMeta ?? {};
+
+  const tier = resolveDeviceTier(caps);
+
+  // WebGPU status
+  let webgpuStatus: WebGpuStatus;
+  const storage = deps.localStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  if (deps.webgpuStatus) {
+    webgpuStatus = deps.webgpuStatus;
+  } else if (isGpuBlacklisted(storage)) {
+    webgpuStatus = 'blacklisted';
+  } else {
+    const probe = await probeWebGpu({ gpu: deps.webgpu, localStorage: storage });
+    webgpuStatus = probe.status;
+  }
+  const backend: BrainExecutionProfile['backend'] =
+    webgpuStatus === 'hardware' ? 'webgpu' : caps.hasWasmSimd ? 'wasm-simd' : 'wasm-compat';
+
+  // Opt-in reasons
+  const optInReasons: string[] = [];
+  if (caps.isIOS) optInReasons.push('ios');
+  if (caps.isInAppWebView) optInReasons.push('in-app-webview');
+  if (caps.previousBrainCrash) optInReasons.push('previous-crash');
+  if (caps.isAndroid && (caps.deviceMemoryGB == null || caps.deviceMemoryGB <= 4)) optInReasons.push('android-low-memory');
+  if (caps.connectionHint?.saveData) optInReasons.push('save-data');
+  const requiresUserOptIn =
+    caps.isIOS ||
+    caps.isInAppWebView ||
+    caps.previousBrainCrash ||
+    (caps.isAndroid && (caps.deviceMemoryGB == null || (caps.deviceMemoryGB ?? 0) <= 4)) ||
+    (caps.connectionHint?.saveData ?? false);
+
+  // R2 reachability
+  let r2Reachable = deps.r2Reachable;
+  let supportsRangeResume = deps.supportsRangeResume;
+  const baseUrl = deps.r2BaseUrl;
+  if (r2Reachable === undefined || supportsRangeResume === undefined) {
+    if (baseUrl) {
+      try {
+        const head = await (deps.head ?? headAsset)(`${baseUrl.replace(/\/+$/, '')}/manifest.json`, {
+          fetchImpl: deps.fetchImpl,
+          timeoutMs: 5000,
+        } as Parameters<typeof headAsset>[1]);
+        if (r2Reachable === undefined) r2Reachable = true;
+        if (supportsRangeResume === undefined) supportsRangeResume = head.acceptRangesBytes;
+      } catch {
+        if (r2Reachable === undefined) r2Reachable = false;
+        if (supportsRangeResume === undefined) supportsRangeResume = false;
+      }
+    } else {
+      if (r2Reachable === undefined) r2Reachable = false;
+      if (supportsRangeResume === undefined) supportsRangeResume = false;
+    }
+  }
+
+  // Cache state
+  let cacheState = deps.cacheState;
+  let resumeOffsetBytes = deps.resumeOffsetBytes;
+  const filename = modelMeta.filename;
+  if (cacheState === undefined || resumeOffsetBytes === undefined) {
+    if (deps.readCacheState && deps.root && filename) {
+      try {
+        const st = await deps.readCacheState(deps.root, filename);
+        cacheState = st.ready ? 'ready' : st.partBytes > 0 ? 'partial' : 'none';
+        resumeOffsetBytes = st.ready ? 0 : st.partBytes;
+      } catch {
+        cacheState = cacheState ?? 'none';
+        resumeOffsetBytes = resumeOffsetBytes ?? 0;
+      }
+    } else {
+      cacheState = cacheState ?? 'none';
+      resumeOffsetBytes = resumeOffsetBytes ?? 0;
+    }
+  }
+
+  // Quota
+  let hasEnoughQuota = deps.hasEnoughQuota;
+  if (hasEnoughQuota === undefined) {
+    const required = modelMeta.sizeBytes ?? 0;
+    const est = await (deps.estimate ?? estimateStorage)(deps as Parameters<typeof estimateStorage>[0]);
+    const quota = est.quotaBytes;
+    const usage = est.usageBytes;
+    if (quota == null || usage == null) {
+      hasEnoughQuota = true;
+    } else {
+      hasEnoughQuota = quota - usage >= required * 1.3;
+    }
+  }
+
+  const nThreads = resolveThreadCount(caps, tier);
+  let n_ctx: number;
+  let n_batch: number;
+  let kvCacheType: 'f16' | 'q8_0';
+  if (tier === 'FULL') {
+    n_ctx = 2048;
+    n_batch = 512;
+    kvCacheType = 'f16';
+  } else if (tier === 'CONSERVATIVE') {
+    n_ctx = 1024;
+    n_batch = 128;
+    kvCacheType = 'q8_0';
+  } else {
+    n_ctx = 768;
+    n_batch = 128;
+    kvCacheType = 'q8_0';
+  }
+
+  const modelVariant: BrainExecutionProfile['modelVariant'] =
+    modelMeta.quant === 'Q3_K_M' ? 'q3_k_m' : 'q4_k_m';
+
+  const profile: BrainExecutionProfile = {
+    tier,
+    canRunLocally: hasEnoughQuota ?? true,
+    requiresUserOptIn,
+    optInReasons,
+    r2Reachable: r2Reachable ?? false,
+    supportsRangeResume: supportsRangeResume ?? false,
+    cacheState: cacheState ?? 'none',
+    resumeOffsetBytes: resumeOffsetBytes ?? 0,
+    hasEnoughQuota: hasEnoughQuota ?? true,
+    modelVariant,
+    backend,
+    webgpuStatus,
+    wllamaConfig: {
+      n_ctx,
+      n_batch,
+      n_threads: nThreads,
+      kvCacheType,
+      disablePromptCache: true,
+      enableThinking: false,
+    },
+    pauseGraphDuringInference: tier !== 'FULL',
+  };
+  return profile;
 }

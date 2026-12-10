@@ -54,6 +54,8 @@ export interface SeedStreamDeps {
   /** Cooperative pause: stop after the current chunk but keep `.part` for resume. */
   pause?: { requested: boolean };
   maxAttempts?: number;
+  /** Expected leading magic bytes; defaults to gzip (0x1f 0x8b) for the RelateDB seed. */
+  magic?: readonly number[];
 }
 
 export interface SeedStreamResult {
@@ -62,6 +64,8 @@ export interface SeedStreamResult {
 }
 
 const GZIP_MAGIC = [0x1f, 0x8b];
+/** GGUF magic header (domain-infra-wasm-r2 §3.2): ASCII "GGUF". */
+export const GGUF_MAGIC = [0x47, 0x47, 0x55, 0x46];
 
 function abortError(): InfraError {
   return new InfraError('ABORTED', 'Seed streaming aborted by user');
@@ -218,9 +222,17 @@ export async function streamSeed(seed: SeedDescriptor, deps: SeedStreamDeps): Pr
     return fail(new InfraError('SEED_INTEGRITY', `Seed size mismatch: expected ${seed.sizeBytes}, got ${offset}`));
   }
   if (deps.signal?.aborted) return fail(abortError());
-  const magic = await part.read(0, 2);
-  if (magic[0] !== GZIP_MAGIC[0] || magic[1] !== GZIP_MAGIC[1]) {
-    return fail(new InfraError('SEED_INTEGRITY', 'Seed is not gzip-compressed (bad magic header)'));
+  const expectedMagic = deps.magic ?? GZIP_MAGIC;
+  const magic = await part.read(0, expectedMagic.length);
+  if (expectedMagic.some((byte, i) => magic[i] !== byte)) {
+    return fail(
+      new InfraError(
+        'SEED_INTEGRITY',
+        expectedMagic === GZIP_MAGIC || expectedMagic.join(',') === GZIP_MAGIC.join(',')
+          ? 'Seed is not gzip-compressed (bad magic header)'
+          : 'Asset has an unexpected magic header',
+      ),
+    );
   }
   const digest = hasher.digest();
   if (digest.toLowerCase() !== seed.sha256.toLowerCase()) {
@@ -368,6 +380,25 @@ export async function readSeedCacheState(root: FileSystemDirectoryHandle, filena
     marker = null;
   }
   return { partBytes, ready, marker, orphans };
+}
+
+/** Removes GGUF model files from older manifest versions before streaming a new one. */
+export async function purgeStaleGgufFiles(root: FileSystemDirectoryHandle, activeFilename: string): Promise<void> {
+  try {
+    // Collect first: removing entries while iterating the live directory can skip files.
+    const stale: string[] = [];
+    for await (const [name, handle] of root as unknown as AsyncIterable<[string, FileSystemHandle]>) {
+      const isGguf = /\.gguf(\.part)?$/.test(name);
+      if (handle.kind === 'file' && isGguf && name !== activeFilename && name !== `${activeFilename}.part`) {
+        stale.push(name);
+      }
+    }
+    for (const name of stale) {
+      await (root as unknown as { removeEntry(name: string): Promise<void> }).removeEntry(name).catch(() => {});
+    }
+  } catch {
+    // No directory yet.
+  }
 }
 
 /** Removes seed files from older manifest versions before streaming a new one. */

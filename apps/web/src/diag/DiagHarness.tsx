@@ -2,15 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { ProgressEvent } from '@pokebreeder/core';
 
+import { MobileGuard } from '../components/guards/MobileGuard';
 import { InfraError } from '../infra/errors';
 import { loadManifest, type Manifest } from '../infra/manifest';
 import { readSeedCacheState } from '../infra/opfsStreamer';
-import { preflightEyes, probeBootCapabilities } from '../infra/preflight';
+import { preflightBrain, preflightEyes, probeBootCapabilities } from '../infra/preflight';
+import { probeWebGpu } from '../infra/webgpuGuard';
 import { headAsset } from '../infra/r2Client';
 import { releaseStorageLock } from '../infra/storageGuard';
 import { resolveDeviceTier, resolveThreadCount } from '../infra/tiering';
-import type { BootCapabilities, EyesPreflightResult } from '../infra/types';
+import type { BootCapabilities, BrainExecutionProfile, EyesPreflightResult } from '../infra/types';
 import type { MainToWorker, WorkerToMain } from '../infra/workers/relate-protocol';
+import type { BrainWorkerToMain, MainToBrainWorker } from '../infra/workers/wllama.protocol';
 
 /**
  * ?diag=1 Eyes harness (B07a1 D5). Exposes the platform metrics and controls
@@ -39,6 +42,23 @@ export function DiagHarness() {
   const [rows, setRows] = useState<unknown[] | null>(null);
   const [pokemonCount, setPokemonCount] = useState<string>('…');
   const [log, setLog] = useState<string[]>([]);
+
+  const [brainStatus, setBrainStatus] = useState<string>('idle');
+  const [brainProfile, setBrainProfile] = useState<BrainExecutionProfile | null>(null);
+  const [brainCrashBlocked, setBrainCrashBlocked] = useState<boolean>(false);
+  const [brainProgress, setBrainProgress] = useState<string>('…');
+  const [webgpuStatus, setWebgpuStatus] = useState<string>('probing');
+  const [backend, setBackend] = useState<string>('…');
+  const brainWorkerRef = useRef<Worker | null>(null);
+  const brainAbortedRef = useRef(false);
+  const brainModeRef = useRef<'load' | 'download' | null>(null);
+  const lastBrainDownloadRef = useRef<{
+    modelUrl: string;
+    filename: string;
+    sizeBytes: number;
+    sha256: string;
+    config: { n_ctx: number; n_batch: number; n_threads: number; kvCacheType: 'f16' | 'q8_0' };
+  } | null>(null);
 
   const append = useCallback((line: string) => setLog((prev) => [...prev.slice(-29), line]), []);
   const workerRef = useRef<Worker | null>(null);
@@ -144,6 +164,11 @@ export function DiagHarness() {
     const capabilities = await probeBootCapabilities();
     if (cancelledRef.current) return;
     setCaps(capabilities);
+    void probeWebGpu().then((r) => {
+      if (cancelledRef.current) return;
+      setWebgpuStatus(r.status);
+      setBackend(r.status === 'hardware' ? 'webgpu' : capabilities.hasWasmSimd ? 'wasm-simd' : 'wasm-compat');
+    });
     const preflight = await preflightEyes(capabilities);
     if (cancelledRef.current) {
       releaseStorageLock();
@@ -199,6 +224,8 @@ export function DiagHarness() {
       cancelledRef.current = true;
       const worker = workerRef.current;
       workerRef.current = null;
+      brainWorkerRef.current?.terminate();
+      brainWorkerRef.current = null;
       if (!worker) {
         releaseStorageLock();
         return;
@@ -235,6 +262,7 @@ export function DiagHarness() {
   const abort = (): void => {
     abortedRef.current = true;
     post({ type: 'abort' });
+    brainWorkerRef.current?.postMessage({ type: 'abort' } satisfies MainToBrainWorker);
     setSeedStatus('aborted');
     if (storageMode !== 'opfs') {
       // A degraded tab must not even read the lock holder's OPFS state.
@@ -264,12 +292,166 @@ export function DiagHarness() {
   };
 
   const resume = (): void => {
+    if (brainModeRef.current === 'download' && lastBrainDownloadRef.current && brainWorkerRef.current) {
+      setBrainStatus('resuming');
+      brainWorkerRef.current.postMessage({
+        type: 'download',
+        params: lastBrainDownloadRef.current,
+      } satisfies MainToBrainWorker);
+      return;
+    }
     abortedRef.current = false;
     const manifest = manifestRef.current;
     if (manifest) startWorker(storageMode, manifest);
   };
 
   const clearCache = (): void => post({ type: 'clear' });
+
+  const startBrainWorker = useCallback(() => {
+    brainWorkerRef.current?.terminate();
+    const worker = new Worker(new URL('../infra/workers/wllama.worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (event: MessageEvent<BrainWorkerToMain>) => {
+      const m = event.data;
+      append(`brain:${m.type}`);
+      if (m.type === 'progress') {
+        const ev = m.event;
+        if (ev.stage === 'model_streaming') {
+          setBrainProgress(`${ev.bytesLoaded ?? 0}/${ev.bytesTotal ?? '?'}`);
+          setBrainStatus(`partial ${ev.bytesLoaded ?? 0}/${ev.bytesTotal ?? '?'}`);
+        }
+        return;
+      }
+      if (m.type === 'loaded') {
+        setBrainStatus(
+          m.ok
+            ? brainModeRef.current === 'download'
+              ? 'verified · ready'
+              : 'loaded'
+            : `error: ${m.error ?? 'unknown'}`,
+        );
+        return;
+      }
+      if (m.type === 'token') {
+        setBrainProgress(m.text);
+        return;
+      }
+      if (m.type === 'done') {
+        setBrainStatus('done');
+        setBrainProgress(m.text);
+        return;
+      }
+      if (m.type === 'error') {
+        if (m.code === 'PAUSED') setBrainStatus('paused · partial kept');
+        else if (m.code === 'ABORTED') setBrainStatus('aborted');
+        else if (brainModeRef.current === 'download') setBrainStatus(`interrupted · partial kept (${m.code})`);
+        else setBrainStatus(`error: ${m.code}`);
+        return;
+      }
+      if (m.type === 'cleared') {
+        setBrainStatus('cleared');
+        return;
+      }
+      if (m.type === 'sentinel') {
+        if (m.state === 'crashed') setBrainCrashBlocked(true);
+        return;
+      }
+    };
+    worker.onerror = (event) => {
+      setBrainStatus(`worker error: ${event.message}`);
+      append(`brain:onerror ${event.message}`);
+    };
+    brainWorkerRef.current = worker;
+    append('brain:worker:created');
+  }, [append]);
+
+  const testBrain = useCallback(async (mode: 'load' | 'download' = 'load') => {
+    brainAbortedRef.current = false;
+    brainModeRef.current = mode;
+    let manifest = manifestRef.current;
+    if (!manifest) {
+      // Wait briefly for the manifest to finish loading (lazy boot race).
+      for (let i = 0; i < 50 && !manifest; i += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        manifest = manifestRef.current;
+      }
+    }
+    if (!manifest) {
+      setBrainStatus('no manifest');
+      return;
+    }
+    const capsNow = caps ?? (await probeBootCapabilities());
+    if (capsNow.previousBrainCrash) {
+      setBrainCrashBlocked(true);
+      setBrainStatus('crash-blocked');
+      return;
+    }
+    const tier = resolveDeviceTier(capsNow);
+    const variant =
+      tier === 'SAFE_GUARD'
+        ? (manifest.models.brain_plus.variants.q3_k_m ?? manifest.models.brain_plus.variants.q4_k_m)
+        : manifest.models.brain_plus.variants.q4_k_m;
+    const profile = await preflightBrain(capsNow, {
+      url: variant.url,
+      filename: variant.filename,
+      sizeBytes: variant.sizeBytes,
+      sha256: variant.sha256,
+      quant: variant.quant,
+    });
+    setBrainProfile(profile);
+    if (tier === 'SAFE_GUARD') {
+      setBrainCrashBlocked(false);
+      setBrainStatus('mobile-guard');
+      return;
+    }
+    startBrainWorker();
+    const worker = brainWorkerRef.current;
+    if (!worker) return;
+    const config = {
+      n_ctx: profile.wllamaConfig.n_ctx,
+      n_batch: profile.wllamaConfig.n_batch,
+      n_threads: profile.wllamaConfig.n_threads,
+      kvCacheType: profile.wllamaConfig.kvCacheType,
+    };
+    lastBrainDownloadRef.current = {
+      modelUrl: variant.url,
+      filename: variant.filename,
+      sizeBytes: variant.sizeBytes,
+      sha256: variant.sha256,
+      config,
+    };
+    if (mode === 'download') {
+      worker.postMessage({ type: 'download', params: lastBrainDownloadRef.current } satisfies MainToBrainWorker);
+      setBrainStatus('streaming');
+      return;
+    }
+    worker.postMessage({
+      type: 'load',
+      params: {
+        ...lastBrainDownloadRef.current,
+        parallelDownloads: tier === 'FULL' ? 3 : 1,
+        grammar: undefined,
+      },
+    } satisfies MainToBrainWorker);
+    setBrainStatus('loading');
+  }, [caps, manifestRef, startBrainWorker]);
+
+  const abortBrain = useCallback(() => {
+    brainAbortedRef.current = true;
+    const worker = brainWorkerRef.current;
+    worker?.postMessage({ type: 'abort' } satisfies MainToBrainWorker);
+    setBrainStatus('aborted');
+  }, []);
+
+  const clearBrainCache = useCallback(() => {
+    const worker = brainWorkerRef.current;
+    worker?.postMessage({ type: 'clearCache' } satisfies MainToBrainWorker);
+  }, []);
+
+  const bootAnyway = useCallback(() => {
+    setBrainCrashBlocked(false);
+    void testBrain();
+  }, [testBrain]);
 
   return (
     <div className="min-h-dvh bg-chassis-bg p-4 font-mono text-sm text-ink-light">
@@ -317,6 +499,20 @@ export function DiagHarness() {
         <dd data-testid="diag-query-result">{rows ? JSON.stringify(rows) : '…'}</dd>
         <dt>Pokemon count</dt>
         <dd data-testid="diag-pokemon-count">{pokemonCount}</dd>
+        <dt>brain status</dt>
+        <dd data-testid="diag-brain-status">{brainStatus}</dd>
+        <dt>brain progress</dt>
+        <dd data-testid="diag-brain-progress">{brainProgress}</dd>
+        <dt>brain tier</dt>
+        <dd data-testid="diag-brain-tier">{brainProfile ? brainProfile.tier : (caps ? resolveDeviceTier(caps) : '…')}</dd>
+        <dt>webgpu status</dt>
+        <dd data-testid="diag-webgpu-status">{webgpuStatus}</dd>
+        <dt>backend</dt>
+        <dd data-testid="diag-backend">{backend}</dd>
+        <dt>crash sentinel</dt>
+        <dd data-testid="diag-crash-sentinel">{caps?.previousBrainCrash ? 'crashed / blocked' : 'ok'}</dd>
+        <dt>download status</dt>
+        <dd data-testid="diag-download-status">{brainStatus}</dd>
       </dl>
 
       <div className="flex flex-wrap gap-2">
@@ -336,7 +532,14 @@ export function DiagHarness() {
         <button type="button" onClick={resume} data-testid="diag-resume-download">
           Resume
         </button>
-        <button type="button" onClick={() => post({ type: 'pause' })} data-testid="diag-pause-download">
+        <button
+          type="button"
+          onClick={() => {
+            post({ type: 'pause' });
+            brainWorkerRef.current?.postMessage({ type: 'pause' } satisfies MainToBrainWorker);
+          }}
+          data-testid="diag-pause-download"
+        >
           Pause
         </button>
         <button type="button" onClick={abort} data-testid="diag-abort-download">
@@ -345,11 +548,56 @@ export function DiagHarness() {
         <button type="button" onClick={clearCache} data-testid="diag-clear-opfs">
           Clear OPFS Cache
         </button>
+        <button type="button" onClick={() => void testBrain()} data-testid="diag-test-brain">
+          Test Brain
+        </button>
+        <button type="button" onClick={() => void testBrain('download')} data-testid="diag-download-gguf">
+          Download GGUF
+        </button>
+        <button type="button" onClick={abortBrain} data-testid="diag-abort-brain">
+          Abort Brain
+        </button>
+        <button type="button" onClick={clearBrainCache} data-testid="diag-clear-brain-cache">
+          Clear Brain Cache
+        </button>
       </div>
+
+      {brainCrashBlocked && brainProfile && (
+        <MobileGuard
+          profile={brainProfile}
+          previousCrash={true}
+          onStayGuided={() => setBrainStatus('stayed-guided')}
+          onBootAnyway={bootAnyway}
+        />
+      )}
+      {brainCrashBlocked && !brainProfile && (
+        <div className="my-3 border border-amber-500 p-3 text-xs" data-testid="mobile-guard">
+          <p className="font-bold">SAFE_GUARD · MOBILE GUARD</p>
+          <p className="mt-2 text-red-400" data-testid="crash-sentinel-block">
+            Previous Brain load crashed (Jetsam/LMK). Auto-load blocked.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setBrainStatus('stayed-guided')} data-testid="mobile-guard-stay">
+              STAY IN GUIDED EYES MODE
+            </button>
+            <button type="button" onClick={bootAnyway} data-testid="mobile-guard-boot">
+              BOOT ANYWAY (EXPERIMENTAL)
+            </button>
+          </div>
+        </div>
+      )}
+      {!brainCrashBlocked && brainProfile && brainProfile.tier === 'SAFE_GUARD' && brainStatus === 'mobile-guard' && (
+        <MobileGuard
+          profile={brainProfile}
+          previousCrash={false}
+          onStayGuided={() => setBrainStatus('stayed-guided')}
+          onBootAnyway={bootAnyway}
+        />
+      )}
 
       {eyes && (
         <p className="mt-3 text-xs text-ink-muted" data-testid="diag-warnings">
-          {eyes.warnings.join(', ') || 'no warnings'}
+          {eyes.warnings.length ? `${eyes.warnings.length} warning(s)` : 'no warnings'}
         </p>
       )}
       <pre className="mt-3 max-h-64 overflow-auto text-[10px] text-ink-muted" data-testid="diag-log">

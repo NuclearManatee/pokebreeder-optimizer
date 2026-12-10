@@ -3,7 +3,7 @@ id: "step-b07a2-infra-brain"
 title: "B07a2 · Browser Brain Runtime, wllama Worker & Hardware Guards"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:

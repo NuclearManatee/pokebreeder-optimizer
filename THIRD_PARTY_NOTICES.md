@@ -10,8 +10,7 @@ PokéBreeder separates original MIT-licensed source code (`LICENSE`) from third-
 - **Usage:** Persistent file-backed RelateDB store (`data/pokedex.rl`) and in-browser WASM + OPFS Cypher 25 engine.
 
 ## 2. `wllama` & `llama.cpp`
-- **License:** MIT
-- **Usage:** In-browser WebGPU / WASM SIMD local LLM inference runtime (`wllama` v4.0) and GGUF quantization/CLI tooling (`llama.cpp`).
+- **Package:** `@wllama/wllama` (pinned `4.0.0`, MIT) — in-browser WebGPU / WASM SIMD local LLM inference runtime (`wllama` v4.0) and GGUF quantization/CLI tooling (`llama.cpp`).
 
 ## 3. `Qwen/Qwen3.5-0.8B` (Base & Fine-Tuned GGUF Derivatives)
 - **License:** Apache-2.0

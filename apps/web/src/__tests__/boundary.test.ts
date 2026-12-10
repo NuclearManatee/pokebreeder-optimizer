@@ -41,10 +41,12 @@ describe('QG1 web boundary audit', () => {
       // WASM engine behind BreederEnginePort. Everything else (UI, state,
       // components) stays engine-free.
       const isRelateWorker = file.endsWith(join('workers', 'relate.worker.ts'));
+      const isWllamaWorker = file.endsWith(join('workers', 'wllama.worker.ts'));
       for (const match of content.matchAll(IMPORT_RE)) {
         const specifier = match[1] ?? '';
         for (const banned of BANNED_SPECIFIERS) {
           if (isRelateWorker && specifier.startsWith('@relate/relate-wasm')) continue;
+          if (isWllamaWorker && specifier.startsWith('@wllama/')) continue;
           if (banned.pattern.test(specifier)) {
             violations.push(`${file}: "${specifier}" (${banned.reason})`);
           }
