@@ -3,7 +3,7 @@ id: "step-b04b-training-full"
 title: "B04b · Full RunPod BF16 LoRA/QAT Training & Final GGUF Export"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
