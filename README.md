@@ -1,30 +1,43 @@
 # PokéBreeder — An Unofficial Offline Breeding-Graph Terminal for Pokémon
 
-## Use Case
+## Use case
 PokéBreeder is a 100% client-side, offline-first Pokémon Scarlet & Violet (Generation 9 + DLC) breeding optimizer powered by RelateDB and a fine-tuned `Qwen/Qwen3.5-0.8B` model. Users can explore multi-hop Egg Group chains, evolution paths, Mirror Herb transfers, and breeding constraints immediately through *Give me eyes* (Graph Viewer, Guided Terminal, Cypher Console) and optionally activate *Give me brain* for local natural-language planning.
 
-## How It Uses Relate
+## How it uses Relate
 - **Mode:** Dual-store parity architecture using standard Cypher 25 / openCypher (zero APOC/GDS plugins).
 - **Why:** Deterministic multi-hop graph traversal over Gen 9 breeding rules (`:Pokemon`, `:EggGroup`, `:Move`, `:Ability`, `:Nature` and `[:IN_EGG_GROUP]`, `[:LEARNS_MOVE]`, `[:HAS_ABILITY]`, `[:EVOLVES_TO]`).
 - **Graph Model:** Persistent file store at `data/pokedex.rl` (`@relate/relate`) for CLI/offline inspection and compressed browser seed hydrated into OPFS (`@relate/relate-wasm`).
 
-## Setup and Run (`< 5 min`)
+## Setup and run (`< 5 min`)
 Requires Node `>= 22.0.0` and native `npm` (`>= 10.0.0`):
 ```bash
 npm ci
 npm run check:all
 ```
 
-## Where the Data Lives
+## Headless CLI (`apps/cli`)
+Direct RelateDB inspection needs no model at all:
+```bash
+npm run cli -- cypher "MATCH (n:Pokemon) RETURN n.slug LIMIT 5"
+npm run cli -- solve "intent: evolution_path\nfrom: Scyther\nto: Kleavor"
+```
+Full natural-language Brain loop (Task A + solver + Task B) needs a local `llama-server` (< 2 min setup):
+- **Windows:** `winget install ggml.llamacpp` (or a prebuilt `llama.cpp` release)
+- **macOS:** `brew install llama.cpp`
+- **Linux:** a prebuilt `llama.cpp` release, or Docker (`ghcr.io/ggml-org/llama.cpp`)
+
+Then `npm run cli -- ask "Which Pokemon can bridge Monster and Field?"` auto-spawns `llama-server` from `artifacts/models/*.q4_k_m.gguf` (override with `POKEBREEDER_GGUF`), or pass `--llama-url http://127.0.0.1:8080` to reuse a running server. `repl` is the interactive mode; a line starting with `intent:` runs direct mode. Every call is stateless (`temperature=0`, `cache_prompt=false`, `enable_thinking=false`, GBNF on Task A only).
+
+## Where the data lives
 - `data/pokedex.rl` — Persistent RelateDB graph database (built by `tools/etl` in `B01`).
 - `vendor/pokeapi-api-data/` — Commit-pinned `PokeAPI/api-data` submodule (`update = none`).
 
-## Where to Find What
+## Where to find what
 
 | Path | Purpose |
 | :--- | :--- |
 | `docs/OVERVIEW.md` | System architecture & progressive disclosure overview |
-| `docs/steps/GRAPH.md` | 15-block construction DAG (`B00`–`B13`) |
+| `docs/steps/GRAPH.md` | 20-block construction DAG (`B00`–`B13`) |
 | `docs/domains/` | Normative technical specifications |
 | `contracts/` | Machine-enforced schemas, GBNF grammar, and prompt contracts |
 | `packages/core/` | Pure isomorphic TypeScript DSL parser, Cypher compiler, and `CORE.3-R` solver |
