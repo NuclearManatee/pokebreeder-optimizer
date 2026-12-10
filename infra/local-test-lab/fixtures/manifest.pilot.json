@@ -15,12 +15,12 @@
   },
   "database": {
     "seed": {
-      "url": "https://r2.test/poke-breeder-test/db/pokedex-seed-a736df6cb172.json.gz",
-      "filename": "pokedex-seed-a736df6cb172.json.gz",
-      "sizeBytes": 375447,
-      "sha256": "a736df6cb17229fec5223757b3e0a03c9b7c734122953fd7c242c61a7ed1c92b",
+      "url": "https://r2.test/poke-breeder-test/db/pokedex-seed-934a990f8078.json.gz",
+      "filename": "pokedex-seed-934a990f8078.json.gz",
+      "sizeBytes": 375450,
+      "sha256": "934a990f8078289943bb7b546d0b7adce1abe03ac81af1eb9e6d3dc447785bd6",
       "compression": "gzip",
-      "uncompressedSizeBytes": 10420465,
+      "uncompressedSizeBytes": 10420727,
       "domainPerimeter": "strict-gen9-scarlet-violet"
     }
   },
@@ -34,7 +34,7 @@
           "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
           "quant": "Q4_K_M",
           "sizeBytes": 534701920,
-          "sha256": "2a41fd0d4e197b689b817e8887f9ff6964dda15bdda0be4eae7f0987508ca093",
+          "sha256": "0f2b43f9c89270d2fba02613044797b09edbe4fc98b4eb5200d011c81f4ed7fa",
           "recommendedMinRamMb": 4096,
           "targetTier": "desktop_default"
         }
@@ -51,7 +51,7 @@
           "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
           "quant": "Q4_K_M",
           "sizeBytes": 534701920,
-          "sha256": "2a41fd0d4e197b689b817e8887f9ff6964dda15bdda0be4eae7f0987508ca093",
+          "sha256": "0f2b43f9c89270d2fba02613044797b09edbe4fc98b4eb5200d011c81f4ed7fa",
           "recommendedMinRamMb": 4096,
           "targetTier": "desktop_default"
         },

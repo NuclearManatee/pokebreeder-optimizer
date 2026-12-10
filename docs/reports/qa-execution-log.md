@@ -129,3 +129,161 @@ passes the gates (B03b/B04b retraining).
 | Task A / Task B observed latency | 16.9 s / 0.5 s CPU-only; 0.39 s / 0.49 s with Vulkan offload (idle machine) |
 | Stateless invariants (`temperature=0`, `cache_prompt=false`, `enable_thinking=false`, GBNF Task A only) | asserted in `llama-client.test.ts` / `brain-loop.test.ts` |
 | Fresh-clone setup ceiling | documented in `README.md` + CLI help (< 2 min `llama-server`) |
+
+---
+
+# QA Execution Log · B07b (Atomic Cloudflare R2 Promotion & Production Header Audit)
+
+Executed 2026-12-10. Deliverables: `scripts/r2-publish.mjs` + `scripts/r2-publish.test.mjs` (D1),
+`scripts/verify-headers.mjs` live production audit mode (D2). The SigV4 S3 client
+(`scripts/finetune/r2.mjs`) was extended with an `extraHeaders` passthrough for
+`If-Match` / `If-None-Match` conditional writes.
+
+## 1. Pre-Flight (I1–I8)
+
+| ID | Check | Verdict |
+| :--- | :--- | :--- |
+| `I1` | `domain-infra-wasm-r2` §§2, 3.2–3.3 read (manifest schema, staging prefix, rollback, header policy) | PASS |
+| `I2` | `npm run contracts:check` exit 0; `contract_version = dsl-v1-799c85c7dbf5`, `dsl_gbnf_sha256 = 799c85c7dbf5ca92ebb45b90886f9005baaca6d95c7fb34e661de835b64e33d6` | PASS |
+| `I3` | `THIRD_PARTY_NOTICES.md`, `legal/LICENSE-APACHE-2.0.txt`, `legal/MODIFICATIONS.md` present and tracked | PASS |
+| `I4` | `artifacts/db/pokedex-seed-934a990f8078.json.gz` exists; `npm run etl:validate` 28/28; seed SHA-256 `934a990f8078289943bb7b546d0b7adce1abe03ac81af1eb9e6d3dc447785bd6` | PASS |
+| `I5` | `docs/reports/training-report-final.json` matches contract pins; run `train-20261210T144619Z-full`; artifacts Q4_K_M + Q4_K_S | PASS |
+| `I6` | `docs/reports/eval-report-final.json` **absent**; B05 checkpoint currently `NO_GO` / `promotable_to_r2: false` (hard safety gates failing; requested waiver cannot legally apply per `domain-eval-and-cli` §3.3) | **BLOCKED** |
+| `I7` | B07a1 + B07a2 `done: true`; production Netlify URL supplied at audit time (not stored in repo) | PASS |
+| `I8` | `R2_ENDPOINT`, `R2_BUCKET`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` set in `.env.local` (bucket-scoped; values never printed); **`VITE_R2_PUBLIC_URL` is present but EMPTY** — the R2 Custom Domain public URL (HUMAN-SETUP §4b) must be filled by the human before any publish. Publisher fails closed with `ENV` exit 2 and zero network calls (live-verified) | **PARTIAL** |
+
+## 2. QG1 · Negative Promotion & Contract Gate
+
+`npx vitest run scripts/r2-publish.test.mjs` → **51/51 passed**, zero unhandled
+errors, fully offline (validated ordered fake-fetch queue asserting method+key
+per call, fixed clock, injected git SHA).
+
+Covered rejection paths (exit code 1, zero manifest writes): non-promotable eval;
+`NO_GO` with `promotable_to_r2: true`; `contract_version` / `dsl_gbnf_sha256`
+mismatch vs reports, prompts.json, and recomputed GBNF hash; legal URL 404/500;
+`WAIVED_GO` without `human_waiver` / empty reason / hard-safety failures
+(GBNF < 0.99, hallucination > 0.02, parity hangs); browser-parity defense for `GO`;
+`Q3_K_M` promotable without `ios_device_qa_verified` (schema `allOf`); local
+artifact sha/size mismatch vs eval/training reports; `training_run_id` lineage
+mismatch; `golden_set.sha256` / `pokedex_rl_sha256` staleness; missing env
+(`ENV`, exit 2, zero fetches); non-monotonic `manifest_version`; archive
+collision; root `PUT` 412 (concurrent modification); retry-budget exhaustion on
+the root `PUT` (new-version archive never emitted); missing seed; built manifest
+schema violation before the first `PUT`; missing eval-report file.
+
+Covered invariants: upload→HEAD-verify→legal-URL→public-range/CORP→
+archive-old-root→root-manifest→archive-new-version ordering (root
+`manifest.json` is the last write to the live key; verbatim old-root bytes at
+`manifests/<old>.json`; `If-Match` on the root `PUT`, `If-None-Match: *` on
+create-guards and write-once archives; sha metadata on every archive PUT with a
+GET byte-compare fallback for legacy metadata-less archives); cache-control
+(`max-age=60` root, immutable assets, `3600` legal); public R2 Custom Domain
+range gate (206 + `Accept-Ranges` + `ETag` + `Content-Range` total ==
+sizeBytes + `CORP: cross-origin`) before the root manifest goes live
+(`domain-dsl-and-contracts` §3.1 r2-publish row); report `git_sha` provenance
+vs HEAD; hard-safety gates (GBNF ≥ 0.99, hallucination ≤ 0.02, browser parity
+executed/passed/hangs=0) re-asserted for EVERY promotable status, waiver fields
+for `WAIVED_GO`; `--with-audio` upload + `VITE_ENABLE_WASM_AUDIO=false`
+audio:null (ignored flag warned) + audio carry-forward without re-upload;
+`--dry-run` zero mutating calls (publish and rollback); rollback re-validates
+schema + contract pins + requested-version match + HEAD-verifies every
+referenced object and never reads the eval/training reports; secrets never
+appear in errors or recorded calls (header values recorded in the assertion).
+
+## 2a. Adversarial Review Round (L2 subagent, pre-closure)
+
+The independent review reported 22 findings; resolutions:
+- **BLOCKER (archive sha metadata):** archive PUTs now carry
+  `x-amz-meta-sha256` and existence checks fall back to a full GET
+  byte-comparison (tested: N24 mismatch, H9 legacy metadata-less identical).
+- **Root PUT concurrency:** missing ETag on a 200 root read refuses the
+  overwrite (N29); absent root PUTs use `If-None-Match: *`; conditional-PUT 412
+  after a committed retry is tolerated via HEAD byte-verify.
+- **Public range/CORP gate added before root promotion** (was only in
+  verify-headers): covered by queue order + dedicated responses in every
+  publish plan.
+- **Schema validation now also runs after the audio policy mutates the
+  manifest** (pre- and post-mutation).
+- **Hard-safety gates for every promotable status** (was WAIVED_GO-only),
+  tested by N30.
+- **Idempotent resume:** a crashed run that left the root updated with identical
+  bytes completes the pending new-version archive on re-run instead of
+  deadlocking on the monotonicity gate.
+- **Provenance:** report `git_sha` fields must equal HEAD; dirty tree warns
+  (does not block — tree contains unrelated in-flight B05/B09 work).
+- **Test honesty:** fake fetch now asserts method+key per call; "zero PUTs"
+  negatives assert zero immutable uploads; SEC-1 records full header values;
+  O-003 asserts the exact 5-attempt retry budget; N26/N29 assert no successful
+  manifest write.
+- **verify-headers:** exact `max-age=60` directive match, https checks on the
+  production URL + `VITE_R2_PUBLIC_URL` + asset/legal URL base containment,
+  live-audit failures contained as errors (no crash bypassing the FAILED line).
+- **Not adopted (with reason):** moving the new-version archive before the root
+  PUT would archive an unpromoted candidate as a rollback target and contradicts
+  the user-adjudicated archive scheme; the crash window is covered by the
+  idempotent resume path. Renaming `verify-headers.mjs` to the step-spec's
+  `verify-deploy-headers.mjs` was adjudicated by the operator (extend the
+  existing wired script; `npm run verify:headers` is the registered command).
+
+## 3. QG3 · Global Repo & License Compliance Gate
+
+| Command | Result |
+| :--- | :--- |
+| `npm run typecheck` | exit 0 |
+| `npm run test` | 1106/1106 passed (99 files), 0 unhandled errors |
+| `npm run contracts:check` | exit 0 (6 schemas) |
+| `npm run check:hygiene` | OK (377 files) |
+| `npm run check:licenses` | OK (44 production packages) |
+| `npm run check:all` | **exit 0** |
+
+## 4. QG2 · Atomic R2 Promotion & Live Header Parity Gate — **BLOCKED on I6** (I8 resolved 2026-12-10)
+
+The real promotion (`npm run r2:publish`), archive check, rollback rehearsal, and
+live `npm run verify:headers -- <prod-netlify-url>` audit are intentionally NOT
+executed yet: the current B05 checkpoint is `NO_GO` (see §5 for the human-directed
+amendment that re-legalizes promotion once the amended report is emitted), and
+`VITE_R2_PUBLIC_URL` was empty until 2026-12-10 (now filled by the human lead —
+the publisher's ENV gate passes, verified live). QG2 executes after step (1) of
+§5 completes and the promotion run happens.
+
+## 5. Gate Amendment · HACKATHON_GO (2026-12-10, human-directed)
+
+The human lead directed a formal amendment: publish a checkpoint that is
+**undercompliant to the original Go/No-Go gates** for the hackathon deadline,
+with the deficits permanently recorded and mandatory UI disclaimers. The
+threshold numbers themselves are unchanged; the release is contract-legalized
+instead of quietly forced:
+
+- `contracts/schemas/eval-report.schema.json`: new gate status `HACKATHON_GO`
+  with `allOf` enforcement — `human_waiver: true`, non-empty `waiver_reason`,
+  `promotable_to_r2: true`, **non-empty `failed_thresholds[]`** (deficits can
+  never be hidden), and `notes` >= 20 chars documenting the accepted deficits.
+- `domain-eval-and-cli.md` §1 inv 4, §2.3, §3.3: `HACKATHON_GO` defined as a
+  verdict distinct from `WAIVED_GO` (which still requires all hard gates green
+  and remains untouched). Compensating controls: UI model-load disclaimers
+  (copy SSOT `apps/web/src/config/branding.ts`: Silly Brain "may hallucinate";
+  Brain Plus "better than Silly Brain, but replies may still be incorrect",
+  wired by B09b) + README AI/transparency disclosure (B13) + this log.
+- `tools/eval`: new `--hackathon-go "<reason>"` flag (`report-builder.ts`
+  `HACKATHON_GO` branch: Q4_K_M only, must beat Silly Brain, non-empty
+  failures); `--promote` keys off `promotable_to_r2` and now emits the final
+  report for it. No pre-existing test assertion was weakened (report-builder
+  suite green).
+- `scripts/r2-publish.mjs`: accepts `HACKATHON_GO` and re-asserts the same
+  invariants; logs the recorded-deficit count at publish time. Tests: H10
+  (green release), N31/N32 (schema rejections: missing waiver, empty deficit
+  list). Publisher suite 54/54.
+- Verification: `npm run contracts:check` exit 0; `npm run test` 1109/1109;
+  `npm run check:all` exit 0.
+
+Remaining path to QG2: (1) B05 re-run emitting
+`docs/reports/eval-report-final.json` with `HACKATHON_GO` and the exact failed
+thresholds from the B05 qa-log verdict, (2) `npm run r2:publish`, (3) archive
+check + `--rollback` rehearsal, (4) live `npm run verify:headers --
+<prod-netlify-url>` (Netlify production URL being set up by the human lead).
+
+Process note: `scripts/finetune/r2.mjs` (+ test), `scripts/verify-headers.mjs`,
+`scripts/r2-publish.mjs` and `scripts/r2-publish.test.mjs` are currently
+untracked working-tree files alongside ~135 other in-flight modifications
+(B05/B09). They must be committed before B07b closes; committing requires the
+human owner's go-ahead.

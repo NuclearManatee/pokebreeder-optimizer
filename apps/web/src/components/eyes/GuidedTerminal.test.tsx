@@ -223,6 +223,23 @@ describe('GuidedTerminal', () => {
     expect(screen.queryByRole('button', { name: /reset to settings/i })).toBeNull();
   });
 
+  it('re-solves immediately on every field edit with no debounce', async () => {
+    const user = userEvent.setup();
+    const session = makeSession();
+    renderTerminal(session);
+
+    expect(session.solve).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('switch', { name: /allow ditto/i }));
+    expect(session.updateDraft).toHaveBeenCalledTimes(1);
+    expect(session.solve).toHaveBeenCalledTimes(1);
+
+    // A second edit starts a new solve right away; the store discards the stale one.
+    await user.click(screen.getByRole('switch', { name: /allow ditto/i }));
+    expect(session.updateDraft).toHaveBeenCalledTimes(2);
+    expect(session.solve).toHaveBeenCalledTimes(2);
+  });
+
   it('submits the guided draft to solve', async () => {
     const user = userEvent.setup();
     const session = makeSession();

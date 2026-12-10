@@ -2,6 +2,7 @@ import { DEFAULT_SETTINGS, type ActiveQueryDraft } from '@pokebreeder/core';
 
 import { APP_META } from '../../config/app-meta';
 import { BRANDING } from '../../config/branding';
+import type { EyesRuntimeStatus } from '../../infra/create-web-engine';
 import { resolveDeviceTier } from '../../infra/tiering';
 import { useSession } from '../../state/sessionStore';
 import { Modal } from './Modal';
@@ -13,6 +14,11 @@ export interface DiagModalProps {
   onClose(): void;
   reducedMotion?: boolean;
   onToggleReducedMotion?: () => void;
+}
+
+function readRuntimeStatus(engine: ReturnType<typeof useSession>['engine']): EyesRuntimeStatus | null {
+  const withStatus = engine as Partial<{ getEyesRuntimeStatus?: () => EyesRuntimeStatus }>;
+  return typeof withStatus.getEyesRuntimeStatus === 'function' ? withStatus.getEyesRuntimeStatus() : null;
 }
 
 function Row({ label, value }: { label: string; value: string }) {
@@ -29,7 +35,11 @@ export function DiagModal({ open, onClose, reducedMotion, onToggleReducedMotion 
   const session = useSession();
   const caps = session.capabilities;
   const tier = resolveDeviceTier(caps);
-  const storageTooltip = caps.storageMode === 'opfs' ? BRANDING.storage.opfsTooltip : BRANDING.storage.ramTooltip;
+  // R2-B08b-5: read the engine's real storage mode, not the boot-time snapshot.
+  const runtimeStatus = readRuntimeStatus(session.engine);
+  const storageMode = runtimeStatus?.storageMode ?? caps.storageMode;
+  const storageTooltip =
+    storageMode === 'opfs' ? BRANDING.storage.opfsTooltip : BRANDING.storage.ramTooltip;
   const motionEnabled = reducedMotion ?? caps.reducedMotion;
 
   const baseDraft = (): ActiveQueryDraft => ({
@@ -100,7 +110,11 @@ export function DiagModal({ open, onClose, reducedMotion, onToggleReducedMotion 
         <Row label="Build" value={APP_META.buildLabel} />
         <Row label="Engine" value={session.engine.constructor.name} />
         <Row label="Device tier" value={tier} />
-        <Row label="Storage mode" value={caps.storageMode} />
+        <Row label="Storage mode" value={storageMode} />
+        <Row
+          label="Preflight warnings"
+          value={runtimeStatus?.preflightWarnings.join(', ') || 'none'}
+        />
         <Row label="Cross-origin isolated" value={String(caps.crossOriginIsolated)} />
         <Row label="WebGPU" value={caps.webgpu} />
         <Row label="WASM SIMD" value={caps.wasmSimd} />

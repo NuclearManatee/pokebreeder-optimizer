@@ -171,16 +171,89 @@ try {
 if (!trustOk) process.exit(1);
 EOF
 
+SUITE=""
 if [ -f /workspace/apps/web/src/infra/workers/wllama.worker.ts ] && [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
+  SUITE="tests/e2e/infra-chaos.spec.ts"
   echo "[run-e2e] DiagHarness + Brain worker detected — running full Playwright chaos suite..."
-  export LAB_APP_URL="${LAB_APP_URL:-https://app.test}"
-  exec node /workspace/node_modules/@playwright/test/cli.js test tests/e2e/infra-chaos.spec.ts
 elif [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
-  # The lab serves the app through Caddy: never let Playwright start a local Vite webServer.
-  export LAB_APP_URL="${LAB_APP_URL:-https://app.test}"
+  SUITE="tests/e2e/infra-chaos.eyes.spec.ts"
   echo "[run-e2e] DiagHarness detected (B07a1 Eyes) — running Eyes Playwright chaos suite..."
-  exec node /workspace/node_modules/@playwright/test/cli.js test tests/e2e/infra-chaos.eyes.spec.ts ${E2E_GREP:+--grep "$E2E_GREP"}
 else
-  echo "[run-e2e] B06 self-test mode (DiagHarness.tsx / apps/web/dist not yet built) — verifying Playwright spec registration..."
+  # Fail closed (R2-B07a1-1): dist/ is gitignored, so a clean checkout has no
+  # apps/web/dist/index.html. Never let `playwright test --list` stand in for
+  # the suite — registration-only self-test runs solely behind an explicit
+  # LAB_SELFTEST=1 opt-in and executes zero tests.
+  if [ "${LAB_SELFTEST:-0}" != "1" ]; then
+    echo "[run-e2e] ERROR: apps/web/dist/index.html is missing — the lab serves the built app via Caddy and cannot execute the chaos suite without it." >&2
+    echo "[run-e2e] Fail closed: build the web app first (npm run build -w apps/web; dist/ is gitignored), then rerun lab:test." >&2
+    echo "[run-e2e] Spec-registration self-test (--list) is opt-in only: LAB_SELFTEST=1 npm run lab:test. It executes ZERO tests and does NOT count as an Eyes/QG2-E or QG3 pass." >&2
+    exit 1
+  fi
+  echo "[run-e2e] B06 SELF-TEST mode (explicit LAB_SELFTEST=1; DiagHarness.tsx / apps/web/dist not built) — verifying spec registration only..."
+  echo "[run-e2e] WARNING: ZERO tests are executed in this mode; this run must NOT be reported as an Eyes/QG2-E or QG3 pass."
   node /workspace/node_modules/@playwright/test/cli.js test --list tests/e2e/infra-chaos.spec.ts
+  node /workspace/node_modules/@playwright/test/cli.js test --list tests/e2e/eyes-wasm-e2e.spec.ts
+  echo "[run-e2e] SELF-TEST complete: spec registration OK, 0 tests executed."
+  exit 0
 fi
+
+# ---------------------------------------------------------------------------
+# B08b QG3/D3 lane: the real-seed Eyes WASM E2E must actually execute.
+# (R2-B08b-1) It is wired into the same lab run and fails closed:
+#   - missing build  -> the missing-dist error above already aborts the run;
+#   - missing seed   -> abort: donor parity (gold_022) can never hold against
+#     the dummy seed, so the QG3 gate cannot be claimed without the real
+#     artifacts/db/pokedex-seed-<hash>.json.gz (B01 deliverable).
+# Only an explicit SEED_MODE=dummy lab opts out, loudly.
+# ---------------------------------------------------------------------------
+WASM_SPEC="tests/e2e/eyes-wasm-e2e.spec.ts"
+REAL_SEED=""
+for candidate in /workspace/artifacts/db/pokedex-seed-*.json.gz; do
+  [ -f "${candidate}" ] && REAL_SEED="${candidate}"
+done
+if [ -n "${REAL_SEED}" ]; then
+  if [ -n "${SUITE}" ]; then
+    SUITE="${SUITE} ${WASM_SPEC}"
+    echo "[run-e2e] Real seed detected ($(basename "${REAL_SEED}")) — adding B08b QG3 wasm E2E lane..."
+  fi
+elif [ "${SEED_MODE:-}" = "dummy" ]; then
+  echo "[run-e2e] WARNING: SEED_MODE=dummy — the B08b QG3 eyes-wasm E2E is NOT executed." >&2
+  echo "[run-e2e] WARNING: a dummy-seed run must NEVER be reported as a QG3/D3 pass (donor parity is unprovable)." >&2
+else
+  echo "[run-e2e] ERROR: no real seed asset found (artifacts/db/pokedex-seed-<hash>.json.gz) and SEED_MODE is not 'dummy'." >&2
+  echo "[run-e2e] Fail closed: the QG3/D3 gate (donor parity + OPFS reload reuse) cannot run without the real seed." >&2
+  echo "[run-e2e] Produce the seed artifact (B01: npm run etl:build) or run an explicit dummy-seed lab (SEED_MODE=dummy) for chaos-only testing." >&2
+  exit 1
+fi
+
+# The lab serves the app through Caddy: never let Playwright start a local Vite webServer.
+export LAB_APP_URL="${LAB_APP_URL:-https://app.test}"
+
+PW_CLI="/workspace/node_modules/@playwright/test/cli.js"
+PW_LOG="/tmp/e2e-output.log"
+
+# Capture the run so the executed-test count can be asserted afterwards; a bare
+# pipe would lose Playwright's exit status under POSIX sh (no pipefail).
+# SUITE is deliberately UNQUOTED: it is a space-separated spec list (chaos lane
+# + B08b QG3 wasm lane) that must expand into separate argv entries — quoting
+# it would turn both specs into one filter containing a space, which matches
+# no test file and aborts the whole run (batch5-diff #1).
+set +e
+node "${PW_CLI}" test ${SUITE} ${E2E_GREP:+--grep "$E2E_GREP"} >"${PW_LOG}" 2>&1
+PW_EXIT=$?
+set -e
+cat "${PW_LOG}"
+
+if [ "${PW_EXIT}" -ne 0 ]; then
+  echo "[run-e2e] ERROR: Playwright suite exited ${PW_EXIT}." >&2
+  exit "${PW_EXIT}"
+fi
+
+# Fail closed (R2-B07a1-1): an exit 0 with zero executed tests must never
+# satisfy QG2-E. Assert the reported passed-test count is strictly positive.
+PASSED=$(sed -n 's/.*[^0-9]\([0-9][0-9]*\) passed.*/\1/p' "${PW_LOG}" | tail -n 1)
+if [ -z "${PASSED}" ] || [ "${PASSED}" -eq 0 ]; then
+  echo "[run-e2e] ERROR: Playwright reported 0 passed tests — refusing to treat this run as an Eyes pass (QG2-E requires executed tests)." >&2
+  exit 1
+fi
+echo "[run-e2e] ${PASSED} test(s) executed and passed."

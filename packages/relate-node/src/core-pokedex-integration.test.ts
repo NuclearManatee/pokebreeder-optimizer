@@ -357,4 +357,47 @@ describe('B02 QG3 · Real data/pokedex.rl Integration & Edge-Case Gate', () => {
       expect(evoXml).toMatch(expectedPattern);
     }
   }, 30_000);
+
+  it('12. QG3 determinism: repeated solves are deep-equal with identical Top-1 signatures (B02 QG3 P2)', async () => {
+    const cases = [
+      'intent: breeding_plan\ntarget: Squirtle\nmove: Aqua Jet\ntrade: forbid',
+      'intent: evolution_path\nfrom: Scyther',
+      'intent: egg_bridge\ngroup_a: Monster\ngroup_b: Water 1',
+      'intent: breeding_plan\nhatch_booster: true',
+    ] as const;
+
+    for (const dsl of cases) {
+      const ir = parseDsl(dsl, DEFAULT_SETTINGS);
+      const run1 = await solveBreederQuery(ir, runner);
+      const run2 = await solveBreederQuery(ir, runner);
+      expect(run1.status).toBe(run2.status);
+      expect(run1.solutions).toEqual(run2.solutions);
+      expect(computeTop1Signature(run1)).toBe(computeTop1Signature(run2));
+      expect(run1.brainPayload).toEqual(run2.brainPayload);
+    }
+  }, 60_000);
+
+  it('13. B01-F6: per-node corrected lineage drives HA resolution on branching lines (Hitmons)', async () => {
+    // Pre-C02, every Tyrogue-line node carried firstBreedableStageSlug =
+    // hitmonchan (slug-sorted BFS), so hitmonlee/hitmontop HA queries resolved
+    // their parent ability from the wrong sibling. With the corrected ETL
+    // lineage each breedable stage resolves its own Hidden Ability.
+    const hitmonlee = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Hitmonlee\nability: hidden', DEFAULT_SETTINGS),
+      runner
+    );
+    expect(hitmonlee.status).toBe('ok');
+    const leeXml = serializeBrainPayload(hitmonlee.brainPayload, 'b1f601');
+    expect(leeXml).toContain('Unburden');
+    expect(leeXml).not.toContain('Inner Focus');
+
+    const hitmontop = await solveBreederQuery(
+      parseDsl('intent: breeding_plan\ntarget: Hitmontop\nability: hidden', DEFAULT_SETTINGS),
+      runner
+    );
+    expect(hitmontop.status).toBe('ok');
+    const topXml = serializeBrainPayload(hitmontop.brainPayload, 'b1f603');
+    expect(topXml).toContain('Steadfast');
+    expect(topXml).not.toContain('Inner Focus');
+  }, 60_000);
 });

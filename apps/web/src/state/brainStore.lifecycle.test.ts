@@ -1,15 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-// eslint-disable-next-line no-console
-console.log('PROBE3 pre-hoisted process.env:', JSON.stringify(process.env.VITE_R2_PUBLIC_URL));
-vi.hoisted(() => {
-  // @ts-expect-error probe only
-  process.env.VITE_R2_PUBLIC_URL = 'https://hoisted-probe.example';
-});
-// eslint-disable-next-line no-console
-console.log('PROBE3 post-hoisted process.env:', JSON.stringify(process.env.VITE_R2_PUBLIC_URL));
-
 import type { BrainExecutionProfile, BootCapabilities } from '../infra/types';
 import type { Manifest } from '../infra/manifest';
 import { preflightBrain } from '../infra/preflight';
@@ -78,12 +69,12 @@ function variant(filename: string, seed: string) {
   };
 }
 
-function manifest(): Manifest {
+function manifest(withQ3 = false): Manifest {
   return {
     database: {
       seed: {
-        url: 'https://r2.test/poke-breeder-test/db/pokedex-seed-a736df6cb172.json.gz',
-        filename: 'pokedex-seed-a736df6cb172.json.gz',
+        url: 'https://r2.test/poke-breeder-test/db/pokedex-seed-934a990f8078.json.gz',
+        filename: 'pokedex-seed-934a990f8078.json.gz',
         sizeBytes: 100,
         sha256: 'a'.repeat(64),
         compression: 'gzip',
@@ -105,7 +96,13 @@ function manifest(): Manifest {
         variants: {
           q4_k_m: variant('plus.gguf', 'b'),
           q4_k_s: null,
-          q3_k_m: null,
+          q3_k_m: withQ3
+            ? {
+                ...variant('plus-q3.gguf', 'c'),
+                quant: 'Q3_K_M' as const,
+                targetTier: 'ios_experimental' as const,
+              }
+            : null,
         },
       },
     },
@@ -117,6 +114,8 @@ class FakeWorker {
   onerror: ((event: any) => void) | null = null;
   posted: any[] = [];
   autoComplete = true;
+  /** R2-DELTA-14: hold infer messages so tests drive completion order manually. */
+  deferInfer = false;
 
   postMessage(message: any): void {
     this.posted.push(message);
@@ -141,6 +140,7 @@ class FakeWorker {
         this.onmessage?.(new MessageEvent('message', { data: { type: 'loaded', ok: true } }));
       }, 3);
     } else if (message.type === 'infer') {
+      if (this.deferInfer) return;
       setTimeout(() => {
         this.onmessage?.(new MessageEvent('message', { data: { type: 'token', id: message.id, text: 'hello ' } }));
       }, 0);
@@ -150,6 +150,11 @@ class FakeWorker {
     }
   }
 
+  /** Test helper: deliver an arbitrary worker→main message for a given id. */
+  emit(data: any): void {
+    this.onmessage?.(new MessageEvent('message', { data }));
+  }
+
   terminate(): void {}
 }
 
@@ -157,13 +162,21 @@ function tick(ms = 20): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function makeStore(options: { worker?: FakeWorker; preflightImpl?: typeof preflightBrain; sessionStorage?: Storage } = {}) {
+function makeStore(
+  options: {
+    worker?: FakeWorker;
+    preflightImpl?: typeof preflightBrain;
+    sessionStorage?: Storage;
+    capabilities?: BootCapabilities;
+  } = {},
+  manifestOptions: { withQ3?: boolean } = {},
+) {
   const worker = options.worker ?? new FakeWorker();
   const store = new BrainStore({
     workerFactory: () => worker as unknown as Worker,
     preflight: options.preflightImpl ?? (async () => profile()),
-    capabilities: caps(),
-    manifest: manifest(),
+    capabilities: options.capabilities ?? caps(),
+    manifest: manifest(manifestOptions.withQ3),
     r2BaseUrl: 'https://r2.test/poke-breeder-test',
     sessionStorage: options.sessionStorage ?? sessionStorage,
     localStorage,
@@ -179,7 +192,7 @@ beforeEach(() => {
   // loopback/lookalike rejection assertions below. Delete the ambient value so
   // every test only sees the resolution paths it exercises. `undefined` deletes
   // the variable (vitest 3); stubbing '' would keep the fallback truthy-empty.
-  vi.stubEnv('VITE_R2_PUBLIC_URL', 'https://stub-probe.example');
+  vi.stubEnv('VITE_R2_PUBLIC_URL', undefined);
 });
 
 afterEach(() => {
@@ -190,18 +203,6 @@ afterEach(() => {
 });
 
 describe('B09a · brainStore lifecycle', () => {
-  it('PROBE static vs fresh import', async () => {
-    window.history.replaceState(null, '', '/');
-    // eslint-disable-next-line no-console
-    console.log('PROBE3 static import:', JSON.stringify(resolveR2BaseUrl()));
-    process.env.VITE_R2_PUBLIC_URL = 'https://direct-write.example';
-    vi.resetModules();
-    const fresh = (await import('./brainStore')) as { resolveR2BaseUrl: typeof resolveR2BaseUrl };
-    // eslint-disable-next-line no-console
-    console.log('PROBE3 after direct write + fresh:', JSON.stringify(fresh.resolveR2BaseUrl()));
-    expect(true).toBe(true);
-  });
-
   it('resolves the ?r2= dev pilot origin', () => {
     window.history.replaceState(null, '', '/?r2=http://127.0.0.1:4174/');
     expect(resolveR2BaseUrl()).toBe('http://127.0.0.1:4174');
@@ -369,6 +370,297 @@ describe('B09a · brainStore lifecycle', () => {
       })
     ).rejects.toMatchObject({ name: 'AbortError' });
     expect(worker.posted.filter((m) => m.type === 'infer')).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// C14 · R2-DELTA-1 / R2-DELTA-2 / R2-DELTA-14
+// ---------------------------------------------------------------------------
+
+function safeGuardProfile(): BrainExecutionProfile {
+  return profile({
+    tier: 'SAFE_GUARD',
+    requiresUserOptIn: true,
+    optInReasons: ['ios'],
+    wllamaConfig: {
+      n_ctx: 768,
+      n_batch: 128,
+      n_threads: 2,
+      kvCacheType: 'q8_0',
+      disablePromptCache: true,
+      enableThinking: false,
+    },
+  });
+}
+
+describe('C14 · R2-DELTA-1 · model variant from the execution profile/tier', () => {
+  it('SAFE_GUARD confirmed opt-in downloads Q3_K_M with the documented Q3 config', async () => {
+    const { store, worker } = makeStore(
+      {
+        capabilities: caps({ isIOS: true }),
+        preflightImpl: (async () => safeGuardProfile()) as typeof preflightBrain,
+      },
+      { withQ3: true },
+    );
+
+    await store.activate();
+    expect(store.getSnapshot().status).toBe('safe-guard');
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
+
+    await store.bootAnyway();
+    await tick();
+
+    const download = worker.posted.find((m) => m.type === 'download');
+    expect(download.params.filename).toBe('plus-q3.gguf');
+    expect(download.params.config).toMatchObject({
+      n_ctx: 768,
+      n_threads: 2,
+      kvCacheType: 'q8_0',
+    });
+  });
+
+  it('falls back to Q4_K_M when the manifest carries no Q3_K_M variant', async () => {
+    const { store, worker } = makeStore({
+      capabilities: caps({ isIOS: true }),
+      preflightImpl: (async () => safeGuardProfile()) as typeof preflightBrain,
+    });
+
+    await store.activate();
+    await store.bootAnyway();
+    await tick();
+
+    const download = worker.posted.find((m) => m.type === 'download');
+    expect(download.params.filename).toBe('plus.gguf');
+  });
+
+  it('never selects Q3_K_M without the confirmed SAFE_GUARD opt-in', async () => {
+    const { store, worker } = makeStore({}, { withQ3: true });
+
+    // FULL desktop + bootAnyway (sentinel-style bypass) is NOT the Q3 opt-in.
+    await store.activate();
+    await store.bootAnyway();
+    await tick();
+
+    const download = worker.posted.find((m) => m.type === 'download');
+    expect(download.params.filename).toBe('plus.gguf');
+
+    // SAFE_GUARD device without the opt-in never downloads at all.
+    const guarded = makeStore(
+      {
+        capabilities: caps({ isIOS: true }),
+        preflightImpl: (async () => safeGuardProfile()) as typeof preflightBrain,
+      },
+      { withQ3: true },
+    );
+    await guarded.store.activate();
+    expect(guarded.store.getSnapshot().status).toBe('safe-guard');
+    expect(guarded.worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
+  });
+});
+
+describe('C14 · R2-DELTA-2 · hard resource gates (bootAnyway never bypasses them)', () => {
+  it('insufficient quota stops before any download, even through bootAnyway', async () => {
+    const { store, worker } = makeStore({
+      preflightImpl: (async () =>
+        profile({ hasEnoughQuota: false, canRunLocally: false })) as typeof preflightBrain,
+    });
+
+    await store.activate();
+    await store.bootAnyway();
+    await tick();
+
+    expect(store.getSnapshot().status).toBe('error');
+    expect(store.getSnapshot().error?.code).toBe('OOM_GUARD');
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
+  });
+
+  it('unknown quota/usage fails conservatively through the real preflight math', async () => {
+    const worker = new FakeWorker();
+    const store = new BrainStore({
+      workerFactory: () => worker as unknown as Worker,
+      preflight: preflightBrain, // real implementation, real quota math
+      capabilities: caps(),
+      manifest: manifest(),
+      // No r2BaseUrl ⇒ preflight skips the HEAD probe (no network in tests).
+      sessionStorage,
+      localStorage,
+      estimate: async () => ({ quotaBytes: null, usageBytes: null }),
+    });
+
+    await store.activate();
+    await store.bootAnyway();
+
+    expect(store.getSnapshot().status).toBe('error');
+    expect(store.getSnapshot().error?.code).toBe('OOM_GUARD');
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
+  });
+
+  it('canRunLocally=false (R2 unreachable, nothing cached) stops with an Eyes fallback, even through bootAnyway', async () => {
+    const { store, worker } = makeStore({
+      preflightImpl: (async () =>
+        profile({ hasEnoughQuota: true, canRunLocally: false, r2Reachable: false })) as typeof preflightBrain,
+    });
+
+    await store.activate();
+    await store.bootAnyway();
+    await tick();
+
+    expect(store.getSnapshot().status).toBe('error');
+    expect(store.getSnapshot().error?.code).toBe('R2_UNREACHABLE');
+    expect(store.getSnapshot().error?.message.toLowerCase()).toContain('eyes');
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
+  });
+
+  it('bootAnyway still bypasses the non-hard SAFE_GUARD/crash-sentinel prompt', async () => {
+    sessionStorage.setItem('brain_boot_state', 'loading');
+    const { store, worker } = makeStore();
+
+    await store.activate();
+    expect(store.getSnapshot().status).toBe('safe-guard');
+
+    await store.bootAnyway();
+    await tick();
+
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(1);
+    expect(store.getSnapshot().status).toBe('online');
+  });
+});
+
+describe('C14 · R2-DELTA-14 · concurrent inference state', () => {
+  it('a first completion does not clear a still-running inference', async () => {
+    const worker = new FakeWorker();
+    worker.deferInfer = true;
+    const { store } = makeStore({ worker });
+
+    const p1 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'one',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+    const p2 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'two',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+
+    expect(store.getSnapshot().inferring).toBe(true);
+
+    worker.emit({ type: 'done', id: 1, text: 'first' });
+    await expect(p1).resolves.toBe('first');
+    expect(store.getSnapshot().inferring).toBe(true); // second turn still running
+
+    worker.emit({ type: 'done', id: 2, text: 'second' });
+    await expect(p2).resolves.toBe('second');
+    expect(store.getSnapshot().inferring).toBe(false);
+  });
+
+  it('a first rejection does not clear a still-running inference either', async () => {
+    const worker = new FakeWorker();
+    worker.deferInfer = true;
+    const { store } = makeStore({ worker });
+
+    const p1 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'one',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+    const p2 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'two',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+
+    worker.emit({ type: 'error', id: 1, code: 'INFERENCE_ERROR', message: 'boom' });
+    await expect(p1).rejects.toMatchObject({ message: 'boom' });
+    expect(store.getSnapshot().inferring).toBe(true);
+
+    worker.emit({ type: 'done', id: 2, text: 'second' });
+    await expect(p2).resolves.toBe('second');
+    expect(store.getSnapshot().inferring).toBe(false);
+  });
+
+  it('streams tokens per request — concurrent turns never interleave output', async () => {
+    const worker = new FakeWorker();
+    worker.deferInfer = true;
+    const { store } = makeStore({ worker });
+
+    const tokens1: string[] = [];
+    const tokens2: string[] = [];
+    const p1 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'one',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+      onToken: (chunk) => tokens1.push(chunk),
+    });
+    const p2 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'two',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+      onToken: (chunk) => tokens2.push(chunk),
+    });
+
+    worker.emit({ type: 'token', id: 1, text: 'A1 ' });
+    worker.emit({ type: 'token', id: 2, text: 'B1 ' });
+    worker.emit({ type: 'token', id: 1, text: 'A2 ' });
+    worker.emit({ type: 'token', id: 2, text: 'B2 ' });
+    worker.emit({ type: 'done', id: 1, text: 'A1 A2' });
+    worker.emit({ type: 'done', id: 2, text: 'B1 B2' });
+
+    await expect(p1).resolves.toBe('A1 A2');
+    await expect(p2).resolves.toBe('B1 B2');
+
+    // Each collector saw only its own chunks.
+    expect(tokens1).toEqual(['A1 ', 'A2 ']);
+    expect(tokens2).toEqual(['B1 ', 'B2 ']);
+    // The store-level stream shows the latest request's text, never a mix.
+    expect(store.getSnapshot().streamingText).toBe('B1 B2 ');
+  });
+
+  it('hardAbort stops every in-flight inference at once', async () => {
+    const worker = new FakeWorker();
+    worker.deferInfer = true;
+    const { store } = makeStore({ worker });
+
+    const p1 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'one',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+    const p2 = store.createLlmPort().generate({
+      system: 'sys',
+      prompt: 'two',
+      maxTokens: 32,
+      temperature: 0,
+      disablePromptCache: true,
+      enableThinking: false,
+    });
+
+    store.hardAbort();
+    await expect(p1).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(p2).rejects.toMatchObject({ name: 'AbortError' });
+    expect(store.getSnapshot().inferring).toBe(false);
+    expect(worker.posted.filter((m) => m.type === 'abort').length).toBeGreaterThanOrEqual(2);
   });
 });
 

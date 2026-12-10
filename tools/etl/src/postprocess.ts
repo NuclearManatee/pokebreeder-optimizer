@@ -62,6 +62,17 @@ const REGION_PREFIX: Record<string, string> = {
   paldea: 'Paldean',
 };
 
+/**
+ * Locale-independent UTF-16 code-unit comparator.
+ *
+ * `localeCompare` orders by the host's ICU locale (e.g. it sorts `porygon2` after
+ * `porygon-z` in many locales), which makes ETL output — and therefore QG1's
+ * byte-identical rebuild requirement — machine-dependent. Code-unit order is not.
+ */
+export function compareCodeUnit(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function buildAliases(node: PokemonNode, speciesBaseName: string): string[] {
   const aliases = new Set<string>([node.name, node.slug]);
   if (node.isRegional && node.region && REGION_PREFIX[node.region]) {
@@ -205,12 +216,17 @@ export function postprocessGraph(
       continue;
     }
 
+    // Ancestor chain from this node up to its base stage: [node, ..., baseStageSlug].
+    // Identical walk to the previous baseStageSlug computation, but the full path is
+    // retained so each node resolves its own lineage (B01-F1).
+    const chain: string[] = [p.slug];
+    const seen = new Set<string>(chain);
     let cur = p.slug;
-    const seen = new Set<string>([cur]);
     while (true) {
       const parent = parentOf.get(cur);
       if (parent && !seen.has(parent)) {
         seen.add(parent);
+        chain.push(parent);
         cur = parent;
         continue;
       }
@@ -227,29 +243,43 @@ export function postprocessGraph(
         const defSlug = defaultBySpecies.get(curNode.speciesSlug)!.slug;
         if (!seen.has(defSlug)) {
           seen.add(defSlug);
+          chain.push(defSlug);
           cur = defSlug;
           continue;
         }
       }
       break;
     }
-    p.baseStageSlug = cur;
+    p.baseStageSlug = chain[chain.length - 1]!;
 
-    // BFS from baseStageSlug for firstBreedableStageSlug
-    const queue = [p.baseStageSlug];
-    const visited = new Set<string>(queue);
+    // B01-F1: the first breedable stage on the path from baseStageSlug to *this node*.
+    // The previous BFS from the base returned the first breedable sibling in slug
+    // order, which mis-attributed branching lines (Tyrogue -> Hitmons, Toxtricity).
     let firstBreedable: string | null = null;
-    while (queue.length > 0) {
-      const slug = queue.shift()!;
-      const node = pokeBySlug.get(slug);
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const node = pokeBySlug.get(chain[i]!);
       if (node && node.canBreed) {
-        firstBreedable = slug;
+        firstBreedable = chain[i]!;
         break;
       }
-      for (const child of (childrenOf.get(slug) ?? []).sort()) {
-        if (!visited.has(child)) {
-          visited.add(child);
-          queue.push(child);
+    }
+    // Fallback for a baby/branching base stage that cannot be resolved on a single
+    // path: keep the deterministic breadth-first descendant search.
+    if (firstBreedable === null) {
+      const queue = [p.baseStageSlug];
+      const visited = new Set<string>(queue);
+      while (queue.length > 0) {
+        const slug = queue.shift()!;
+        const node = pokeBySlug.get(slug);
+        if (node && node.canBreed) {
+          firstBreedable = slug;
+          break;
+        }
+        for (const child of (childrenOf.get(slug) ?? []).sort(compareCodeUnit)) {
+          if (!visited.has(child)) {
+            visited.add(child);
+            queue.push(child);
+          }
         }
       }
     }
@@ -262,19 +292,19 @@ export function postprocessGraph(
     p.aliases = buildAliases(p, baseName);
   }
 
-  // 6. Deterministic sorting across all collections
+  // 6. Deterministic sorting across all collections (code-unit order, B01-F3)
   const bySlug = <T extends { slug: string }>(arr: T[]): T[] =>
-    [...arr].sort((a, b) => a.slug.localeCompare(b.slug));
+    [...arr].sort((a, b) => compareCodeUnit(a.slug, b.slug));
 
   const byFromTo = <T extends { from: string; to: string }>(arr: T[]): T[] =>
     [...arr].sort((a, b) =>
-      a.from !== b.from ? a.from.localeCompare(b.from) : a.to.localeCompare(b.to)
+      a.from !== b.from ? compareCodeUnit(a.from, b.from) : compareCodeUnit(a.to, b.to)
     );
 
   const sortedHasAbility = [...graph.hasAbility].sort((a, b) => {
-    if (a.from !== b.from) return a.from.localeCompare(b.from);
+    if (a.from !== b.from) return compareCodeUnit(a.from, b.from);
     if (a.props.slot !== b.props.slot) return a.props.slot - b.props.slot;
-    return a.to.localeCompare(b.to);
+    return compareCodeUnit(a.to, b.to);
   });
 
   return {

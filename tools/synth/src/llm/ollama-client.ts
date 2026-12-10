@@ -148,7 +148,9 @@ export class OllamaCloudClient {
   }
 
   private async waitForCooldownOutsideSlot(): Promise<void> {
-    const waitMs = this.cooldownUntilMs - Date.now();
+    // Injected clock only: mixing in Date.now() would compute the wait against a
+    // different time source than the one that set `cooldownUntilMs`.
+    const waitMs = this.cooldownUntilMs - this.now().getTime();
     if (waitMs > 0) await sleep(waitMs);
   }
 
@@ -270,9 +272,11 @@ export class OllamaCloudClient {
         const hintedMs = (err as { retryDelayMs?: number }).retryDelayMs;
         const baseDelay = hintedMs ?? Math.min(1000 * 2 ** attempt, 16_000);
         // Shared cooldown so the <=3 concurrent callers do not stampede a 429ing endpoint.
-        this.cooldownUntilMs = Math.max(this.cooldownUntilMs, Date.now() + baseDelay);
+        // All arithmetic below uses the injected clock exclusively.
+        const nowMs = this.now().getTime();
+        this.cooldownUntilMs = Math.max(this.cooldownUntilMs, nowMs + baseDelay);
         const jitter = Math.floor(Math.random() * Math.max(400, baseDelay * 0.5));
-        const cooldownWait = Math.max(0, this.cooldownUntilMs - Date.now());
+        const cooldownWait = Math.max(0, this.cooldownUntilMs - nowMs);
         this.onLog?.(
           `[ollama] ${request.model} retry ${attempt + 1}/${this.maxRetries} in ${Math.round((baseDelay + jitter + cooldownWait) / 1000)}s: ${
             err instanceof Error ? err.message.slice(0, 160) : String(err)

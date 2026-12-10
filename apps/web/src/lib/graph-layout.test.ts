@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { GraphEdgeVM, GraphNodeVM, GraphScene, QueryIntent } from '@pokebreeder/core';
-import { layoutGraph, NODE_HEIGHT, NODE_WIDTH } from './graph-layout';
+import { layoutFocusedGraph, layoutGraph, NODE_HEIGHT, NODE_WIDTH } from './graph-layout';
 
 function node(id: string, role: GraphNodeVM['role'], kind: GraphNodeVM['kind'] = 'pokemon'): GraphNodeVM {
   return { id, kind, label: id.replace(/^[^:]+:/, ''), role, capabilities: ['inspect'] };
@@ -92,5 +92,19 @@ describe('layoutGraph', () => {
     const second = layoutGraph(scene, 'egg_bridge');
     expect(second).toEqual(first);
     expect(JSON.parse(JSON.stringify(scene)) as unknown).toEqual(snapshot);
+  });
+
+  it('lays the merged focus scene out vertically on mobile and left-to-right on desktop', () => {
+    const scene = chainScene();
+    const mobile = layoutFocusedGraph(scene, { mobile: true });
+    const desktop = layoutFocusedGraph(scene, { mobile: false });
+
+    const yOf = (layout: ReturnType<typeof layoutFocusedGraph>, id: string) => layout.nodes.find((n) => n.id === id)!.y;
+    const xOf = (layout: ReturnType<typeof layoutFocusedGraph>, id: string) => layout.nodes.find((n) => n.id === id)!.x;
+
+    expect(yOf(mobile, 'poke:donor')).toBeLessThan(yOf(mobile, 'poke:bridge'));
+    expect(yOf(mobile, 'poke:bridge')).toBeLessThan(yOf(mobile, 'poke:target'));
+    expect(xOf(desktop, 'poke:donor')).toBeLessThan(xOf(desktop, 'poke:bridge'));
+    expect(xOf(desktop, 'poke:bridge')).toBeLessThan(xOf(desktop, 'poke:target'));
   });
 });

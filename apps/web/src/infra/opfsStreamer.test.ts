@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
 import {
+  readSeedCacheState,
   streamSeed,
+  streamSeedIntoMemory,
   verifySeedBytes,
   type PartFile,
   type SeedDescriptor,
@@ -245,6 +247,37 @@ describe('streamSeed', () => {
     expect(part.snapshot().length).toBeGreaterThan(0);
   });
 
+  it('runs the pause cleanup exactly once (R2-B07a1-12: fail() never re-enters)', async () => {
+    let closes = 0;
+    const part = memoryPart();
+    const counted: PartFile = { ...part, close: async () => { closes += 1; } };
+    const d = deps({ openPart: async () => counted, pause: { requested: true } });
+    await expect(streamSeed(seed(), d)).rejects.toMatchObject({ code: 'PAUSED' });
+    expect(closes).toBe(1);
+    expect(d.removed).toEqual([]);
+  });
+
+  it('removes the .part exactly once on a mid-stream abort (R2-B07a1-12)', async () => {
+    const controller = new AbortController();
+    const d = deps({
+      signal: controller.signal,
+      fetchRange: async () => ({
+        response: new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controllerStream) {
+              controllerStream.enqueue(PAYLOAD.slice(0, 3));
+            },
+          }),
+          { status: 206 },
+        ),
+        restarted: false,
+      }),
+      progress: () => controller.abort(),
+    });
+    await expect(streamSeed(seed(), d)).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(d.removed).toEqual([`${seed().filename}.part`]);
+  });
+
   it('requires ETag and range support', async () => {
     const noEtag = deps({ head: async () => ({ url: '', etag: null, sizeBytes: 1, acceptRangesBytes: true }) });
     await expect(streamSeed(seed(), noEtag)).rejects.toMatchObject({ code: 'RANGE_UNSUPPORTED' });
@@ -268,5 +301,132 @@ describe('verifySeedBytes', () => {
     await expect(verifySeedBytes(PAYLOAD, seed({ sha256: 'f'.repeat(64) }), sha256Factory())).rejects.toMatchObject({
       code: 'SEED_INTEGRITY',
     });
+  });
+});
+
+describe('streamSeedIntoMemory (B07a1-M3 / R2-B07a1-7)', () => {
+  function chunkedResponse(chunks: Uint8Array[]): Response {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk);
+        controller.close();
+      },
+    });
+    return new Response(body, { status: 200 });
+  }
+
+  it('streams the body into memory and emits cumulative progress', async () => {
+    const progress: Array<{ bytesLoaded: number; bytesTotal: number }> = [];
+    const bytes = await streamSeedIntoMemory(seed(), {
+      fetch: (async () => chunkedResponse([PAYLOAD.slice(0, 6), PAYLOAD.slice(6)])) as unknown as typeof fetch,
+      progress: (p) => progress.push({ bytesLoaded: p.bytesLoaded, bytesTotal: p.bytesTotal }),
+    });
+    expect(bytes).toEqual(PAYLOAD);
+    expect(progress).toEqual([
+      { bytesLoaded: 6, bytesTotal: PAYLOAD.length },
+      { bytesLoaded: PAYLOAD.length, bytesTotal: PAYLOAD.length },
+    ]);
+  });
+
+  it('rejects a non-OK response as R2_UNREACHABLE', async () => {
+    await expect(
+      streamSeedIntoMemory(seed(), { fetch: (async () => new Response('nope', { status: 502 })) as unknown as typeof fetch }),
+    ).rejects.toMatchObject({ code: 'R2_UNREACHABLE' });
+  });
+
+  it('enforces the transfer-time size cap mid-stream', async () => {
+    await expect(
+      streamSeedIntoMemory(seed({ sizeBytes: PAYLOAD.length - 1 }), {
+        fetch: (async () => chunkedResponse([PAYLOAD])) as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'SEED_INTEGRITY' });
+  });
+
+  it('honours abort between chunks and cancels the reader', async () => {
+    const controller = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controllerStream) {
+        controllerStream.enqueue(PAYLOAD.slice(0, 4));
+        controllerStream.enqueue(PAYLOAD.slice(4));
+        controllerStream.close();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    await expect(
+      streamSeedIntoMemory(seed(), {
+        fetch: (async () => new Response(body, { status: 200 })) as unknown as typeof fetch,
+        signal: controller.signal,
+        progress: () => controller.abort(),
+      }),
+    ).rejects.toMatchObject({ code: 'ABORTED' });
+    expect(cancelled).toBe(true);
+  });
+
+  it('falls back to arrayBuffer when the body stream is absent', async () => {
+    const bytes = await streamSeedIntoMemory(seed(), {
+      fetch: (async () => new Response(null, { status: 200 })) as unknown as typeof fetch,
+    });
+    expect(bytes.length).toBe(0);
+  });
+});
+
+describe('readSeedCacheState (R2-B07a1-4)', () => {
+  function fakeRoot(seedEntries: Record<string, number>): FileSystemDirectoryHandle {
+    const seedDir = {
+      async *[Symbol.asyncIterator]() {
+        for (const [name, size] of Object.entries(seedEntries)) {
+          yield [name, { kind: 'file', getFile: async () => ({ size }) }] as unknown as FileSystemHandle;
+        }
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    const metaDir = {
+      getFileHandle: async () => {
+        throw new DOMException('not found', 'NotFoundError');
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    return {
+      getDirectoryHandle: async (name: string, options?: { create?: boolean }) => {
+        if (name === 'pokedex-seed') return seedDir;
+        if (name === 'pokedex-meta') return metaDir;
+        throw new DOMException('not found', 'NotFoundError');
+      },
+    } as unknown as FileSystemDirectoryHandle;
+  }
+
+  it('counts a zero-byte .part as existing, not as absent', async () => {
+    const state = await readSeedCacheState(fakeRoot({ [`${seed().filename}.part`]: 0 }), seed().filename);
+    expect(state.partExists).toBe(true);
+    expect(state.partBytes).toBe(0);
+    expect(state.ready).toBe(false);
+    expect(state.orphans).toBe(0);
+  });
+
+  it('still reports partExists: false without a .part and counts foreign orphans', async () => {
+    const state = await readSeedCacheState(
+      fakeRoot({ [seed().filename]: 100, 'pokedex-seed-ffffffffffff.json.gz.part': 5 }),
+      seed().filename,
+    );
+    expect(state.partExists).toBe(false);
+    expect(state.ready).toBe(true);
+    expect(state.orphans).toBe(1);
+  });
+
+  it('excludes GGUF model files (.ready and .part) from the seed orphan count (R2-B07a2-14)', async () => {
+    const state = await readSeedCacheState(
+      fakeRoot({
+        [seed().filename]: 100,
+        'brain-q4_k_m-abcdef123456.gguf': 500,
+        'brain-q4_k_m-abcdef123456.gguf.part': 50,
+        'brain-q3_k_m-0987654321ff.gguf.part': 7,
+      }),
+      seed().filename,
+    );
+    // The Brain worker streams its own GGUFs into SEED_DIR; they are owned by
+    // the model lifecycle (purgeStaleGgufFiles / Clear Brain Cache), not by
+    // the seed orphan gate.
+    expect(state.orphans).toBe(0);
   });
 });

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import gc
 import importlib.util
 import json
 import math
@@ -27,6 +28,8 @@ from typing import Any
 # real failures are printed explicitly with a timestamp below.
 os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+# Must be set before the first `import torch`: reduces allocator fragmentation on a 24 GB card.
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 warnings.filterwarnings("ignore")
 
 
@@ -44,21 +47,41 @@ def _load_ledger_module() -> Any:
     return mod
 
 
+# Domain mandate (docs/domains/ml-training-gguf.md §3.2 Core Hyperparameters):
+# lora_dropout = 0.05 in every LoRA branch (Unsloth, HF/PEFT, and Stage 2 QAT).
+LORA_DROPOUT = 0.05
+
+
+def _is_sha40(value: str) -> bool:
+    return len(value) == 40 and all(c in "0123456789abcdef" for c in value)
+
+
 def git_head_sha(repo_root: Path) -> str:
+    """
+    Resolve training provenance or fail fast.
+
+    Never returns the all-zero SHA: an unusable provenance value must abort the
+    run instead of wasting GPU time on a report that `verify-r2-staging.mjs`
+    would reject (`git_sha` of 40 zeros).
+    """
     try:
         out = subprocess.check_output(
             ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
             text=True,
             stderr=subprocess.DEVNULL,
         ).strip()
-        if len(out) == 40:
+        if _is_sha40(out) and out != "0" * 40:
             return out
     except Exception:
         pass
     env_sha = os.environ.get("GIT_SHA", "").strip().lower()
-    if len(env_sha) == 40 and all(c in "0123456789abcdef" for c in env_sha):
+    if _is_sha40(env_sha) and env_sha != "0" * 40:
         return env_sha
-    return "0" * 40
+    raise RuntimeError(
+        "Training provenance unavailable: `git rev-parse HEAD` failed and GIT_SHA "
+        "is unset, malformed, or all-zero. Refusing to train without a real "
+        "40-hex commit SHA; set GIT_SHA (or run inside a Git checkout) and retry."
+    )
 
 
 def build_pretokenized_splits(
@@ -189,12 +212,18 @@ def main() -> int:
     t0 = time.monotonic()
     ledger_mod = _load_ledger_module()
 
+    # Fail fast on provenance before any GPU or Gate work: never train for hours
+    # on a run whose report would carry an all-zero git_sha (B04-M5).
+    git_sha = git_head_sha(Path.cwd())
+    print(f"[train] Provenance git_sha={git_sha}")
+
     print("[train] Step 1: Running blocking Gate 1 (Token Ledger) & Gate 2 (Chat Template Parity)...")
     ledger_report = ledger_mod.run_token_ledger(
         data_dir=args.data_dir,
         contracts_dir=args.contracts_dir,
         base_model=args.base_model,
         max_length=args.max_length,
+        mode=args.mode,
     )
     if not ledger_report["passed"]:
         for err in ledger_report["diagnostics"]["failures"]:
@@ -282,12 +311,12 @@ def main() -> int:
             r=args.lora_r,
             lora_alpha=args.lora_alpha,
             target_modules="all-linear",
-            lora_dropout=0.0,
+            lora_dropout=LORA_DROPOUT,
             bias="none",
             use_gradient_checkpointing="unsloth",
             random_state=args.seed,
         )
-        effective_dropout = 0.0
+        effective_dropout = LORA_DROPOUT
     except Exception as unsloth_exc:
         print(f"[train] Using standard HF Transformers + PEFT BF16 path ({unsloth_exc})")
         base_model_obj = AutoModelForCausalLM.from_pretrained(
@@ -302,12 +331,12 @@ def main() -> int:
             r=args.lora_r,
             lora_alpha=args.lora_alpha,
             target_modules="all-linear",
-            lora_dropout=0.05,
+            lora_dropout=LORA_DROPOUT,
             bias="none",
             task_type="CAUSAL_LM",
         )
         peft_model = get_peft_model(base_model_obj, lora_cfg)
-        effective_dropout = 0.05
+        effective_dropout = LORA_DROPOUT
 
     class SplitValCallback(TrainerCallback):
         def __init__(self, save_best_dir: Path, initial_best_a: float | None = None) -> None:
@@ -325,8 +354,8 @@ def main() -> int:
         def on_evaluate(self, cb_args: Any, state: Any, control: Any, model: Any = None, metrics: dict[str, Any] | None = None, **kwargs: Any) -> None:
             if model is None:
                 return
-            loss_a = compute_split_loss(model, val_a, pad_id=pad_id)
-            loss_b = compute_split_loss(model, val_b, pad_id=pad_id)
+            loss_a = compute_split_loss(model, val_a, pad_id=pad_id, batch_size=2)
+            loss_b = compute_split_loss(model, val_b, pad_id=pad_id, batch_size=2)
             val_total = float((metrics or {}).get("eval_loss", (loss_a + loss_b) / 2.0))
             pt = {
                 "step": int(state.global_step),
@@ -376,7 +405,7 @@ def main() -> int:
         output_dir=str(s1_dir),
         num_train_epochs=stage1_epochs,
         per_device_train_batch_size=args.batch_size,
-        per_device_eval_batch_size=args.batch_size,
+        per_device_eval_batch_size=1,
         gradient_accumulation_steps=args.grad_accum,
         learning_rate=stage1_lr,
         lr_scheduler_type="cosine",
@@ -384,6 +413,8 @@ def main() -> int:
         weight_decay=0.01,
         max_grad_norm=1.0,
         bf16=True,
+        prediction_loss_only=True,
+        eval_accumulation_steps=1,
         logging_steps=max(1, min(20, s1_eval_steps)),
         eval_strategy="steps",
         eval_steps=s1_eval_steps,
@@ -433,6 +464,11 @@ def main() -> int:
         torchao_version = "not-installed"
 
     # Stage 2: Late-stage TorchAO int4 fake-quantization QAT (with documented escape hatch)
+    # Free Stage 1 GPU memory before Stage 2 loads a second full base model.
+    del s1_trainer, peft_model, base_model_obj
+    gc.collect()
+    torch.cuda.empty_cache()
+
     if not args.disable_stage2_qat:
         try:
             from torchao.quantization.qat import IntxFakeQuantizeConfig, QATConfig  # type: ignore
@@ -466,7 +502,7 @@ def main() -> int:
                     r=args.lora_r,
                     lora_alpha=args.lora_alpha,
                     target_modules="all-linear",
-                    lora_dropout=0.05,
+                    lora_dropout=LORA_DROPOUT,
                     bias="none",
                     task_type="CAUSAL_LM",
                 ),
@@ -479,7 +515,7 @@ def main() -> int:
                 output_dir=str(s2_dir),
                 num_train_epochs=stage2_epochs,
                 per_device_train_batch_size=args.batch_size,
-                per_device_eval_batch_size=args.batch_size,
+                per_device_eval_batch_size=1,
                 gradient_accumulation_steps=args.grad_accum,
                 learning_rate=stage2_lr,
                 lr_scheduler_type="cosine",
@@ -487,6 +523,8 @@ def main() -> int:
                 weight_decay=0.01,
                 max_grad_norm=1.0,
                 bf16=True,
+                prediction_loss_only=True,
+                eval_accumulation_steps=1,
                 logging_steps=max(1, min(20, s2_eval_steps)),
                 eval_strategy="steps",
                 eval_steps=s2_eval_steps,
@@ -563,7 +601,7 @@ def main() -> int:
         "schema_version": "1.0.0",
         "run_id": f"train-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{args.mode}",
         "created_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "git_sha": git_head_sha(Path.cwd()),
+        "git_sha": git_sha,
         "contract_version": ledger_report["contract_version"],
         "dsl_gbnf_sha256": ledger_report["dsl_gbnf_sha256"],
         "run_mode": args.mode,
@@ -608,7 +646,6 @@ def main() -> int:
                 "lr_scheduler": "cosine",
                 "warmup_ratio": 0.05,
                 "eval_interval_epochs": eval_interval_epochs if stage2_enabled else 0,
-                "failure_reason": qat_failure_reason,
             },
         },
         "token_ledger": ledger_report["token_ledger"],

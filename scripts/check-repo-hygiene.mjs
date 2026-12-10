@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 const MAX_TRACKED_FILE_BYTES = 512 * 1024;
 
 const BANNED_BINARY_RE = /\.(gguf|safetensors|imatrix|pt|pth|bin|dat)$/i;
-const BANNED_MEDIA_RE = /\.(png|jpg|jpeg|gif|webp|svg|ico|mp3|wav|ogg|flac|m4a)$/i;
+const BANNED_MEDIA_RE = /\.(png|jpg|jpeg|gif|webp|svg|ico|mp3|wav|ogg|flac|m4a|woff|woff2|ttf|otf|eot)$/i;
 const BANNED_LOCKFILES = new Set([
   'pnpm-lock.yaml',
   'pnpm-workspace.yaml',
@@ -15,10 +15,42 @@ const BANNED_LOCKFILES = new Set([
   'bun.lock',
 ]);
 const BANNED_SECRET_PATTERNS = [
-  /(?:OLLAMA_API_KEY|RUNPOD_API_KEY|HF_TOKEN|R2_SECRET_ACCESS_KEY|R2_ACCESS_KEY_ID)\s*=\s*['"]?[A-Za-z0-9_\-/+=]{12,}/,
+  // `[ \t]*` (not `\s*`) so an empty key followed by the next line's key name
+  // cannot be misread as a value across a line break (e.g. empty .env.example
+  // templates like "OLLAMA_API_KEY=\nRUNPOD_API_KEY=").
+  /(?:OLLAMA_API_KEY|RUNPOD_API_KEY|HF_TOKEN|R2_SECRET_ACCESS_KEY|R2_ACCESS_KEY_ID)[ \t]*=[ \t]*['"]?[A-Za-z0-9_\-/+=]{12,}/,
 ];
 const PROHIBITED_IP_KEYS_RE = /\b(flavor_text|flavorText|sprite_url|spriteUrl|artwork_url|artworkUrl|cry_url|cryUrl)\b/;
 const BANNED_COPYLEFT_HEADER_RE = /GNU (?:GENERAL|LESSER|AFFERO) PUBLIC LICENSE/i;
+
+// Content markers of vendored `unsloth*` source code. Plain `import unsloth` /
+// `from unsloth import ...` usage backed by `ml/requirements-training.txt` is
+// allowed (dynamic ephemeral RunPod installs); only copied *source* is
+// prohibited. Markers target unsloth/unsloth-zoo provenance headers and
+// upstream source URLs, which never appear in legitimate usage code.
+const VENDORED_UNSLOTH_CONTENT_RE = [
+  /(?:^|\n)\s*#\s*Copyright\s*\(c\)\s*\d{4}[^\n]*(?:Daniel Han|Unsloth Foundation|unsloth\.ai)/i,
+  /(?:^|\n)\s*#\s*[^\n]*(?:Unsloth Foundation|unslothai)/i,
+  /https?:\/\/github\.com\/unslothai\/(?:unsloth|unsloth-zoo)\/(?:blob|tree)\//i,
+];
+
+// Required .gitattributes rules (sole tracked binary + text normalization).
+const REQUIRED_GITATTRIBUTES_RULES = [
+  { test: /^\*\s+text=auto/m, message: '.gitattributes must normalize text files (missing "* text=auto" rule).' },
+  { test: /^data\/pokedex\.rl\s+binary\b/m, message: '.gitattributes must mark the sole tracked binary "data/pokedex.rl" with the binary attribute.' },
+];
+
+// Mandatory README.md headings per docs/domains/licensing-and-ip.md §3.3.
+const REQUIRED_README_HEADINGS = [
+  'Use case',
+  'How it uses Relate',
+  'Setup and run',
+  'Where the data lives',
+  'Where to find what',
+  'License & Attribution',
+  'AI & Third-Party Disclosure',
+  'Unofficial Project & IP Disclaimer',
+];
 
 function runGit(rootDir, args) {
   return execFileSync('git', args, {
@@ -38,6 +70,31 @@ function listRepoFiles(rootDir) {
     .map((s) => s.trim())
     .filter(Boolean);
   return Array.from(new Set([...tracked, ...staged]));
+}
+
+/**
+ * Scans `git rev-list --objects --all` output lines for prohibited binaries,
+ * weights, and media in tracked history. Secrets are intentionally NOT scanned
+ * here: history lines carry only object paths, never content.
+ * @param {string[]} histObjects
+ * @param {string[]} [errors]
+ * @returns {string[]}
+ */
+export function scanGitHistoryLines(histObjects, errors = []) {
+  for (const line of histObjects) {
+    const spaceIdx = line.indexOf(' ');
+    if (spaceIdx === -1) continue;
+    const histPath = line.slice(spaceIdx + 1).trim();
+    if (!histPath) continue;
+    if (BANNED_BINARY_RE.test(histPath)) {
+      if (histPath !== 'data/pokedex.rl') {
+        errors.push(`Prohibited binary/weight file in Git history: ${histPath}`);
+      }
+    } else if (BANNED_MEDIA_RE.test(histPath) && !histPath.startsWith('docs/')) {
+      errors.push(`Prohibited media asset in Git history: ${histPath}`);
+    }
+  }
+  return errors;
 }
 
 /**
@@ -62,9 +119,22 @@ export function runHygieneChecks(rootDir = process.cwd(), options = {}) {
     errors.push('Missing README.md at repository root.');
   } else {
     const readme = readFileSync(readmePath, 'utf8');
-    for (const heading of ['License & Attribution', 'AI & Third-Party Disclosure', 'Unofficial Project & IP Disclaimer']) {
+    for (const heading of REQUIRED_README_HEADINGS) {
       if (!readme.includes(heading)) {
         errors.push(`README.md is missing required compliance section: "${heading}"`);
+      }
+    }
+  }
+
+  // 1b. Required .gitattributes rules (binary attribute for the sole tracked binary)
+  const gitattributesPath = join(rootDir, '.gitattributes');
+  if (!existsSync(gitattributesPath)) {
+    errors.push('Missing .gitattributes file.');
+  } else {
+    const gitattributes = readFileSync(gitattributesPath, 'utf8');
+    for (const rule of REQUIRED_GITATTRIBUTES_RULES) {
+      if (!rule.test.test(gitattributes)) {
+        errors.push(rule.message);
       }
     }
   }
@@ -93,16 +163,7 @@ export function runHygieneChecks(rootDir = process.cwd(), options = {}) {
     try {
       runGit(rootDir, ['rev-parse', '--verify', 'HEAD']);
       const histObjects = runGit(rootDir, ['rev-list', '--objects', '--all']).split(/\r?\n/);
-      for (const line of histObjects) {
-        const spaceIdx = line.indexOf(' ');
-        if (spaceIdx === -1) continue;
-        const histPath = line.slice(spaceIdx + 1).trim();
-        if (histPath && (histPath === 'imatrix.dat' || histPath.endsWith('/imatrix.dat') || BANNED_BINARY_RE.test(histPath))) {
-          if (histPath !== 'data/pokedex.rl') {
-            errors.push(`Prohibited binary/weight file in Git history: ${histPath}`);
-          }
-        }
-      }
+      scanGitHistoryLines(histObjects, errors);
     } catch {
       // Unborn repository (no commits yet) — skip history scan.
     }
@@ -133,6 +194,18 @@ export function runHygieneChecks(rootDir = process.cwd(), options = {}) {
 
     if (rel.startsWith('ml/') && /unsloth/i.test(rel)) {
       errors.push(`Vendored unsloth* code is prohibited in ml/: ${rel}`);
+    }
+
+    // Content-aware vendored-unsloth detection: a renamed path in ml/ whose
+    // content carries unsloth/unsloth-zoo source provenance markers.
+    if (rel.startsWith('ml/') && rel !== 'ml/requirements-training.txt' && rel.endsWith('.py')) {
+      const absUnsloth = join(rootDir, rel);
+      if (existsSync(absUnsloth) && statSync(absUnsloth).isFile()) {
+        const content = readFileSync(absUnsloth, 'utf8');
+        if (VENDORED_UNSLOTH_CONTENT_RE.some((re) => re.test(content))) {
+          errors.push(`Vendored unsloth* code is prohibited in ml/ (content markers in ${rel})`);
+        }
+      }
     }
 
     if (BANNED_MEDIA_RE.test(rel) && !rel.startsWith('docs/')) {
@@ -182,7 +255,11 @@ export function runHygieneChecks(rootDir = process.cwd(), options = {}) {
       }
     }
 
-    if (rel !== '.env.example' && !rel.startsWith('docs/') && !rel.endsWith('.test.mjs')) {
+    // The tracked .env.example template IS scanned for credential patterns;
+    // actual .env files are never read here (they can never be tracked — see
+    // the .env* presence rule above). docs/ and *.test.mjs exclusions are part
+    // of the documented exclusion matrix in check-repo-hygiene.test.mjs.
+    if (!rel.startsWith('docs/') && !rel.endsWith('.test.mjs')) {
       const content = readFileSync(abs, 'utf8');
       for (const re of BANNED_SECRET_PATTERNS) {
         if (re.test(content)) {

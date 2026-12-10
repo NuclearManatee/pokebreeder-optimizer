@@ -9,8 +9,8 @@ const CONSTRAINT_CHIPS: ReadonlyArray<{
 }> = [
   { key: 'forbidTrade', activeLabel: 'Forbid Trade', inactiveLabel: 'Allow Trade' },
   { key: 'forbidEvoItems', activeLabel: 'Forbid Evo Items', inactiveLabel: 'Allow Evo Items' },
-  { key: 'allowMirrorHerb', activeLabel: 'Allow Mirror Herb', inactiveLabel: 'Allow Mirror Herb' },
-  { key: 'allowDitto', activeLabel: 'Allow Ditto', inactiveLabel: 'Allow Ditto' },
+  { key: 'allowMirrorHerb', activeLabel: 'Allow Mirror Herb', inactiveLabel: 'Forbid Mirror Herb' },
+  { key: 'allowDitto', activeLabel: 'Allow Ditto', inactiveLabel: 'Forbid Ditto' },
 ];
 
 export interface EmptyStateProps {

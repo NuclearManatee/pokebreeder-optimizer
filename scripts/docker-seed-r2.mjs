@@ -236,17 +236,35 @@ function loadModelAsset(rootDir, pattern, fallbackSeedByte, fallbackPrefix) {
 }
 
 function startRateLimitServer(port = 9090) {
-  const counts = new Map();
+  // Chaos counter contract (bounded + per-burst):
+  // - Each path tracks { count, lastHitAt }. A burst restarts when the path has
+  //   been idle for RATE_LIMIT_BURST_IDLE_MS (1.5x the advertised Retry-After),
+  //   so every Playwright test (and every shell probe) observes a fresh
+  //   429/429/200 cycle without an explicit /rate-limited/reset.
+  // - The map is bounded: once RATE_LIMIT_MAX_TRACKED_PATHS entries exist, the
+  //   oldest (insertion order) is evicted, so the counter never grows unbounded
+  //   across an arbitrarily long suite.
+  // - /rate-limited/reset clears all bursts immediately for deterministic
+  //   tests that need an exact window.
+  const RATE_LIMIT_MAX_429 = 2;
+  const RATE_LIMIT_BURST_IDLE_MS = 1500;
+  const RATE_LIMIT_MAX_TRACKED_PATHS = 64;
+  const bursts = new Map();
   const server = createServer((req, res) => {
-    const path = req.url || '/';
+    const path = (req.url || '/').split('?')[0];
     if (path === '/rate-limited/reset') {
-      counts.clear();
+      bursts.clear();
       res.writeHead(204).end();
       return;
     }
-    const n = (counts.get(path) || 0) + 1;
-    counts.set(path, n);
-    if (n <= 2) {
+    const now = Date.now();
+    const prev = bursts.get(path);
+    const count = prev && now - prev.lastHitAt <= RATE_LIMIT_BURST_IDLE_MS ? prev.count + 1 : 1;
+    bursts.set(path, { count, lastHitAt: now });
+    if (bursts.size > RATE_LIMIT_MAX_TRACKED_PATHS) {
+      bursts.delete(bursts.keys().next().value);
+    }
+    if (count <= RATE_LIMIT_MAX_429) {
       res.writeHead(429, { 'Retry-After': '1', 'Content-Type': 'text/plain' }).end('Too Many Requests');
       return;
     }

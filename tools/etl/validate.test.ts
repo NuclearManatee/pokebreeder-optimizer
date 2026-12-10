@@ -367,6 +367,13 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
       unreachable: 0,
     };
 
+    /** `<move> <- <target>` identities of every Egg Move classified as unreachable. */
+    const unreachableKeys: string[] = [];
+    // F0.4 whitelist: the only tolerated unreachable Egg Move pair is Volt Tackle on
+    // Pichu (Pichu cannot breed; the move is Light-Ball exclusive and never Mirror-Herb
+    // transferable). Any other entry here is a data regression.
+    const UNREACHABLE_WHITELIST = ['volt-tackle <- pichu'];
+
     for (const [moveSlug, learners] of learnsByMove.entries()) {
       const directDonors = new Set<string>();
       for (const [slug, info] of learners.entries()) {
@@ -384,7 +391,12 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
           : null;
         const breedNode = breedSlug ? pokeBySlug.get(breedSlug) : undefined;
         if (!breedNode || !breedNode.canBreed || !breedNode.canBeFemale) {
-          histogram[info.mirrorHerbTransferable && directDonors.size > 0 ? 'Mirror-Herb-only' : 'unreachable']++;
+          if (info.mirrorHerbTransferable && directDonors.size > 0) {
+            histogram['Mirror-Herb-only']++;
+          } else {
+            histogram.unreachable++;
+            unreachableKeys.push(`${moveSlug} <- ${targetSlug}`);
+          }
           continue;
         }
 
@@ -429,12 +441,20 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         else if (foundHop === 3) histogram['3-hop']++;
         else if (foundHop !== null && foundHop >= 4) histogram['4+-hop']++;
         else if (info.mirrorHerbTransferable && learners.size > 1) histogram['Mirror-Herb-only']++;
-        else histogram.unreachable++;
+        else {
+          histogram.unreachable++;
+          unreachableKeys.push(`${moveSlug} <- ${targetSlug}`);
+        }
       }
     }
 
     console.log('[F0.4] Classic Egg Move hop-distance histogram:', JSON.stringify(histogram));
     expect(histogram['1-hop'] + histogram['2-hop'] + histogram['3-hop']).toBeGreaterThan(0);
+    unreachableKeys.sort();
+    expect(
+      unreachableKeys,
+      'unreachable Egg Move pairs must exactly match the F0.4 whitelist'
+    ).toEqual(UNREACHABLE_WHITELIST);
   });
 
   const goldenCases: Array<{
@@ -506,6 +526,11 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN p.slug AS slug, p.isBaby AS isBaby, p.canBreed AS canBreed, p.baseStageSlug AS base, p.firstBreedableStageSlug AS breedable
         ORDER BY slug
       `,
+      expected: [
+        { slug: 'munchlax', isBaby: true, canBreed: false, base: 'munchlax', breedable: 'snorlax' },
+        { slug: 'pichu', isBaby: true, canBreed: false, base: 'pichu', breedable: 'pikachu' },
+        { slug: 'riolu', isBaby: true, canBreed: false, base: 'riolu', breedable: 'lucario' },
+      ],
     },
     {
       name: 'G07 · Regional Everstone form flag (vulpix-alola vs wooper-paldea vs raichu-alola)',
@@ -526,6 +551,7 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         MATCH (p:Pokemon { isDitto: true })
         RETURN p.slug AS slug, p.canBreed AS canBreed, p.isGenderless AS isGenderless
       `,
+      expected: [{ slug: 'ditto', canBreed: true, isGenderless: true }],
     },
     {
       name: 'G09 · Genderless & male-only targets',
@@ -534,6 +560,11 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN p.slug AS slug, p.canBeMale AS canBeMale, p.canBeFemale AS canBeFemale, p.isGenderless AS isGenderless
         ORDER BY slug
       `,
+      expected: [
+        { slug: 'indeedee-male', canBeMale: true, canBeFemale: false, isGenderless: false },
+        { slug: 'tandemaus', canBeMale: false, canBeFemale: false, isGenderless: true },
+        { slug: 'tyrogue', canBeMale: true, canBeFemale: false, isGenderless: false },
+      ],
     },
     {
       name: 'G10 · Pichu Volt Tackle Light Ball exception vs Mirror Herb',
@@ -543,6 +574,10 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN m.slug AS move, r.mirrorHerbTransferable AS mirrorHerb, r.specialItem AS specialItem
         ORDER BY move
       `.replace(' { slug_check: null }', ''),
+      expected: [
+        { move: 'fake-out', mirrorHerb: true, specialItem: null },
+        { move: 'volt-tackle', mirrorHerb: false, specialItem: 'light-ball' },
+      ],
     },
     {
       name: 'G11 · Hidden Ability lookup',
@@ -551,6 +586,10 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN a.slug AS ability, r.slot AS slot, r.isHidden AS isHidden
         ORDER BY slot, ability
       `,
+      expected: [
+        { ability: 'blaze', slot: 1, isHidden: false },
+        { ability: 'libero', slot: 3, isHidden: true },
+      ],
     },
     {
       name: 'G12 · Hatch Booster abilities (exact 3)',
@@ -558,6 +597,11 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         MATCH (a:Ability { isHatchBooster: true })
         RETURN a.slug AS slug, a.name AS name ORDER BY slug
       `,
+      expected: [
+        { slug: 'flame-body', name: 'Flame Body' },
+        { slug: 'magma-armor', name: 'Magma Armor' },
+        { slug: 'steam-engine', name: 'Steam Engine' },
+      ],
     },
     {
       name: 'G13 · Nature lookup (Adamant, Modest, Bashful)',
@@ -566,6 +610,11 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN n.slug AS slug, n.increasedStat AS inc, n.decreasedStat AS dec, n.isNeutral AS isNeutral
         ORDER BY slug
       `,
+      expected: [
+        { slug: 'adamant', inc: 'attack', dec: 'special-attack', isNeutral: false },
+        { slug: 'bashful', inc: null, dec: null, isNeutral: true },
+        { slug: 'modest', inc: 'special-attack', dec: 'attack', isNeutral: false },
+      ],
     },
     {
       name: 'G14 · Dimorphism female-only check (indeedee-female, oinkologne-female)',
@@ -574,6 +623,10 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         RETURN p.slug AS slug, p.genderRate AS genderRate, p.canBeMale AS canBeMale, p.canBeFemale AS canBeFemale
         ORDER BY slug
       `,
+      expected: [
+        { slug: 'indeedee-female', genderRate: 8, canBeMale: false, canBeFemale: true },
+        { slug: 'oinkologne-female', genderRate: 8, canBeMale: false, canBeFemale: true },
+      ],
     },
     {
       name: 'G15 · Bloodmoon Ursaluna unbreedable check',
@@ -581,6 +634,7 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         MATCH (p:Pokemon { slug: "ursaluna-bloodmoon" })-[:IN_EGG_GROUP]->(eg:EggGroup)
         RETURN p.slug AS slug, p.canBreed AS canBreed, eg.slug AS eggGroup
       `,
+      expected: [{ slug: 'ursaluna-bloodmoon', canBreed: false, eggGroup: 'no-eggs' }],
     },
     {
       name: 'G16 · Manaphy / Phione zero phione -> manaphy evolution',
@@ -588,6 +642,7 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         MATCH (a:Pokemon { slug: "phione" })-[e:EVOLVES_TO]->(b:Pokemon { slug: "manaphy" })
         RETURN a.slug AS from, b.slug AS to
       `,
+      expected: [],
     },
     {
       name: 'G17 · Intentional empty result (Ditto Egg Moves)',
@@ -595,6 +650,7 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         MATCH (p:Pokemon { isDitto: true })-[r:LEARNS_MOVE { isEggMove: true }]->(m:Move)
         RETURN m.slug AS move
       `,
+      expected: [],
     },
     {
       name: 'G18 · 3-hop classic Egg Move chain across 3 EggGroups',
@@ -705,5 +761,118 @@ describe('F0.4 · Strict Gen 9 RelateDB Validation & Dual-Store Parity', () => {
         SPECIAL_CONDITION_NOTES[noteKey] ?? ov.conditionNote ?? null
       );
     }
+  });
+
+  it('7. enforces F0.4 lineage invariants: per-node firstBreedableStageSlug and sibling base sharing', () => {
+    const pokeBySlug = new Map(payload.nodes.pokemon.map((p) => [String(p.slug), p]));
+
+    for (const p of payload.nodes.pokemon) {
+      const slug = String(p.slug);
+      const breedable = p.firstBreedableStageSlug === null ? null : String(p.firstBreedableStageSlug);
+
+      if (breedable !== null) {
+        const target = pokeBySlug.get(breedable);
+        expect(target, `${slug}: firstBreedableStageSlug must reference a :Pokemon`).toBeDefined();
+        expect(
+          target!.canBreed,
+          `${slug}: firstBreedableStageSlug (${breedable}) must be breedable`
+        ).toBe(true);
+        expect(
+          String(target!.baseStageSlug),
+          `${slug}: firstBreedableStageSlug (${breedable}) must share its baseStageSlug`
+        ).toBe(String(p.baseStageSlug));
+      }
+    }
+
+    // F2: same-species sibling forms must share the required base/family.
+    const bySlug = (slug: string) => pokeBySlug.get(slug);
+    expect(String(bySlug('maushold-family-of-three')!.baseStageSlug)).toBe('tandemaus');
+    expect(String(bySlug('maushold-family-of-four')!.baseStageSlug)).toBe('tandemaus');
+    expect(String(bySlug('maushold-family-of-three')!.firstBreedableStageSlug)).toBe('tandemaus');
+    expect(String(bySlug('maushold-family-of-four')!.firstBreedableStageSlug)).toBe('tandemaus');
+
+    // F1: branching lines resolve per node, not by slug-sorted sibling luck.
+    expect(String(bySlug('hitmonlee')!.firstBreedableStageSlug)).toBe('hitmonlee');
+    expect(String(bySlug('hitmonchan')!.firstBreedableStageSlug)).toBe('hitmonchan');
+    expect(String(bySlug('hitmontop')!.firstBreedableStageSlug)).toBe('hitmontop');
+    expect(String(bySlug('toxtricity-amped')!.firstBreedableStageSlug)).toBe('toxtricity-amped');
+    expect(String(bySlug('toxtricity-low-key')!.firstBreedableStageSlug)).toBe('toxtricity-low-key');
+
+    // Linear lines keep the first breedable ancestor on the path (guard against
+    // over-correcting every breedable node to itself).
+    expect(String(bySlug('abomasnow')!.firstBreedableStageSlug)).toBe('snover');
+    expect(String(bySlug('snover')!.firstBreedableStageSlug)).toBe('snover');
+  });
+
+  it('8. enforces F0.4 regional form flags for the Galarian legendary birds', () => {
+    const pokeBySlug = new Map(payload.nodes.pokemon.map((p) => [String(p.slug), p]));
+    for (const slug of ['articuno-galar', 'moltres-galar', 'zapdos-galar']) {
+      const p = pokeBySlug.get(slug);
+      expect(p, `${slug} must exist in the store`).toBeDefined();
+      expect(p!.isRegional, `${slug}: isRegional`).toBe(true);
+      expect(p!.region, `${slug}: region`).toBe('galar');
+      // Not breedable, so an Everstone rule is not applicable.
+      expect(p!.requiresEverstoneForForm, `${slug}: requiresEverstoneForForm`).toBe(false);
+      expect(p!.firstBreedableStageSlug, `${slug}: unbreedable line`).toBeNull();
+    }
+  });
+
+  it('9. enforces F0.4 zero non-English strings across the seed payload and generated catalog', () => {
+    // Strict Gen 9 English-only perimeter: printable ASCII plus the canonical
+    // accented characters used by English Pokemon names (e.g. "Flabebe") and the
+    // gender symbols used by PokeAPI English display names.
+    const allowed = /^[\x20-\x7E\u00e9\u2640\u2642\u2019]*$/;
+    const offenders: string[] = [];
+
+    const collect = (value: unknown, path: string): void => {
+      if (typeof value === 'string') {
+        if (!allowed.test(value)) offenders.push(`${path}: ${JSON.stringify(value)}`);
+        return;
+      }
+      if (Array.isArray(value)) {
+        value.forEach((v, i) => collect(v, `${path}[${i}]`));
+        return;
+      }
+      if (value !== null && typeof value === 'object') {
+        for (const [k, v] of Object.entries(value)) collect(v, `${path}.${k}`);
+      }
+    };
+    collect(payload, 'payload');
+
+    // The generated catalog carries every display name and alias too.
+    const catalogPath = join(rootDir, 'packages', 'core', 'src', 'generated', 'catalog.ts');
+    const catalogText = readFileSync(catalogPath, 'utf8');
+    for (const line of catalogText.split('\n')) {
+      if (!allowed.test(line)) offenders.push(`catalog.ts: ${JSON.stringify(line.slice(0, 120))}`);
+    }
+
+    expect(offenders, 'non-English or disallowed strings found').toEqual([]);
+  });
+
+  it('10. enforces F0.4 zero cross-label duplicate slugs', () => {
+    const slugToLabels = new Map<string, string[]>();
+    for (const [label, arr] of [
+      ['Pokemon', payload.nodes.pokemon],
+      ['EggGroup', payload.nodes.eggGroups],
+      ['Move', payload.nodes.moves],
+      ['Ability', payload.nodes.abilities],
+      ['Nature', payload.nodes.natures],
+    ] as const) {
+      for (const node of arr) {
+        const slug = String(node.slug);
+        const labels = slugToLabels.get(slug) ?? [];
+        labels.push(label);
+        slugToLabels.set(slug, labels);
+      }
+    }
+
+    const collisions = Array.from(slugToLabels.entries())
+      .filter(([, labels]) => new Set(labels).size > 1)
+      .map(([slug, labels]) => `${slug}: ${labels.join(', ')}`)
+      .sort();
+    // The single tolerated pair is `ditto`: the Ditto species (:Pokemon) and the
+    // Ditto breeding group (:EggGroup) share their slug in upstream PokeAPI naming.
+    // Any other cross-label collision would make slug-keyed entity resolution ambiguous.
+    expect(collisions, 'slugs shared across node labels').toEqual(['ditto: Pokemon, EggGroup']);
   });
 });

@@ -124,6 +124,57 @@ describe('loadManifest', () => {
     ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
   });
 
+  it('rejects a model variant URL pointing at a foreign origin (R2-B07a1-16)', async () => {
+    const manifest = validManifest();
+    manifest.models.silly_brain.variants.q4_k_m.url = 'https://evil.example/models/x.gguf';
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(manifest), { status: 200 }));
+    await expect(
+      loadManifest('https://r2.test/bucket', { fetchImpl: fetchImpl as unknown as typeof fetch, buildContract: BUILD }),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+  });
+
+  it('rejects an optional brain_plus variant URL pointing at a foreign origin (R2-B07a1-16)', async () => {
+    const manifest = validManifest();
+    manifest.models.brain_plus.variants.q3_k_m = {
+      ...validManifest().models.silly_brain.variants.q4_k_m,
+      quant: 'Q3_K_M' as const,
+      url: 'https://mirror.example/models/brain-plus-q3.gguf',
+    };
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(manifest), { status: 200 }));
+    await expect(
+      loadManifest('https://r2.test/bucket', { fetchImpl: fetchImpl as unknown as typeof fetch, buildContract: BUILD }),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+  });
+
+  it('rejects an audio asset URL pointing at a foreign origin (R2-B07a1-16)', async () => {
+    const manifest = validManifest();
+    manifest.audio = {
+      piper: {
+        url: 'https://cdn.example/audio/piper.onnx',
+        filename: 'piper.onnx',
+        sizeBytes: 1,
+        sha256: SHA_A,
+        license: 'MIT',
+        notice_url: 'https://r2.test/legal/piper-NOTICE.txt',
+      },
+      moonshine: null,
+    };
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(manifest), { status: 200 }));
+    await expect(
+      loadManifest('https://r2.test/bucket', { fetchImpl: fetchImpl as unknown as typeof fetch, buildContract: BUILD }),
+    ).rejects.toMatchObject({ code: 'MANIFEST_INVALID' });
+  });
+
+  it('keeps attribution URLs exempt from origin pinning (R2-B07a1-16)', async () => {
+    const manifest = validManifest();
+    manifest.attribution.notice_url = 'https://legal.example/THIRD_PARTY_NOTICES.md';
+    manifest.attribution.license_url = 'https://legal.example/LICENSE-APACHE-2.0.txt';
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify(manifest), { status: 200 }));
+    await expect(
+      loadManifest('https://r2.test/bucket', { fetchImpl: fetchImpl as unknown as typeof fetch, buildContract: BUILD }),
+    ).resolves.toBeDefined();
+  });
+
   it('maps invalid JSON to MANIFEST_INVALID, not R2_UNREACHABLE', async () => {
     const fetchImpl = vi.fn(async () => new Response('{not json', { status: 200 }));
     await expect(

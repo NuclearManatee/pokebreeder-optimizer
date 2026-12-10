@@ -7,6 +7,10 @@ https://app.test {
 	header {
 		>Cross-Origin-Opener-Policy "same-origin"
 		>Cross-Origin-Embedder-Policy "require-corp"
+		# SEC-F2: byte-identical with netlify.toml /* and vite.config.ts
+		# productionContentSecurityPolicy (verify-headers.mjs asserts it).
+		# C13d: 'unsafe-eval' deliberately absent — Ajv validator is precompiled.
+		>Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'"
 	}
 	reverse_proxy netlify-app:8888
 }

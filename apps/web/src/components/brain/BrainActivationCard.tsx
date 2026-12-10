@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 
-import { brainStore, useBrainStore, type BrainState, type BrainStore } from '../../state/brainStore';
+import { brainStore, useBrainStore, type BrainState, type BrainStore, type BrainTier } from '../../state/brainStore';
 import { MobileGuardPanel } from './MobileGuardPanel';
 import { ModelSwitchControl } from './ModelSwitchControl';
 
@@ -28,17 +28,23 @@ function openGuided(): void {
 }
 
 /**
- * CPU-B activation card (D1): lazy boot, 533 MB resumable progress,
- * SAFE_GUARD / Crash-Sentinel guard, typed recovery cards and tier switch.
+ * BRAIN activation card (D1). Options, in order: the model choice (local
+ * selection only), its explanation, then [ INSERT AND BOOT ] which is the one
+ * commit point. Lifecycle progress, pause/resume, errors and SAFE_GUARD recovery
+ * stay available below the options.
  */
 export function BrainActivationCard({ store = brainStore }: BrainActivationCardProps): ReactNode {
   const state = useBrainStore(store);
   const { status, progress, profile, error, notice } = state;
+  const [selected, setSelected] = useState<BrainTier>(state.tier);
 
   const progressPercent =
     progress && progress.bytesTotal > 0
       ? Math.min(100, Math.round((progress.bytesLoaded / progress.bytesTotal) * 100))
       : 0;
+
+  const busy = status === 'preflight' || status === 'downloading' || status === 'warming';
+  const alreadyOnline = status === 'online' && selected === state.tier;
 
   return (
     <section
@@ -48,7 +54,7 @@ export function BrainActivationCard({ store = brainStore }: BrainActivationCardP
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="brain-activation-title" className="font-display text-xs font-bold tracking-[0.12em] text-deck-cyan uppercase">
-          CPU-B · Wise-Core · {state.tier === 'silly' ? 'Silly Brain' : 'Brain Plus'}
+          BRAIN · Wise-Core
         </h2>
         <span
           data-testid="brain-status"
@@ -64,6 +70,26 @@ export function BrainActivationCard({ store = brainStore }: BrainActivationCardP
         </span>
       </header>
 
+      {status !== 'safe-guard' ? (
+        <div className="mt-2 space-y-2">
+          <ModelSwitchControl
+            selectedTier={selected}
+            status={status}
+            notice={notice}
+            onSelect={setSelected}
+          />
+          <button
+            type="button"
+            data-testid="brain-insert"
+            disabled={busy || alreadyOnline}
+            onClick={() => void store.activateTier(selected)}
+            className="min-h-11 rounded-sm border-2 border-ink-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            [ INSERT AND BOOT ]
+          </button>
+        </div>
+      ) : null}
+
       {status === 'safe-guard' ? (
         <div className="mt-2">
           <MobileGuardPanel
@@ -76,53 +102,50 @@ export function BrainActivationCard({ store = brainStore }: BrainActivationCardP
       ) : null}
 
       {status === 'ejected' ? (
-        <div className="mt-2 space-y-2">
-          <p className="font-mono text-[11px] text-ink-muted">
-            No weights are fetched on page load. Enabling the Brain downloads the local GGUF once into OPFS.
-          </p>
-          <button
-            type="button"
-            data-testid="brain-boot"
-            onClick={() => void store.activate()}
-            className="min-h-11 rounded-sm border-2 border-ink-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn hover:brightness-110"
-          >
-            [ INSERT &amp; BOOT MODULE ]
-          </button>
-        </div>
-      ) : null}
-
-      {status === 'preflight' || status === 'warming' ? (
-        <p role="status" aria-live="polite" className="mt-2 font-mono text-[11px] text-ink-muted">
-          {status === 'preflight' ? 'Checking hardware, quota and contract…' : 'Warming up the local core…'}
+        <p className="mt-2 font-mono text-[11px] text-ink-muted">
+          No weights are fetched on page load. Inserting the Brain downloads the local GGUF once into OPFS.
         </p>
       ) : null}
 
-      {status === 'downloading' && progress ? (
+      {status === 'preflight' ? (
+        <p role="status" aria-live="polite" className="mt-2 font-mono text-[11px] text-ink-muted">
+          Checking hardware, quota and contract…
+        </p>
+      ) : null}
+
+      {(status === 'downloading' && progress) || status === 'warming' ? (
         <div className="mt-2 space-y-1">
           <div
             role="progressbar"
             data-testid="brain-progress"
-            aria-label="Brain model download"
+            aria-label={status === 'warming' ? 'Brain model loading' : 'Brain model download'}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progressPercent}
             className="h-3 w-full overflow-hidden rounded-sm border-2 border-ink-border bg-chassis-bg"
           >
-            <div className="h-full bg-status-warn" style={{ width: `${progressPercent}%` }} />
+            <div
+              className={`h-full bg-status-warn ${status === 'warming' ? 'animate-pulse' : ''}`}
+              style={{ width: status === 'warming' ? '100%' : `${progressPercent}%` }}
+            />
           </div>
-          <p className="font-mono text-[11px] text-ink-muted">
-            {formatMb(progress.bytesLoaded)} MB / {formatMb(progress.bytesTotal)} MB ·{' '}
-            {progress.bytesPerSecond ? `${formatMb(progress.bytesPerSecond)} MB/s` : '… MB/s'} ·{' '}
-            {progress.etaSeconds !== null ? `ETA ${progress.etaSeconds}s` : 'ETA …'} · {progress.phase ?? 'streaming'}
-          </p>
-          <button
-            type="button"
-            data-testid="brain-abort"
-            onClick={() => store.pauseDownload()}
-            className="min-h-11 rounded-sm border-2 border-status-error bg-status-error/20 px-3 font-mono text-xs font-bold text-ink-light"
-          >
-            [ ABORT ]
-          </button>
+          {status === 'downloading' && progress ? (
+            <>
+              <p className="font-mono text-[11px] text-ink-muted">
+                {formatMb(progress.bytesLoaded)} MB / {formatMb(progress.bytesTotal)} MB ·{' '}
+                {progress.bytesPerSecond ? `${formatMb(progress.bytesPerSecond)} MB/s` : '… MB/s'} ·{' '}
+                {progress.etaSeconds !== null ? `ETA ${progress.etaSeconds}s` : 'ETA …'} · {progress.phase ?? 'streaming'}
+              </p>
+              <button
+                type="button"
+                data-testid="brain-abort"
+                onClick={() => store.pauseDownload()}
+                className="min-h-11 rounded-sm border-2 border-status-error bg-status-error/20 px-3 font-mono text-xs font-bold text-ink-light"
+              >
+                [ ABORT ]
+              </button>
+            </>
+          ) : null}
         </div>
       ) : null}
 
@@ -136,7 +159,6 @@ export function BrainActivationCard({ store = brainStore }: BrainActivationCardP
           >
             [ RESUME ({progress ? `${formatMb(progress.bytesLoaded)} / ${formatMb(progress.bytesTotal)} MB` : 'saved offset'}) ]
           </button>
-          {notice ? <p className="font-mono text-[11px] text-ink-muted">{notice}</p> : null}
         </div>
       ) : null}
 
@@ -180,15 +202,6 @@ export function BrainActivationCard({ store = brainStore }: BrainActivationCardP
           </div>
         </div>
       ) : null}
-
-      <div className="mt-3 border-t-2 border-ink-border pt-2">
-        <ModelSwitchControl
-          tier={state.tier}
-          status={status}
-          notice={notice}
-          onSwitch={(tier) => void store.switchTier(tier)}
-        />
-      </div>
     </section>
   );
 }

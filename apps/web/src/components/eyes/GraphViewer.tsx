@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Background,
   BackgroundVariant,
@@ -19,7 +19,8 @@ import type {
   QueryIntent,
 } from '@pokebreeder/core';
 import { MOBILE_QUERY, useMediaQuery } from '../../app/use-media-query';
-import { layoutGraph, type LayoutNode } from '../../lib/graph-layout';
+import { layoutFocusedGraph, layoutGraph, type LayoutNode } from '../../lib/graph-layout';
+import type { GraphFocusTarget } from '../../lib/graph-drilldown';
 import { GraphNodeCard, type GraphNodeCardNode } from './GraphNodeCard';
 
 const nodeTypes: NodeTypes = { graphNode: GraphNodeCard };
@@ -34,12 +35,26 @@ const CAPABILITY_LABEL: Record<NodeCapability, string> = {
 const ACTIVE_STROKE = '#4ade80';
 const INACTIVE_STROKE = '#86efac';
 const GRID_STROKE = '#133824';
+/** Viewport transition for focus changes; reduced motion uses 0 (instant). */
+const FOCUS_TRANSITION_MS = 450;
+
+/** A focused drill-down target, keyed by the solve request that produced it. */
+export type GraphFocus = GraphFocusTarget & { requestId: number };
 
 export interface GraphViewerProps {
   scene: GraphScene;
   intent: QueryIntent;
   paused?: boolean;
   activePathId: string | null;
+  /**
+   * `result` draws a solved query with its active/alternative paths. `overview`
+   * draws the MEMORY structure: neutral context edges, no capability menus.
+   */
+  mode?: 'result' | 'overview';
+  /** Focused route over the merged MEMORY + route scene; null draws the scene unfocused. */
+  focus?: GraphFocus | null;
+  /** Reduced motion sets the viewport instantly; it never changes which result is focused. */
+  reducedMotion?: boolean;
   /** Path selection is dispatched by ResultCards; accepted here for parent wiring symmetry. */
   onSelectPath(pathId: string): void;
   onAction(action: GraphAction): void;
@@ -55,27 +70,80 @@ function GraphSceneViewer({
   intent,
   paused = false,
   activePathId,
+  mode = 'result',
+  focus = null,
+  reducedMotion = false,
   onAction,
 }: GraphViewerProps) {
   const mobile = useMediaQuery(MOBILE_QUERY);
-  const direction: 'LR' | 'TB' = intent === 'evolution_path' && mobile ? 'TB' : 'LR';
-  const layout = useMemo(() => layoutGraph(scene, intent, { mobile }), [scene, intent, mobile]);
+  const overview = mode === 'overview';
+  const focused = !overview && focus !== null;
+  const direction: 'LR' | 'TB' = (focused || intent === 'evolution_path') && mobile ? 'TB' : 'LR';
+  const layout = useMemo(
+    () => (focused ? layoutFocusedGraph(scene, { mobile }) : layoutGraph(scene, intent, { mobile })),
+    [scene, intent, mobile, focused]
+  );
 
   const { zoomIn, zoomOut, fitView, setViewport } = useReactFlow();
   const nodesInitialized = useNodesInitialized();
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const nodesReadyRef = useRef(false);
+  /** Latest viewport target; read by the deferred (hidden-tab) refit as well. */
+  const viewTargetRef = useRef<{ nodeIds: string[] | null; duration: number }>({ nodeIds: null, duration: 0 });
   const [openNodeId, setOpenNodeId] = useState<string | null>(null);
   const [inspectText, setInspectText] = useState<string | null>(null);
 
-  const openNode = useCallback((nodeId: string) => {
-    setOpenNodeId((current) => (current === nodeId ? null : nodeId));
-    setInspectText(null);
-  }, []);
+  const openNode = useCallback(
+    (nodeId: string) => {
+      if (overview) return;
+      setOpenNodeId((current) => (current === nodeId ? null : nodeId));
+      setInspectText(null);
+    },
+    [overview]
+  );
+
+  // Hidden tabs and collapsed mobile panels have zero width: no viewport work
+  // happens until the canvas is laid out, then the latest target is applied.
+  const applyView = useCallback((): boolean => {
+    const canvas = canvasRef.current;
+    if (!canvas || canvas.clientWidth === 0 || !nodesReadyRef.current) return false;
+    const { nodeIds, duration } = viewTargetRef.current;
+    if (nodeIds && nodeIds.length > 0) {
+      void fitView({ nodes: nodeIds.map((id) => ({ id })), padding: 0.15, maxZoom: 1.25, duration });
+    } else {
+      void fitView({ padding: 0.1, duration });
+    }
+    return true;
+  }, [fitView]);
 
   useEffect(() => {
-    if (nodesInitialized) {
-      void fitView({ padding: 0.1 });
-    }
-  }, [scene, nodesInitialized, fitView]);
+    nodesReadyRef.current = nodesInitialized;
+  }, [nodesInitialized]);
+
+  useEffect(() => {
+    viewTargetRef.current = {
+      nodeIds: focused && focus ? focus.nodeIds : null,
+      duration: reducedMotion ? 0 : FOCUS_TRANSITION_MS,
+    };
+    applyView();
+  }, [scene, nodesInitialized, focus, focused, reducedMotion, applyView]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (canvas.clientWidth > 0) applyView();
+    });
+    observer.observe(canvas);
+    return () => observer.disconnect();
+  }, [applyView]);
+
+  const focusNodeIds = useMemo(() => new Set(focused && focus ? focus.nodeIds : []), [focused, focus]);
+  const focusEdgeIds = useMemo(() => new Set(focused && focus ? focus.routeEdgeIds : []), [focused, focus]);
+  const associationEdgeIds = useMemo(
+    () => new Set(focused && focus ? focus.associationEdgeIds : []),
+    [focused, focus]
+  );
 
   const nodes: GraphNodeCardNode[] = useMemo(
     () =>
@@ -88,15 +156,60 @@ function GraphSceneViewer({
           onOpen: openNode,
           direction,
           ...(openNodeId === node.id ? { isOpen: true } : {}),
+          ...(focused && !focusNodeIds.has(node.id) ? { dimmed: true } : {}),
         },
         focusable: false,
         draggable: false,
         selectable: false,
       })),
-    [layout.nodes, openNode, direction, openNodeId]
+    [layout.nodes, openNode, direction, openNodeId, focused, focusNodeIds]
   );
 
   const edges: Edge[] = useMemo(() => {
+    if (overview) {
+      // Context edges: solid and neutral, never dimmed like inactive result paths.
+      return layout.edges.map((edge) => ({
+        id: edge.id,
+        source: edge.source,
+        target: edge.target,
+        label: edge.label,
+        type: 'straight',
+        style: { stroke: INACTIVE_STROKE, strokeWidth: 1.5, opacity: 0.85 },
+        labelStyle: { fill: INACTIVE_STROKE, fontSize: 10 },
+        labelBgStyle: { fill: 'var(--color-scope-bg)' },
+      }));
+    }
+    if (focused) {
+      return layout.edges.map((edge) => {
+        if (associationEdgeIds.has(edge.id)) {
+          // Overview association: straight, dotted, labelled "member of" (not a route step).
+          return {
+            id: edge.id,
+            source: edge.source,
+            target: edge.target,
+            label: edge.label,
+            type: 'straight',
+            style: { stroke: INACTIVE_STROKE, strokeWidth: 1.5, strokeDasharray: '2 4' },
+            labelStyle: { fill: INACTIVE_STROKE, fontSize: 10 },
+            labelBgStyle: { fill: 'var(--color-scope-bg)' },
+          };
+        }
+        const routeStep = focusEdgeIds.has(edge.id);
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          label: edge.label,
+          type: routeStep ? 'smoothstep' : 'straight',
+          animated: routeStep && !paused,
+          style: routeStep
+            ? { stroke: ACTIVE_STROKE, strokeWidth: 2.5 }
+            : { stroke: INACTIVE_STROKE, strokeWidth: 1, strokeDasharray: '6 4' },
+          labelStyle: { fill: routeStep ? ACTIVE_STROKE : INACTIVE_STROKE, fontSize: 10 },
+          labelBgStyle: { fill: 'var(--color-scope-bg)' },
+        };
+      });
+    }
     const activePath = scene.paths.find((path) => path.id === activePathId);
     const activeEdgeIds = new Set(activePath?.edgeIds ?? []);
     return layout.edges.map((edge) => {
@@ -117,7 +230,7 @@ function GraphSceneViewer({
         labelStyle: { fill: active ? ACTIVE_STROKE : INACTIVE_STROKE, fontSize: 10 },
       };
     });
-  }, [layout.edges, scene.paths, activePathId, paused]);
+  }, [layout.edges, scene.paths, activePathId, paused, overview, focused, focusEdgeIds, associationEdgeIds]);
 
   const openNodeVm = layout.nodes.find((node) => node.id === openNodeId)?.vm;
 
@@ -144,11 +257,24 @@ function GraphSceneViewer({
     [onAction]
   );
 
+  const layoutLabel = overview
+    ? 'Layout: MEMORY overview'
+    : focused && focus
+      ? `Focus: ${focus.title}`
+      : `Layout: ${intent} · ${direction === 'TB' ? 'Vertical tree' : 'Horizontal DAG'}`;
+  const liveText = overview
+    ? ''
+    : focused && focus
+      ? `Focused route ${focus.title}. Dimmed nodes are outside this route.`
+      : activePathId === null
+        ? 'No path selected'
+        : `Active path ${activePathId}`;
+
   return (
     <section aria-label="Graph viewer" className="flex h-full min-h-[320px] flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="rounded-sm border border-scope-grid px-2 py-1 font-display text-[11px] font-bold tracking-[0.12em] text-scope-secondary uppercase">
-          Layout: {intent} · {direction === 'TB' ? 'Vertical tree' : 'Horizontal DAG'}
+          {layoutLabel}
         </span>
         <div role="group" aria-label="Graph viewport controls" className="flex gap-1">
           <button
@@ -186,7 +312,7 @@ function GraphSceneViewer({
         </div>
       </div>
 
-      <div className="scope-grid h-[320px] min-h-11 w-full border-2 border-scope-grid bg-scope-bg">
+      <div ref={canvasRef} className="scope-grid h-[320px] min-h-11 w-full border-2 border-scope-grid bg-scope-bg">
         <ReactFlow
           nodes={nodes}
           edges={edges}
@@ -237,11 +363,14 @@ function GraphSceneViewer({
       </div>
 
       <p className="font-mono text-[11px] text-scope-secondary">
-        Click a node or press Enter / Space to open its capabilities. Select a ranked card to
-        highlight its route locally.
+        {overview
+          ? 'MEMORY overview: one node per Egg Group, one link per Egg Group pair sharing a breedable family. Not every Pokémon is drawn; run a query for routes.'
+          : focused
+            ? 'Solid green edges are route steps. Dashed edges labelled "member of" are overview associations from a Pokémon to its Egg Group. Nodes tagged CONTEXT are outside this route.'
+            : 'Click a node or press Enter / Space to open its capabilities. Select a ranked card to highlight its route locally.'}
       </p>
       <span className="sr-only" aria-live="polite">
-        {activePathId === null ? 'No path selected' : `Active path ${activePathId}`}
+        {liveText}
       </span>
     </section>
   );

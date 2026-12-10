@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { ActiveQueryDraft } from '@pokebreeder/core';
 
 import { APP_META } from '../config/app-meta';
 import { createWebEngine } from '../infra/create-web-engine';
@@ -8,6 +7,8 @@ import { brainStore, resolveR2BaseUrl, useBrainStore } from '../state/brainStore
 import { BRANDING } from '../config/branding';
 import { resolveDeviceTier } from '../infra/tiering';
 import { SessionProvider, useSession } from '../state/sessionStore';
+import { overviewToScene } from '../engine/memory-overview';
+import { buildGraphDrilldown } from '../lib/graph-drilldown';
 import { useHotkeys } from './use-hotkeys';
 import { MOBILE_QUERY, useMediaQuery } from './use-media-query';
 import { useReducedMotion } from './use-reduced-motion';
@@ -15,16 +16,17 @@ import { readLocationRoute } from './router';
 import { DECK_TABS, DECK_TAB_LABELS, MOBILE_TABS, MOBILE_TAB_LABELS, type DeckTab, type MobileTab } from './tabs';
 import { CypherConsole } from '../components/eyes/CypherConsole';
 import { EmptyState } from '../components/eyes/EmptyState';
-import { GraphViewer } from '../components/eyes/GraphViewer';
+import { GraphViewer, type GraphFocus } from '../components/eyes/GraphViewer';
 import { GuidedTerminal } from '../components/eyes/GuidedTerminal';
 import { ResultCards } from '../components/eyes/ResultCards';
 import { DiagModal } from '../components/shell/DiagModal';
+import { EyesRuntimeStatus } from '../components/shell/EyesRuntimeStatus';
 import { FooterDisclaimer } from '../components/shell/FooterDisclaimer';
 import { HardwareBay } from '../components/shell/HardwareBay';
 import { HeaderBar } from '../components/shell/HeaderBar';
 import { TabList } from '../components/shell/TabList';
 import { SettingsStrip } from '../components/shell/SettingsStrip';
-import { TerminalShell, type TerminalScenario } from '../components/shell/TerminalShell';
+import { TerminalShell } from '../components/shell/TerminalShell';
 
 function syncDiagUrl(open: boolean): void {
   try {
@@ -37,24 +39,129 @@ function syncDiagUrl(open: boolean): void {
   }
 }
 
-function GraphPanel(): ReactNode {
+const NOOP_SELECT = (): void => {};
+const NOOP_ACTION = (): void => {};
+
+function GraphPlaceholder({ message }: { message: string }): ReactNode {
+  return (
+    <div className="scope-grid flex min-h-48 items-center justify-center rounded-sm border-2 border-dashed border-scope-grid bg-scope-bg p-4 text-center">
+      <p className="max-w-md font-mono text-xs text-scope-secondary">{message}</p>
+    </div>
+  );
+}
+
+function GraphPanel({ reducedMotion }: { reducedMotion: boolean }): ReactNode {
   const session = useSession();
   const brain = useBrainStore();
   const turn = session.turn;
   const paused = session.brainProfile.pauseGraphDuringInference || brain.inferring;
+  const overview = session.memoryOverview;
+  const presentation = session.graphPresentation;
+  const solved = turn?.kind === 'solved' ? turn : null;
+  const activePathId = session.activePathId ?? solved?.graph.activePathId ?? null;
+
+  const drilldown = useMemo(
+    () => (solved && overview ? buildGraphDrilldown(overview, solved.graph, activePathId) : null),
+    [solved, overview, activePathId]
+  );
+  const focus = useMemo<GraphFocus | null>(
+    () =>
+      drilldown && presentation.mode === 'focus'
+        ? { ...drilldown.focus, requestId: presentation.requestId }
+        : null,
+    [drilldown, presentation]
+  );
+  const overviewScene = useMemo(() => (overview ? overviewToScene(overview) : null), [overview]);
+
+  if (!session.memAReady) {
+    return <GraphPlaceholder message="MEMORY is ejected. Open MEMORY in MODULES to load the breeding graph." />;
+  }
 
   if (!turn) {
-    return (
-      <div className="scope-grid flex min-h-48 items-center justify-center rounded-sm border-2 border-dashed border-scope-grid bg-scope-bg p-4 text-center">
-        <p className="max-w-md font-mono text-xs text-scope-secondary">
-          MEM-A EJECTED. Boot Eyes from the terminal to load the Gen 9 breeding graph.
-        </p>
-      </div>
-    );
+    // Neutral MEMORY overview: shown after a manual load, while an ASK is
+    // running (its previous result is cleared) and after an abort.
+    if (overviewScene) {
+      return (
+        <GraphViewer
+          scene={overviewScene}
+          intent="breeding_plan"
+          mode="overview"
+          activePathId={null}
+          reducedMotion={reducedMotion}
+          onSelectPath={NOOP_SELECT}
+          onAction={NOOP_ACTION}
+        />
+      );
+    }
+    return <GraphPlaceholder message="MEMORY is loaded. The overview is unavailable; run a query to explore the graph." />;
   }
 
   if (turn.kind === 'solved') {
-    const activePathId = session.activePathId ?? turn.graph.activePathId;
+    const cards = <ResultCards cards={turn.cards} activePathId={activePathId} onSelectPath={session.selectPath} />;
+
+    if (drilldown && overviewScene) {
+      if (focus) {
+        const omitted = drilldown.omittedAlternatives;
+        return (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 max-w-prose font-mono text-[11px] text-scope-secondary">
+                <p>
+                  Focused route: <span className="font-bold text-scope-text">{focus.title}</span>. Nodes tagged CONTEXT
+                  are outside this route.
+                </p>
+                {drilldown.contextCondensed ? (
+                  <p className="mt-1">Some MEMORY context links are condensed to keep the graph within 120 elements.</p>
+                ) : null}
+                {omitted > 0 ? (
+                  <p className="mt-1">
+                    {omitted} alternative route{omitted === 1 ? ' is' : 's are'} not drawn at this size. Select its card to
+                    focus it.
+                  </p>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                onClick={session.returnToOverview}
+                className="min-h-11 shrink-0 rounded-sm border-2 border-scope-grid bg-scope-bg px-3 font-mono text-xs font-bold text-scope-text hover:brightness-110 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-scope-text"
+              >
+                [ OVERVIEW ]
+              </button>
+            </div>
+            <GraphViewer
+              scene={drilldown.scene}
+              intent={turn.solve.intent}
+              paused={paused}
+              activePathId={activePathId}
+              focus={focus}
+              reducedMotion={reducedMotion}
+              onSelectPath={session.selectPath}
+              onAction={session.applyAction}
+            />
+            {cards}
+          </div>
+        );
+      }
+
+      return (
+        <div className="flex flex-col gap-3">
+          <p className="font-mono text-[11px] text-scope-secondary">
+            MEMORY overview. Select a ranked route card to focus its route on the overview.
+          </p>
+          <GraphViewer
+            scene={overviewScene}
+            intent="breeding_plan"
+            mode="overview"
+            activePathId={null}
+            reducedMotion={reducedMotion}
+            onSelectPath={NOOP_SELECT}
+            onAction={NOOP_ACTION}
+          />
+          {cards}
+        </div>
+      );
+    }
+
     return (
       <div className="flex flex-col gap-3">
         <GraphViewer
@@ -62,10 +169,11 @@ function GraphPanel(): ReactNode {
           intent={turn.solve.intent}
           paused={paused}
           activePathId={activePathId}
+          reducedMotion={reducedMotion}
           onSelectPath={session.selectPath}
           onAction={session.applyAction}
         />
-        <ResultCards cards={turn.cards} activePathId={activePathId} onSelectPath={session.selectPath} />
+        {cards}
       </div>
     );
   }
@@ -118,53 +226,11 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
     syncDiagUrl(false);
   }, []);
 
-  const bootEyes = useCallback(() => {
-    const presets = session.engine.getPresets();
-    const preset = presets.find((entry) => entry.id === 'squirtle-aqua-jet') ?? presets[0];
-    if (!preset) return;
-    session.replaceDraft(preset.ir);
-    void session.solve(preset.ir);
-    setDeckTab('graph');
-    setMobileTab('gui');
+  const bootMemory = useCallback(() => {
+    // Boot-only MEMORY action (LOAD MEMORY in the Service Manual): no sample
+    // query, no draft or SessionSettings change, no forced tab switch.
+    void session.bootMemory();
   }, [session]);
-
-  const runScenario = useCallback(
-    (scenario: TerminalScenario) => {
-      const presets = session.engine.getPresets();
-      const base = (): ActiveQueryDraft => ({
-        schemaVersion: 'ir-v1',
-        intent: 'breeding_plan',
-        subMode: 'target_plan',
-        entities: {},
-        constraints: { ...session.settings, excludedFamilies: [] },
-        overrides: {},
-      });
-
-      let draft: ActiveQueryDraft;
-      if (scenario === 'abstain') {
-        draft = { ...base(), intent: 'abstain', abstainReason: 'battle_stats' };
-      } else if (scenario === 'empty') {
-        draft = { ...base(), entities: { targetPokemon: 'gengar', move: 'dragon-dance' } };
-      } else if (scenario === 'mirror-herb') {
-        const preset = presets.find((entry) => entry.id === 'squirtle-aqua-jet');
-        const ir = preset?.ir ?? base();
-        draft = {
-          ...ir,
-          constraints: { ...ir.constraints, allowMirrorHerb: true },
-          overrides: { ...ir.overrides, allowMirrorHerb: true },
-        };
-      } else {
-        const preset = presets.find((entry) => entry.id === 'charmander-belly-drum');
-        draft = preset?.ir ?? base();
-      }
-
-      session.replaceDraft(draft);
-      void session.solve(draft);
-      setDeckTab('graph');
-      setMobileTab('gui');
-    },
-    [session]
-  );
 
   useHotkeys(
     useMemo(
@@ -214,6 +280,9 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
         onOpenDiag={openDiag}
       />
 
+      {/* R2-B08b-4: storage mode / preflight warnings must never degrade silently. */}
+      <EyesRuntimeStatus />
+
       {tier === 'SAFE_GUARD' ? (
         <div role="status" className="border-b-2 border-ink-border bg-status-warn px-4 py-2 font-mono text-[11px] font-bold text-ink-on-warn">
           SAFE_GUARD ACTIVE · Eyes, Guided Breeder and Cypher Console stay fully available; local Brain is disabled.
@@ -258,7 +327,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
             aria-labelledby={isMobile ? 'mobile-tab-terminal' : undefined}
             className={`${mobilePanelClass('terminal')} order-3`}
           >
-            <TerminalShell onBootEyes={bootEyes} onScenario={runScenario} />
+            <TerminalShell />
           </div>
         </div>
 
@@ -270,7 +339,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
             className={`${mobilePanelClass('modules')} order-2`}
           >
             <HardwareBay
-              onBootEyes={bootEyes}
+              onBootMemory={bootMemory}
               bootMs={bootMs}
               nodesVisited={nodesVisited}
               contractVersion={APP_META.contractVersion}
@@ -307,7 +376,7 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
                 aria-labelledby="deck-tab-graph"
                 className={deckTab === 'graph' ? 'min-w-0' : 'hidden'}
               >
-                <GraphPanel />
+                <GraphPanel reducedMotion={reducedMotion} />
               </div>
               <div
                 id="panel-guided"

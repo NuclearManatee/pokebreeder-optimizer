@@ -435,7 +435,10 @@ export async function solveBreederQuery(
         ],
       };
     });
-    return buildOkResponse('breeding_plan', ir, solutions);
+    // B02 P2: the lookup is ranked through the same deterministic comparator
+    // pipeline as every other sub-mode (slug-ascending), so Top-1 never
+    // depends on the runtime's row delivery order.
+    return buildOkResponse('breeding_plan', ir, rankAndDeduplicate(solutions));
   }
 
   if (plan.subMode === 'hatch_booster') {
@@ -961,61 +964,67 @@ export async function solveBreederQuery(
   // 0-hop: Special Light Ball case (pichu -> volt-tackle)
   if (baseSpecialItem === 'light-ball') {
     if (ir.constraints.forbidEvoItems) {
-      // Wait: Light Ball is a held item for breeding, does forbid_evo_items block Light Ball?
-      // Look at Example C in domain-solver-ranking §2.2!
-      // ACTIVE_CONSTRAINTS: allow_mirror_herb=false, forbid_trade=true, forbid_evo_items=true
-      // EMPTY_REASON: No valid breeding chain satisfies all active constraints within 3 hops (Pikachu/Raichu line requires Light Ball for Volt Tackle; Mirror Herb cannot transfer Volt Tackle).
-      // Yes! If forbidEvoItems is true, Light Ball item breeding is blocked, OR if forbidEvoItems is false and Pikachu/Raichu can breed:
+      // Light Ball is a held breeding item: forbid_evo_items blocks the whole
+      // route (domain-solver-ranking §2.2 Example C), since Mirror Herb cannot
+      // transfer Volt Tackle.
     } else if (canBreedTarget && effectiveBreedTarget) {
-      const notes = [
-        'Light Ball rule: Equip a Light Ball on a Pikachu or Raichu parent at a Picnic to hatch Pichu knowing Volt Tackle (Mirror Herb cannot transfer Volt Tackle).',
-      ];
-      appendDomainNotes({
-        notes,
-        ir,
-        target,
-        breedableTarget: effectiveBreedTarget,
-        donor: effectiveBreedTarget,
-        abilityResult,
-        natureResult,
-        hatchSteps,
-        usesDitto: ir.constraints.allowDitto,
-        includeHatchNote: true,
-      });
-
-      candidates.push({
-        kind: 'breeding_plan',
-        subKind: 'egg_move',
-        dedupKey: `${basePokemon.slug}:light-ball`,
-        target,
-        breedableTarget: effectiveBreedTarget,
-        move: moveObj,
-        donor: effectiveBreedTarget,
-        donorLearnMethod: 'light-ball',
-        donorLearnLevel: null,
-        donorSpecialItem: 'light-ball',
-        bridges: [],
-        sharedEggGroups: [],
-        hopCount: 0,
-        requiredEvolutions: babyUnlockEvos,
-        abilityResult,
-        natureResult,
-        usesDitto: ir.constraints.allowDitto,
-        hatchSteps,
-        hatchStepsBoosted: Math.floor(hatchSteps / 2),
-        sortKey: buildBreedingMoveSortKey({
-          hopCount: 0,
+      // B02-L06: usesDitto reflects the actual breed-target need (Pikachu and
+      // Raichu are 50/50 and need no Ditto); a male-only/genderless breedable
+      // stage needs Ditto, so with allow_ditto=false the route is blocked.
+      const lightBallUsesDitto = lineRequiresDitto;
+      if (lightBallUsesDitto && !ir.constraints.allowDitto) {
+        dittoBlockedNative = true;
+      } else {
+        const notes = [
+          'Light Ball rule: Equip a Light Ball on a Pikachu or Raichu parent at a Picnic to hatch Pichu knowing Volt Tackle (Mirror Herb cannot transfer Volt Tackle).',
+        ];
+        appendDomainNotes({
+          notes,
+          ir,
+          target,
+          breedableTarget: effectiveBreedTarget,
           donor: effectiveBreedTarget,
-          bridges: [],
-          targetBreedable: effectiveBreedTarget,
+          abilityResult,
+          natureResult,
+          hatchSteps,
+          usesDitto: lightBallUsesDitto,
+          includeHatchNote: true,
+        });
+
+        candidates.push({
+          kind: 'breeding_plan',
+          subKind: 'egg_move',
+          dedupKey: `${basePokemon.slug}:light-ball`,
+          target,
+          breedableTarget: effectiveBreedTarget,
+          move: moveObj,
+          donor: effectiveBreedTarget,
           donorLearnMethod: 'light-ball',
           donorLearnLevel: null,
           donorSpecialItem: 'light-ball',
+          bridges: [],
+          sharedEggGroups: [],
+          hopCount: 0,
           requiredEvolutions: babyUnlockEvos,
-          usesDitto: ir.constraints.allowDitto,
-        }),
-        notes,
-      });
+          abilityResult,
+          natureResult,
+          usesDitto: lightBallUsesDitto,
+          hatchSteps,
+          hatchStepsBoosted: Math.floor(hatchSteps / 2),
+          sortKey: buildBreedingMoveSortKey({
+            hopCount: 0,
+            donor: effectiveBreedTarget,
+            bridges: [],
+            targetBreedable: effectiveBreedTarget,
+            donorLearnMethod: 'light-ball',
+            donorLearnLevel: null,
+            donorSpecialItem: 'light-ball',
+            requiredEvolutions: babyUnlockEvos,
+            usesDitto: lightBallUsesDitto,
+          }),
+          notes,
+        });
+      }
     }
   }
 

@@ -6,6 +6,7 @@ import {
   type GraphRunner,
 } from '@pokebreeder/core';
 import type { ScenarioSeed } from '../types.ts';
+import { compareCodeUnit } from '../code-unit-compare.ts';
 
 export interface Stage2Result {
   ok: boolean;
@@ -79,6 +80,38 @@ export async function validateTaskAStage2(
 }
 
 /**
+ * Stable (key-order independent) structural stringify used to compare
+ * `BrainTop1Payload` objects field by field (B03-M5).
+ */
+function stableStringify(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(stableStringify).join(',')}]`;
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) =>
+      compareCodeUnit(a, b)
+    );
+    return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${stableStringify(v)}`).join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
+}
+
+/** Names of every field where the bound payload diverges from the live solver output. */
+function diffPayloadFields(
+  bound: BrainTop1Payload,
+  live: BrainTop1Payload
+): string[] {
+  const keys = new Set<string>([...Object.keys(bound), ...Object.keys(live)]);
+  const mismatched: string[] = [];
+  for (const key of keys) {
+    const b = (bound as unknown as Record<string, unknown>)[key];
+    const l = (live as unknown as Record<string, unknown>)[key];
+    if (stableStringify(b) !== stableStringify(l)) mismatched.push(key);
+  }
+  return mismatched.sort(compareCodeUnit);
+}
+
+/**
  * Stage 2 (Deterministic TS + `data/pokedex.rl`, $0) verification for Task B.
  */
 export async function validateTaskBStage2(
@@ -93,23 +126,28 @@ export async function validateTaskBStage2(
   }
 
   const solve = await solveBreederQuery(seed.goldIr, runner);
-  if (boundPayload.status !== solve.status) {
-    errors.push(`Task B payload status "${boundPayload.status}" !== solver status "${solve.status}".`);
+  const live = solve.brainPayload;
+  if (boundPayload.status !== live.status) {
+    errors.push(`Task B payload status "${boundPayload.status}" !== solver status "${live.status}".`);
   }
-  if (boundPayload.total_solutions !== solve.total_solutions) {
+  if (boundPayload.total_solutions !== live.total_solutions) {
     errors.push(
-      `Task B payload total_solutions (${boundPayload.total_solutions}) !== solver (${solve.total_solutions}).`
+      `Task B payload total_solutions (${boundPayload.total_solutions}) !== solver (${live.total_solutions}).`
     );
   }
-  const expectedShown = solve.status === 'ok' ? 1 : 0;
+  const expectedShown = live.status === 'ok' ? 1 : 0;
   if (boundPayload.shown !== expectedShown) {
     errors.push(`Task B payload shown (${boundPayload.shown}) !== expected (${expectedShown}).`);
   }
-  if (
-    boundPayload.top_solution?.headline !== solve.brainPayload.top_solution?.headline ||
-    boundPayload.empty_reason !== solve.brainPayload.empty_reason
-  ) {
-    errors.push('Task B payload top_solution/empty_reason diverged from live solver output.');
+
+  // B03-M5: compare every contract-relevant field (intent, active_constraints,
+  // notes, top_solution headline/summaryTag/steps, empty_reason, ...), not just
+  // five cherry-picked ones, so any payload drift fails the gate.
+  const mismatched = diffPayloadFields(boundPayload, live);
+  if (mismatched.length > 0) {
+    errors.push(
+      `Task B payload diverged from live solver output in field(s): ${mismatched.join(', ')}.`
+    );
   }
 
   return { ok: errors.length === 0, errors };

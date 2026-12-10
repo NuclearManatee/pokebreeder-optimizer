@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "etl": "node src/cli.ts",
-    "validate": "vitest run validate.test.ts"
+    "validate": "vitest run validate.test.ts",
+    "test": "vitest run validate.test.ts postprocess.test.ts"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",

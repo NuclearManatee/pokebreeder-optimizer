@@ -149,18 +149,38 @@ export function resolveEntitySlug(kind: CatalogKind, rawValue: string, field?: s
 
   const entries = INDEXES[kind];
 
-  // Step 1: exact canonical name or slug
-  for (const entry of entries) {
-    if (entry.exactKeys.includes(norm)) {
-      return entry.slug;
+  // Step 1: exact canonical name or slug. Duplicate display names (e.g. two
+  // abilities named "As One") are ambiguous by definition: the no-guess rule
+  // requires a deterministic ambiguity error, never a first-match selection.
+  const exactMatches = entries.filter((entry) => entry.exactKeys.includes(norm));
+  if (exactMatches.length > 1) {
+    const distinctSlugs = new Set(exactMatches.map((e) => e.slug));
+    if (distinctSlugs.size > 1) {
+      throw new DslParseError(
+        'ENTITY_UNRESOLVED',
+        `Ambiguous ${kind} "${rawValue}" matched multiple candidates: ${exactMatches.map((m) => m.slug).join(', ')}. Disambiguate with the qualified name (e.g. ${getCanonicalEntityName(kind, exactMatches[0]!.slug)}).`,
+        field
+      );
     }
   }
+  if (exactMatches.length === 1) {
+    return exactMatches[0]!.slug;
+  }
 
-  // Step 2: exact alias lookup (plus hyphen/space loose match)
-  for (const entry of entries) {
-    if (entry.aliasKeys.includes(norm)) {
-      return entry.slug;
+  // Step 2: exact alias lookup (plus hyphen/space loose match); same ambiguity rule.
+  const aliasMatches = entries.filter((entry) => entry.aliasKeys.includes(norm));
+  if (aliasMatches.length > 1) {
+    const distinctSlugs = new Set(aliasMatches.map((e) => e.slug));
+    if (distinctSlugs.size > 1) {
+      throw new DslParseError(
+        'ENTITY_UNRESOLVED',
+        `Ambiguous ${kind} "${rawValue}" matched multiple candidates: ${aliasMatches.map((m) => m.slug).join(', ')}.`,
+        field
+      );
     }
+  }
+  if (aliasMatches.length === 1) {
+    return aliasMatches[0]!.slug;
   }
 
   const loose = normalizeLoose(rawValue);
@@ -213,9 +233,28 @@ export function resolveEntitySlug(kind: CatalogKind, rawValue: string, field?: s
   );
 }
 
+/**
+ * Returns the canonical display name for a slug. When a display name is
+ * duplicated across slugs (B02-M05, e.g. both "As One" abilities), a
+ * deterministic slug-derived discriminator is appended so `formatDsl` emits a
+ * string that resolves back to the exact same slug instead of always the first
+ * duplicate.
+ */
 export function getCanonicalEntityName(kind: CatalogKind, slug: string): string {
   const found = INDEXES[kind].find((e) => e.slug === slug);
-  return found ? found.name : slug;
+  if (!found) return slug;
+  const duplicates = INDEXES[kind].filter((e) => e.name === found.name);
+  if (duplicates.length <= 1) return found.name;
+
+  const slugPrefix = found.name.toLowerCase().replace(/\s+/g, '-');
+  if (!found.slug.startsWith(`${slugPrefix}-`)) return found.name;
+  const suffix = found.slug.slice(slugPrefix.length + 1);
+  const discriminator = suffix
+    .split('-')
+    .map((part) => (part ? part.charAt(0).toUpperCase() + part.slice(1) : ''))
+    .join(' ')
+    .trim();
+  return discriminator ? `${found.name} (${discriminator})` : found.name;
 }
 
 export function dslStatToDbStat(stat: NatureStat): string {
@@ -361,6 +400,11 @@ export function searchCatalogItems(
     }
   }
 
-  scored.sort((a, b) => a.score - b.score || a.item.label.localeCompare(b.item.label));
+  // B02-L10: code-unit ordering (not host-locale localeCompare) so equal-score
+  // hits are byte-identical across runtimes and machines.
+  scored.sort((a, b) =>
+    a.score - b.score ||
+    (a.item.label < b.item.label ? -1 : a.item.label > b.item.label ? 1 : 0)
+  );
   return scored.slice(0, limit).map((s) => s.item);
 }

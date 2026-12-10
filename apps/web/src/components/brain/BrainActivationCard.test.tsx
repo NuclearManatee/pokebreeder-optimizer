@@ -75,8 +75,8 @@ function manifest(): Manifest {
   return {
     database: {
       seed: {
-        url: 'https://r2.test/poke-breeder-test/db/pokedex-seed-a736df6cb172.json.gz',
-        filename: 'pokedex-seed-a736df6cb172.json.gz',
+        url: 'https://r2.test/poke-breeder-test/db/pokedex-seed-934a990f8078.json.gz',
+        filename: 'pokedex-seed-934a990f8078.json.gz',
         sizeBytes: 100,
         sha256: 'a'.repeat(64),
         compression: 'gzip',
@@ -157,8 +157,55 @@ describe('B09a · BrainActivationCard', () => {
     expect(screen.getByTestId('brain-status').textContent).toBe('EJECTED');
     expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(0);
 
-    await user.click(screen.getByTestId('brain-boot'));
+    await user.click(screen.getByTestId('brain-insert'));
     expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(1);
+  });
+
+  it('lays out Options as model choice, explanation, then [ INSERT AND BOOT ]', () => {
+    const { store } = makeStore();
+    render(<BrainActivationCard store={store} />);
+
+    const group = screen.getByRole('group', { name: 'Brain model tier' });
+    const explanation = screen.getByTestId('brain-model-explanation');
+    const insert = screen.getByRole('button', { name: '[ INSERT AND BOOT ]' });
+    expect(group.compareDocumentPosition(explanation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(explanation.compareDocumentPosition(insert) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText('[ INSERT & BOOT MODULE ]')).toBeNull();
+  });
+
+  it('cold tier selection is local: no download, no purge; INSERT then downloads the chosen model only', async () => {
+    const user = userEvent.setup();
+    const { store, worker } = makeStore();
+    render(<BrainActivationCard store={store} />);
+
+    await user.click(screen.getByTestId('brain-switch-silly'));
+    expect(screen.getByTestId('brain-switch-silly').getAttribute('aria-pressed')).toBe('true');
+    expect(worker.posted).toHaveLength(0);
+    expect(store.getSnapshot().tier).toBe('plus');
+    expect(screen.queryByTestId('brain-purge-notice')).toBeNull();
+
+    await user.click(screen.getByTestId('brain-insert'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    const downloads = worker.posted.filter((m) => m.type === 'download');
+    expect(downloads).toHaveLength(1);
+    expect(downloads[0].params.filename).toBe('silly.gguf');
+    expect(store.getSnapshot().tier).toBe('silly');
+    expect(screen.queryByTestId('brain-purge-notice')).toBeNull();
+  });
+
+  it('keeps the same-tier online model: INSERT is disabled and selection never purges it', async () => {
+    const user = userEvent.setup();
+    const { store, worker } = makeStore();
+    await settle(() => store.activate());
+    render(<BrainActivationCard store={store} />);
+
+    expect((screen.getByTestId('brain-insert') as HTMLButtonElement).disabled).toBe(true);
+    const before = worker.posted.length;
+    await user.click(screen.getByTestId('brain-switch-plus'));
+    expect(worker.posted.length).toBe(before);
+    expect(store.getSnapshot().status).toBe('online');
   });
 
   it('renders Mobile Guard on SAFE_GUARD with stay/boot-anyway actions', async () => {
@@ -196,7 +243,22 @@ describe('B09a · BrainActivationCard', () => {
     expect(screen.getByTestId('brain-resume')).toBeTruthy();
   });
 
-  it('switches tier with the OPFS purge notice', async () => {
+  it('keeps the loading bar visible while the model warms up', async () => {
+    const worker = new FakeWorker();
+    worker.autoComplete = false;
+    const { store } = makeStore({ worker });
+    await settle(() => store.activate());
+
+    act(() => {
+      worker.onmessage?.(new MessageEvent('message', { data: { type: 'sentinel', state: 'loading' } }));
+    });
+    render(<BrainActivationCard store={store} />);
+
+    expect(screen.getByTestId('brain-status').textContent).toBe('WARMING');
+    expect(screen.getByTestId('brain-progress')).toBeTruthy();
+  });
+
+  it('replaces a loaded model only on INSERT, with the OPFS purge notice', async () => {
     const user = userEvent.setup();
     const { store, worker } = makeStore();
     await settle(() => store.activate());
@@ -205,7 +267,13 @@ describe('B09a · BrainActivationCard', () => {
 
     // Keep the download pending so the purge notice is still on screen.
     worker.autoComplete = false;
+    const downloadsBefore = worker.posted.filter((m) => m.type === 'download').length;
     await user.click(screen.getByTestId('brain-switch-silly'));
+    expect(screen.queryByTestId('brain-purge-notice')).toBeNull();
+    expect(worker.posted.filter((m) => m.type === 'download')).toHaveLength(downloadsBefore);
+
+    await user.click(screen.getByTestId('brain-insert'));
     expect(screen.getByTestId('brain-purge-notice').textContent).toBe('Purging stale OPFS model hash...');
+    expect(worker.posted.filter((m) => m.type === 'download').at(-1)?.params.filename).toBe('silly.gguf');
   });
 });

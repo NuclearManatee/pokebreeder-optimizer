@@ -67,6 +67,29 @@ describe('scripts/check-contracts.mjs', () => {
     expect(res.errors.some((e) => e.includes('dsl_gbnf_sha256 mismatch'))).toBe(true);
   });
 
+  it('validates prompts.json even when dsl.gbnf is absent (B02-M03)', () => {
+    const root = makeTempContractsRoot();
+    rmSync(join(root, 'contracts', 'dsl.gbnf'));
+
+    // With the grammar gone, prompts.json must still be schema-validated:
+    // a corrupted prompts file fails the check instead of silently passing.
+    const promptsPath = join(root, 'contracts', 'prompts.json');
+    const prompts = JSON.parse(readFileSync(promptsPath, 'utf8'));
+    delete prompts.abstain_pool;
+    writeFileSync(promptsPath, JSON.stringify(prompts, null, 2), 'utf8');
+
+    const res = runContractsCheck(root);
+    expect(res.ok).toBe(false);
+    expect(res.errors.some((e) => e.startsWith('contracts/prompts.json schema error'))).toBe(true);
+
+    // Restoring a valid prompts.json passes without dsl.gbnf present.
+    const validPrompts = JSON.parse(readFileSync(join(process.cwd(), 'contracts', 'prompts.json'), 'utf8'));
+    writeFileSync(promptsPath, JSON.stringify(validPrompts, null, 2), 'utf8');
+    const okRes = runContractsCheck(root);
+    expect(okRes.ok).toBe(true);
+    expect(okRes.errors).toEqual([]);
+  });
+
   it('enforces eval-report.schema.json allOf invariants (Q3_K_M iOS QA & WAIVED_GO)', () => {
     const ajv = createContractsAjv();
     const evalSchema = JSON.parse(

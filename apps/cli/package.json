@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "start": "echo \"B05 CLI not yet configured\""
+    "test": "vitest run",
+    "start": "node --import ../../tools/synth/src/ts-resolve-hook.mjs src/index.ts"
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_SETTINGS, type SessionSettings } from '../contracts/query-ir.js';
+import {
+  DEFAULT_SETTINGS,
+  type ActiveQueryDraft,
+  type SessionSettings,
+} from '../contracts/query-ir.js';
 import { DslParseError, resolveEntitySlug } from './entity-resolver.js';
 import { formatDsl } from './formatter.js';
 import { getActiveOverrides, selectAbstainMessage } from './merge-settings.js';
@@ -113,5 +117,44 @@ describe('packages/core/src/dsl', () => {
         }
       }
     });
+  });
+});
+
+describe('packages/core/src/dsl · formatter subMode & overrides (B02 P2: L01 + L15)', () => {
+  it('serializes a hatch-booster-hinted draft with empty entities to parseable DSL (B02-L01)', () => {
+    const draft: ActiveQueryDraft = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      subMode: 'hatch_booster',
+      entities: {},
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+
+    const dslText = formatDsl(draft);
+    expect(dslText).toBe('intent: breeding_plan\nhatch_booster: true');
+
+    const reparsed = parseDsl(dslText);
+    expect(reparsed.entities.hatchBooster).toBe(true);
+    expect(formatDsl(reparsed)).toBe(dslText); // byte round-trip
+  });
+
+  it('preserves constraint overrides on pure nature-lookup IRs (B02-L15)', () => {
+    const dsl = 'intent: breeding_plan\nnature_up: speed\ntrade: forbid';
+    const ir = parseDsl(dsl);
+
+    expect(ir.constraints.forbidTrade).toBe(true);
+    expect(ir.overrides.forbidTrade).toBe(true);
+
+    const formatted = formatDsl(ir);
+    expect(formatted).toBe(dsl); // override line is not silently dropped
+
+    const reparsed = parseDsl(formatted);
+    expect(reparsed.entities).toEqual(ir.entities);
+    expect(reparsed.constraints).toEqual(ir.constraints);
+  });
+
+  it('exports DEFAULT_SETTINGS frozen so SessionSettings cannot be mutated (B02-L09)', () => {
+    expect(Object.isFrozen(DEFAULT_SETTINGS)).toBe(true);
   });
 });

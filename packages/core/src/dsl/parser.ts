@@ -415,8 +415,19 @@ export function parseDsl(
   }
 
   // Sub-branch C: Pure Nature Lookup
+  // B02-L15: constraint overrides participate in the nature_lookup round-trip
+  // exactly like in the target branch (same keys, same policy values).
   assertAllowedKeys(
-    new Set(['nature', 'nature_up', 'nature_down']),
+    new Set([
+      'nature',
+      'nature_up',
+      'nature_down',
+      'mirror_herb',
+      'ditto',
+      'trade',
+      'evo_items',
+      'exclude',
+    ]),
     'breeding_plan (nature_lookup)'
   );
   const hasNature = fields.has('nature');

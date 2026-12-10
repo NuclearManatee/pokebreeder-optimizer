@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_SETTINGS, type SessionSettings, type SolveResponse } from '@pokebreeder/core';
+import { DEFAULT_SETTINGS, type SessionSettings, type SolveResponse, type EngineTurnResult } from '@pokebreeder/core';
 
 import { WorkerBreederEngine, type BrainGenerationRequest, type BrainLlmPort } from './workerBreederEngine';
 
@@ -91,18 +91,89 @@ const manifest = {
   },
 } as any;
 
+/** MEMORY is loaded through the manual action (bootMemory) before any ASK. */
 function makeEngine(brain: BrainLlmPort, worker = new FakeWorker()): WorkerBreederEngine {
-  return new WorkerBreederEngine({
+  const engine = new WorkerBreederEngine({
     worker: worker as any,
     manifest,
     r2BaseUrl: 'https://r2.test/poke-breeder-test',
     brain,
   });
+  void engine.bootMemory();
+  return engine;
 }
 
 function settings(): SessionSettings {
   return { ...DEFAULT_SETTINGS };
 }
+
+describe('MEMORY gate · ASK on an ejected engine', () => {
+  it('refuses ASK before Task A and never boots the seed while MEMORY is ejected', async () => {
+    const brain = new FakeBrain();
+    const worker = new FakeWorker();
+    const engine = new WorkerBreederEngine({
+      worker: worker as any,
+      manifest,
+      r2BaseUrl: 'https://r2.test/poke-breeder-test',
+      brain,
+    });
+
+    const result = await engine.askNaturalLanguageWithProgress('what can breed with squirtle?', {
+      brainTier: 'plus',
+      sessionSettings: settings(),
+    }, undefined);
+
+    expect(result.kind).toBe('error');
+    expect(brain.requests).toHaveLength(0);
+    expect(worker.posted.filter((m) => m.type === 'boot')).toHaveLength(0);
+  });
+});
+
+describe('B09a · Task B token forwarding without a caller callback', () => {
+  it('still hands Task B an internal onToken and returns its prose when opts.onToken is omitted', async () => {
+    const requests: BrainGenerationRequest[] = [];
+    const brain: BrainLlmPort = {
+      generate: async (request) => {
+        requests.push(request);
+        if (request.grammar !== undefined) {
+          return 'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance';
+        }
+        request.onToken?.('The top ');
+        request.onToken?.('route is Squirtle.');
+        return 'The top route is Squirtle.';
+      },
+    };
+    mockSolve.current = {
+      intent: 'breeding_plan',
+      status: 'ok',
+      total_solutions: 1,
+      solutions: [],
+      brainPayload: {
+        intent: 'breeding_plan',
+        status: 'ok',
+        total_solutions: 1,
+        shown: 1,
+        active_constraints: [],
+        top_solution: null,
+        notes: [],
+        empty_reason: null,
+      },
+    };
+
+    const engine = makeEngine(brain);
+    const result = await engine.askNaturalLanguageWithProgress('get dragon dance on squirtle', {
+      brainTier: 'plus',
+      sessionSettings: settings(),
+    }, undefined);
+
+    expect(requests).toHaveLength(2);
+    expect(typeof requests[1]!.onToken).toBe('function');
+    expect(requests[0]!.onToken).toBeUndefined();
+    expect(() => requests[1]!.onToken?.('chunk')).not.toThrow();
+    expect(result.kind).toBe('solved');
+    if (result.kind === 'solved') expect(result.prose).toBe('The top route is Squirtle.');
+  });
+});
 
 describe('B09a · askNaturalLanguage orchestration', () => {
   it('Task A carries GBNF plus stateless flags (cache off, thinking off, temperature 0)', async () => {
@@ -325,5 +396,131 @@ describe('B09a · askNaturalLanguage orchestration', () => {
     expect(result.kind).toBe('error');
     if (result.kind === 'error') expect(result.errorCode).toBe('ABORTED');
     expect(tokens.length).toBeLessThan(6);
+  });
+});
+
+describe('B09a · askNaturalLanguageWithProgress (app-local seam)', () => {
+  it('emits task-a → solving → result-ready → task-b, with the solver turn before Task B prose', async () => {
+    const brain = new FakeBrain();
+    brain.taskAResponse = 'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance';
+    mockSolve.current = {
+      intent: 'breeding_plan',
+      status: 'ok',
+      total_solutions: 5,
+      solutions: [],
+      brainPayload: {
+        intent: 'breeding_plan',
+        status: 'ok',
+        total_solutions: 5,
+        shown: 1,
+        active_constraints: [],
+        top_solution: null,
+        notes: [],
+        empty_reason: null,
+      },
+    };
+
+    const engine = makeEngine(brain);
+    const phases: string[] = [];
+    const intermediateTurns: unknown[] = [];
+
+    const result = await engine.askNaturalLanguageWithProgress(
+      'get dragon dance on squirtle',
+      { brainTier: 'plus', sessionSettings: settings() },
+      undefined,
+      (progress) => {
+        phases.push(progress.phase);
+        if (progress.phase === 'result-ready') intermediateTurns.push(progress.turn);
+      }
+    );
+
+    expect(phases).toEqual(['task-a', 'solving', 'result-ready', 'task-b']);
+    expect(intermediateTurns).toHaveLength(1);
+    const intermediate = intermediateTurns[0] as Extract<EngineTurnResult, { kind: 'solved' }>;
+    expect(intermediate.kind).toBe('solved');
+    expect(intermediate.prose).toBeUndefined();
+    expect(intermediate.trace.timingsMs.llmTaskB).toBeUndefined();
+
+    expect(result.kind).toBe('solved');
+    if (result.kind === 'solved') expect(result.prose).toBe('The top route is Squirtle.');
+  });
+
+  it('result-ready fires before Task B is even requested', async () => {
+    const brain = new FakeBrain();
+    brain.taskAResponse = 'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance';
+    mockSolve.current = {
+      intent: 'breeding_plan',
+      status: 'ok',
+      total_solutions: 1,
+      solutions: [],
+      brainPayload: {
+        intent: 'breeding_plan',
+        status: 'ok',
+        total_solutions: 1,
+        shown: 1,
+        active_constraints: [],
+        top_solution: null,
+        notes: [],
+        empty_reason: null,
+      },
+    };
+
+    const engine = makeEngine(brain);
+    let resultReadyRequests = -1;
+    await engine.askNaturalLanguageWithProgress(
+      'get dragon dance on squirtle',
+      { brainTier: 'plus', sessionSettings: settings() },
+      undefined,
+      (progress) => {
+        if (progress.phase === 'result-ready') resultReadyRequests = brain.requests.length;
+      }
+    );
+
+    // Only Task A had been sent to the LLM port when the solver turn was ready.
+    expect(resultReadyRequests).toBe(1);
+    expect(brain.requests).toHaveLength(2);
+  });
+
+  it('abstain emits result-ready with the static refusal and never reaches solving/task-b', async () => {
+    const brain = new FakeBrain();
+    const worker = new FakeWorker();
+    const engine = makeEngine(brain, worker);
+    const phases: string[] = [];
+
+    const result = await engine.askNaturalLanguageWithProgress(
+      'what are garchomp base stats?',
+      { brainTier: 'plus', sessionSettings: settings() },
+      undefined,
+      (progress) => phases.push(progress.phase)
+    );
+
+    expect(phases).toEqual(['task-a', 'result-ready']);
+    expect(result.kind).toBe('abstained');
+    if (result.kind === 'abstained') expect(result.staticMessage.length).toBeGreaterThan(0);
+    expect(brain.requests).toHaveLength(1);
+    expect(worker.posted.filter((m) => m.type === 'query')).toHaveLength(0);
+  });
+
+  it('plain askNaturalLanguage keeps its contract (no progress listener involved)', async () => {
+    const brain = new FakeBrain();
+    const engine = makeEngine(brain);
+    const result = await engine.askNaturalLanguage('what can breed with squirtle?', {
+      brainTier: 'plus',
+      sessionSettings: settings(),
+    });
+    expect(result.kind).toBe('abstained');
+    expect(brain.requests).toHaveLength(1);
+  });
+
+  it('bootMemory boots the worker without running any query or preset solve', async () => {
+    const brain = new FakeBrain();
+    const worker = new FakeWorker();
+    const engine = makeEngine(brain, worker);
+
+    await engine.bootMemory();
+
+    expect(worker.posted.some((m) => m.type === 'boot')).toBe(true);
+    expect(worker.posted.filter((m) => m.type === 'query')).toHaveLength(0);
+    expect(brain.requests).toHaveLength(0);
   });
 });

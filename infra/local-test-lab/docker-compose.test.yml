@@ -89,7 +89,8 @@ services:
         ]
       interval: 3s
       timeout: 3s
-      retries: 20
+      # Documented value (step-b06 D1 / netlify serve): 15 retries.
+      retries: 15
 
   caddy:
     image: caddy:2.11.9-alpine

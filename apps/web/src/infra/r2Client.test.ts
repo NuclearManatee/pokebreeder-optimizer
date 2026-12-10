@@ -136,3 +136,36 @@ describe('fetchRange', () => {
     ).rejects.toMatchObject({ code: 'RANGE_UNSUPPORTED' });
   });
 });
+
+describe('URL scheme guard (B02 P2)', () => {
+  it.each(['file:///etc/passwd', 'data:text/plain,hi', 'ftp://r2.test/seed.gz', 'chrome-extension://abc/x.gz'])(
+    'headAsset rejects non-HTTP(S) %s without fetching',
+    async (bad) => {
+      const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
+      await expect(headAsset(bad, { fetchImpl: fetchImpl as unknown as typeof fetch })).rejects.toMatchObject({
+        code: 'INVALID_URL',
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    },
+  );
+
+  it('headAsset rejects a malformed URL without fetching', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 200 }));
+    await expect(headAsset('not a url', { fetchImpl: fetchImpl as unknown as typeof fetch })).rejects.toMatchObject({
+      code: 'INVALID_URL',
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('fetchRange rejects non-HTTP(S) URLs without fetching', async () => {
+    const fetchImpl = vi.fn(async () => new Response(null, { status: 206 }));
+    await expect(
+      fetchRange('file:///pokedex-seed-0123456789ab.json.gz', {
+        offset: 0,
+        etag: '"abc"',
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_URL' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+});

@@ -1,7 +1,8 @@
 import { MockBreederEngine } from '@pokebreeder/core';
 import type { BreederEnginePort, CatalogItem, CatalogKind, ProgressEvent, TerminalFieldDescriptor, TerminalPreset } from '@pokebreeder/core';
-import { probeBootCapabilities, type BootCapabilities } from './boot-capabilities';
+import { probeMockBootCapabilities, type BootCapabilities } from './boot-capabilities';
 import type { BrainExecutionProfile as _BrainExecutionProfile } from './types';
+import { buildMemoryOverview, type MemoryOverview } from '../engine/memory-overview';
 /** App cache keys only; never settings, reduced-motion, or OPFS artifacts. */
 const CACHE_KEY_PREFIX = 'pokebreeder_cache_';
 
@@ -12,14 +13,55 @@ export interface CreateWebEngineOptions {
 }
 
 /**
+ * Real Eyes runtime identity + storage state, exposed so the UI (status strip,
+ * `?diag=1` readouts) and the wasm E2E can distinguish the Worker/WASM engine
+ * from the mock and assert OPFS vs in-memory degradation (R2-B08b-2/-4).
+ */
+export interface EyesRuntimeStatus {
+  engineKind: 'worker' | 'mock';
+  /** `'ram'` is the B08a mock-only mode; workers resolve `'opfs' | 'in-memory'`. */
+  storageMode: 'opfs' | 'in-memory' | 'ram';
+  /** Preflight warnings (MULTI_TAB_DETECTED, EPHEMERAL_RAM_STORE, …). */
+  preflightWarnings: readonly string[];
+  /** True when the DB was reused from OPFS (no hydration); null until a boot reports it. */
+  cacheHit: boolean | null;
+  /** Boot lifecycle so the UI never shows a storage readout before preflight resolved. */
+  state: 'idle' | 'booting' | 'ready' | 'failed';
+}
+
+/**
  * Web-side engine port. All DSL/Cypher/solver internals stay inside
  * MockBreederEngine; React only ever sees this interface (domain-ui-decoupling §2.3).
  */
 export interface WebEnginePort extends BreederEnginePort {
   getCapabilities(): BootCapabilities;
   getBrainProfile(): BrainExecutionProfile;
+  /** Optional so injected test engines never have to fake runtime state. */
+  getEyesRuntimeStatus?(): EyesRuntimeStatus;
   clearAllCache(): Promise<void>;
+  /**
+   * Boot-only MEM-A readiness path (UX spec item 1): the mock's in-memory
+   * solver is immediately ready, so this resolves without any solve.
+   */
+  bootMemory(): Promise<void>;
+  /** Optional app-local overview (Egg Group aggregate); absent on engines without MEMORY. */
+  getMemoryOverview?(signal?: AbortSignal): Promise<MemoryOverview>;
 }
+
+/** Deterministic small overview for the in-memory mock (no seed, no Cypher). */
+const MOCK_OVERVIEW = buildMemoryOverview(
+  [
+    { slug: 'monster', name: 'Monster' },
+    { slug: 'water1', name: 'Water 1' },
+    { slug: 'field', name: 'Field' },
+    { slug: 'ditto', name: 'Ditto' },
+  ],
+  [
+    { a: 'monster', b: 'water1', families: 2 },
+    { a: 'monster', b: 'field', families: 1 },
+    { a: 'water1', b: 'field', families: 1 },
+  ]
+);
 
 /**
  * B08a has no wllama worker and no R2 weights. The profile is honestly
@@ -52,7 +94,7 @@ export function createMockBrainProfile(safeGuard = false): BrainExecutionProfile
   };
 }
 
-function safeStorage(which: 'local' | 'session'): Storage | null {
+export function safeStorage(which: 'local' | 'session'): Storage | null {
   try {
     if (which === 'local' && typeof localStorage !== 'undefined') return localStorage;
     if (which === 'session' && typeof sessionStorage !== 'undefined') return sessionStorage;
@@ -62,7 +104,7 @@ function safeStorage(which: 'local' | 'session'): Storage | null {
   return null;
 }
 
-function removeCacheKeys(storage: Storage | null): void {
+export function removeCacheKeys(storage: Storage | null): void {
   if (!storage) return;
   const keys: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
@@ -80,7 +122,7 @@ function removeCacheKeys(storage: Storage | null): void {
 
 export function createWebEngine(options: CreateWebEngineOptions = {}): WebEnginePort {
   const mock = new MockBreederEngine({ safeGuard: options.safeGuard ?? false });
-  const capabilities = probeBootCapabilities({ safeGuard: options.safeGuard });
+  const capabilities = probeMockBootCapabilities({ safeGuard: options.safeGuard });
   const brainProfile = createMockBrainProfile(capabilities.safeGuard);
 
   return {
@@ -96,9 +138,21 @@ export function createWebEngine(options: CreateWebEngineOptions = {}): WebEngine
 
     getCapabilities: (): BootCapabilities => capabilities,
     getBrainProfile: (): BrainExecutionProfile => brainProfile,
+    getEyesRuntimeStatus: (): EyesRuntimeStatus => ({
+      engineKind: 'mock',
+      storageMode: capabilities.storageMode,
+      preflightWarnings: [],
+      cacheHit: null,
+      state: 'ready',
+    }),
     async clearAllCache(): Promise<void> {
       removeCacheKeys(safeStorage('local'));
       removeCacheKeys(safeStorage('session'));
+    },
+    // In-memory mock solver: no seed download, no worker boot — ready on demand.
+    async bootMemory(): Promise<void> {},
+    async getMemoryOverview(): Promise<MemoryOverview> {
+      return MOCK_OVERVIEW;
     },
   };
 }

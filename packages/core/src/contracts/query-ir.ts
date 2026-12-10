@@ -27,13 +27,13 @@ export interface SettingsDefaults {
 
 export type SessionSettings = SettingsDefaults;
 
-export const DEFAULT_SETTINGS: SettingsDefaults = {
+export const DEFAULT_SETTINGS: SettingsDefaults = Object.freeze({
   allowMirrorHerb: false,
   allowDitto: true,
   forbidTrade: false,
   forbidEvoItems: false,
   maxHops: 3,
-};
+}) as SettingsDefaults;
 
 export interface BreederQueryIR {
   schemaVersion: 'ir-v1';

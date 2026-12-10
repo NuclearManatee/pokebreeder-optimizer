@@ -84,7 +84,11 @@ export function detectSafariDesktop(env: Pick<BootEnvironment, 'userAgent'>): bo
 }
 
 export function detectInAppWebView(env: Pick<BootEnvironment, 'userAgent'>): boolean {
-  return /Discord|Slack|LinkedInApp|Twitter|FBAN|Instagram|; wv\)| wv /i.test(env.userAgent);
+  // domain-infra-wasm-r2 §3.1: the spec token set is
+  // `Discord|Slack|LinkedInApp|Twitter|FBAN|Instagram|wv` plus WhatsApp.
+  // R2-B07a1-8: `\bwv\b` covers `; wv)`, `;wv)` and a trailing bare `wv`
+  // (real Android WebView UA shapes) without matching `wv` inside a word.
+  return /Discord|Slack|LinkedInApp|Twitter|FBAN|Instagram|WhatsApp|\bwv\b/i.test(env.userAgent);
 }
 
 /** Stage 1: synchronous capability snapshot, zero network, target < 50 ms. */
@@ -133,7 +137,20 @@ export async function preflightEyes(
 ): Promise<EyesPreflightResult> {
   const warnings: string[] = [];
   if (!caps.crossOriginIsolated) warnings.push('NOT_CROSS_ORIGIN_ISOLATED');
-  if (!isWebLocksAvailable(deps)) warnings.push('LOCKS_UNAVAILABLE');
+  if (!isWebLocksAvailable(deps)) {
+    // R2-B07a1-11: no Web Locks API ⇒ no single-writer guarantee. Degrade
+    // before touching the OPFS probe or opening any writable handle.
+    warnings.push('LOCKS_UNAVAILABLE');
+    const { quotaBytes, usageBytes } = await (deps.estimate ?? estimateStorage)(deps);
+    return {
+      opfsAvailable: false,
+      tabLockAcquired: false,
+      relateStorageMode: 'in-memory',
+      quotaBytes,
+      usageBytes,
+      warnings,
+    };
+  }
 
   const lock = await (deps.acquireLock ?? acquireStorageLock)(deps);
   if (!lock.acquired) {
@@ -191,17 +208,17 @@ export interface BrainModelMeta {
 }
 
 export interface BrainPreflightDeps {
-  caps?: BootCapabilities;
   head?: typeof headAsset;
   estimate?: typeof estimateStorage;
   r2BaseUrl?: string;
-  modelMeta?: BrainModelMeta;
   webgpu?: WebGpuProbeDeps['gpu'];
   webgpuStatus?: WebGpuStatus;
   localStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null | undefined;
   sessionStorage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null | undefined;
   readCacheState?: (root: unknown, filename: string) => Promise<{ ready: boolean; partBytes: number }>;
   root?: unknown;
+  /** Storage source for the quota estimate (falls back to navigator.storage). */
+  storage?: StorageGuardDeps['storage'];
   r2Reachable?: boolean;
   supportsRangeResume?: boolean;
   cacheState?: 'ready' | 'partial' | 'none';
@@ -210,37 +227,31 @@ export interface BrainPreflightDeps {
   fetchImpl?: typeof fetch;
 }
 
+/** R2-B07a2-12: one typed options object — no runtime argument sniffing. */
+export interface BrainPreflightOptions extends BrainPreflightDeps {
+  caps?: BootCapabilities;
+  modelMeta?: BrainModelMeta;
+}
+
+function isCapsArgument(value: BrainPreflightOptions | BootCapabilities): value is BootCapabilities {
+  return typeof value === 'object' && value !== null && 'crossOriginIsolated' in value;
+}
+
+/** @deprecated positional form kept only for the B09a `brainStore.ts` caller; use the options object. */
+export async function preflightBrain(caps: BootCapabilities, modelMeta?: BrainModelMeta, deps?: BrainPreflightDeps): Promise<BrainExecutionProfile>;
+export async function preflightBrain(options: BrainPreflightOptions): Promise<BrainExecutionProfile>;
 export async function preflightBrain(
-  a?: BootCapabilities | BrainModelMeta | BrainPreflightDeps | null,
-  b?: BrainModelMeta | BrainPreflightDeps | null,
-  c?: BrainPreflightDeps | null,
+  first: BrainPreflightOptions | BootCapabilities,
+  second?: BrainModelMeta,
+  third?: BrainPreflightDeps,
 ): Promise<BrainExecutionProfile> {
-  const isCaps = (x: unknown): x is BootCapabilities =>
-    !!x && typeof x === 'object' && 'crossOriginIsolated' in (x as object) && 'deviceMemoryGB' in (x as object);
-  const isMeta = (x: unknown): x is BrainModelMeta =>
-    !!x && typeof x === 'object' && ('sizeBytes' in (x as object) || 'url' in (x as object) || 'filename' in (x as object) || 'sha256' in (x as object) || 'quant' in (x as object));
-  const isDeps = (x: unknown): x is BrainPreflightDeps =>
-    !!x && typeof x === 'object' && ('r2BaseUrl' in (x as object) || 'head' in (x as object) || 'estimate' in (x as object) || 'readCacheState' in (x as object) || 'caps' in (x as object) || 'modelMeta' in (x as object) || 'webgpuStatus' in (x as object));
-
-  let caps: BootCapabilities | undefined;
-  let modelMeta: BrainModelMeta | undefined;
-  let deps: BrainPreflightDeps = {};
-
-  for (const arg of [a, b, c]) {
-    if (arg == null) continue;
-    if (isCaps(arg)) {
-      caps = arg;
-    } else if (isMeta(arg) && !isDeps(arg)) {
-      modelMeta = arg;
-    } else {
-      deps = { ...deps, ...(arg as BrainPreflightDeps) };
-    }
-  }
-
-  if (!caps && deps.caps) caps = deps.caps;
-  if (!modelMeta && deps.modelMeta) modelMeta = deps.modelMeta;
+  const options: BrainPreflightOptions = isCapsArgument(first)
+    ? { caps: first, modelMeta: second, ...third }
+    : first;
+  let caps = options.caps;
+  let modelMeta = options.modelMeta ?? {};
+  const deps = options;
   if (!caps) caps = await probeBootCapabilities(readBrowserEnvironment());
-  modelMeta = modelMeta ?? {};
 
   const tier = resolveDeviceTier(caps);
 
@@ -281,8 +292,8 @@ export async function preflightBrain(
       try {
         const head = await (deps.head ?? headAsset)(`${baseUrl.replace(/\/+$/, '')}/manifest.json`, {
           fetchImpl: deps.fetchImpl,
-          timeoutMs: 5000,
-        } as Parameters<typeof headAsset>[1]);
+          timeoutMs: 5_000,
+        });
         if (r2Reachable === undefined) r2Reachable = true;
         if (supportsRangeResume === undefined) supportsRangeResume = head.acceptRangesBytes;
       } catch {
@@ -300,7 +311,7 @@ export async function preflightBrain(
   let resumeOffsetBytes = deps.resumeOffsetBytes;
   const filename = modelMeta.filename;
   if (cacheState === undefined || resumeOffsetBytes === undefined) {
-    if (deps.readCacheState && deps.root && filename) {
+    if (deps.readCacheState && filename) {
       try {
         const st = await deps.readCacheState(deps.root, filename);
         cacheState = st.ready ? 'ready' : st.partBytes > 0 ? 'partial' : 'none';
@@ -315,17 +326,26 @@ export async function preflightBrain(
     }
   }
 
-  // Quota
+  // Quota (R2-B07a2-10): only the missing bytes count against the 1.3x
+  // headroom, and unknown size/quota fails conservatively instead of passing.
   let hasEnoughQuota = deps.hasEnoughQuota;
   if (hasEnoughQuota === undefined) {
-    const required = modelMeta.sizeBytes ?? 0;
-    const est = await (deps.estimate ?? estimateStorage)(deps as Parameters<typeof estimateStorage>[0]);
-    const quota = est.quotaBytes;
-    const usage = est.usageBytes;
-    if (quota == null || usage == null) {
+    const sizeBytes = modelMeta.sizeBytes;
+    if (cacheState === 'ready') {
+      // Fully cached: no download will run, so storage headroom is not needed.
       hasEnoughQuota = true;
+    } else if (sizeBytes == null) {
+      hasEnoughQuota = false;
     } else {
-      hasEnoughQuota = quota - usage >= required * 1.3;
+      const missingBytes = Math.max(0, sizeBytes - (resumeOffsetBytes ?? 0));
+      const est = await (deps.estimate ?? estimateStorage)({ storage: deps.storage });
+      const quota = est.quotaBytes;
+      const usage = est.usageBytes;
+      if (quota == null || usage == null) {
+        hasEnoughQuota = false;
+      } else {
+        hasEnoughQuota = quota - usage >= missingBytes * 1.3;
+      }
     }
   }
 
@@ -352,7 +372,9 @@ export async function preflightBrain(
 
   const profile: BrainExecutionProfile = {
     tier,
-    canRunLocally: hasEnoughQuota ?? true,
+    // R2-B07a2-10: canRunLocally honours the quota gate, and a device without
+    // a cached model cannot run locally when R2 is unreachable either.
+    canRunLocally: (hasEnoughQuota ?? true) && (cacheState === 'ready' || (r2Reachable ?? false)),
     requiresUserOptIn,
     optInReasons,
     r2Reachable: r2Reachable ?? false,

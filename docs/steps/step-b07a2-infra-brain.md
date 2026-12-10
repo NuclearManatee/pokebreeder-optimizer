@@ -72,7 +72,7 @@ elevator_pitch: >
 | ID | Path / Artifact | Workspace / Owner | Git Policy | Scope / Contract | Gate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `D1` | `apps/web/src/infra/workers/wllama.worker.ts` | `apps/web` | `tracked` | Dedicated wllama v4.0 worker (`GBNF`, `Abort`, `disablePromptCache`, `enable_thinking=False`, Sentinel, watchdog, `clearAllCache`). | `QG1`, `QG2-B` |
-| `D2` | `apps/web/src/infra/{preflight.ts (Stage 3),crashSentinel.ts,webgpuGuard.ts}` | `apps/web` | `tracked` | `preflightBrain`, stale-hash GC, quota headroom, Crash-Sentinel, WebGPU watchdog, tier resolution. | `QG1`, `QG2-B` |
+| `D2` | `apps/web/src/infra/{preflight.ts (Stage 3),crashSentinel.ts,webgpuGuard.ts}` | `apps/web` | `tracked` | `preflightBrain`, quota headroom, Crash-Sentinel, WebGPU watchdog, tier resolution. Stale-hash GC is implemented in `opfsStreamer.ts` (`purgeStaleGgufFiles`/`purgeStaleSeedFiles`) and invoked by the workers — see `D3`, not here. | `QG1`, `QG2-B` |
 | `D3` | `apps/web/src/infra/{opfsStreamer.ts (GGUF path), manifest model switch}` | `apps/web` | `tracked` | Resumable GGUF streaming (wllama `CacheManager` or fallback), SHA-256 verification, stale-hash purge on switch. | `QG2-B` |
 | `D4` | `apps/web/src/diag/DiagHarness.tsx` (Brain controls) & `apps/web/src/components/guards/*` | `apps/web` | `tracked` | *Test Brain*, *Abort*, *Clear OPFS Cache*, progress/Resume, `SAFE_GUARD` Mobile Guard surfaces. | `QG2-B` |
 | `D5` | `apps/web/src/infra/*.test.ts` (Brain preflight/Sentinel/GGUF) | `apps/web` | `tracked` | Unit coverage for tier matrix, Sentinel loop block, stale-hash purge, SHA-256 rejection, and resume offsets. | `QG1` |

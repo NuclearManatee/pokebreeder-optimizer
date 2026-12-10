@@ -69,9 +69,11 @@ export async function acquireStorageLock(deps: StorageGuardDeps = {}): Promise<S
   const retryDelayMs = deps.retryDelayMs ?? LOCK_RETRY_DELAY_MS;
 
   if (!locks) {
-    // The Web Locks API is unavailable: single-writer can't be enforced, but
-    // crashing is worse than a best-effort boot. Callers add LOCKS_UNAVAILABLE.
-    return { acquired: true, release: noopRelease };
+    // R2-B07a1-11: without the Web Locks API there is no single-writer
+    // guarantee, so the tab must never open writable OPFS sync handles.
+    // Report the lock as not acquired — every caller degrades to in-memory
+    // and `preflightEyes` adds the LOCKS_UNAVAILABLE warning.
+    return { acquired: false, release: noopRelease };
   }
 
   for (let attempt = 0; attempt < retries; attempt += 1) {
@@ -155,6 +157,14 @@ export async function probeOpfsWrite(deps: StorageGuardDeps = {}): Promise<OpfsP
     return { available: false, reason: 'UNKNOWN' };
   } finally {
     await dir?.removeEntry(PROBE_FILE).catch(() => {});
+    // R2-B07a1-13: take the whole probe directory with it so repeated boots
+    // never litter the OPFS root, and the "Clear OPFS cache" path stays clean.
+    try {
+      const root = await storage.getDirectory();
+      await root.removeEntry(PROBE_DIR, { recursive: true });
+    } catch {
+      // Root already gone / restricted: nothing more to clean.
+    }
   }
 }
 

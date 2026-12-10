@@ -1,7 +1,4 @@
-import Ajv2020 from 'ajv/dist/2020';
-import addFormats from 'ajv-formats';
-
-import manifestSchema from '../../../../contracts/schemas/manifest.schema.json';
+import manifestValidator from './manifestValidator.generated.js';
 import { InfraError } from './errors';
 
 export interface ManifestSeed {
@@ -22,6 +19,20 @@ export interface ModelVariant {
   sha256: string;
   recommendedMinRamMb: number;
   targetTier: 'desktop_default' | 'desktop_compact' | 'ios_experimental';
+}
+
+export interface ManifestAudioAsset {
+  url: string;
+  filename: string;
+  sizeBytes: number;
+  sha256: string;
+  license: 'MIT' | 'Apache-2.0' | 'CC0-1.0' | 'CC-BY-4.0';
+  notice_url: string;
+}
+
+export interface ManifestAudio {
+  piper?: ManifestAudioAsset | null;
+  moonshine?: ManifestAudioAsset | null;
 }
 
 export interface Manifest {
@@ -50,7 +61,7 @@ export interface Manifest {
       variants: { q4_k_m: ModelVariant; q4_k_s: ModelVariant | null; q3_k_m: ModelVariant | null };
     };
   };
-  audio?: unknown;
+  audio?: ManifestAudio | null;
 }
 
 export interface BuildContract {
@@ -66,16 +77,16 @@ export function getBuildContract(): BuildContract {
   };
 }
 
-let cachedValidator: ((value: unknown) => boolean) | null = null;
-
+/**
+ * C13d: the schema is precompiled at build/test time into
+ * manifestValidator.generated.js (see manifestValidator.codegen.ts), so the
+ * browser never runs Ajv's runtime compile (`new Function`) and the production
+ * CSP does not need 'unsafe-eval'. The Ajv error contract (errors with
+ * instancePath/message, schema inlined in the generated module) is unchanged.
+ */
 function validateWithSchema(value: unknown): value is Manifest {
-  if (cachedValidator === null) {
-    const ajv = new Ajv2020({ allErrors: true, strict: false });
-    addFormats(ajv);
-    cachedValidator = ajv.compile(manifestSchema);
-  }
-  if (cachedValidator(value)) return true;
-  const detail = (cachedValidator as unknown as { errors?: Array<{ instancePath: string; message?: string }> }).errors;
+  if (manifestValidator(value)) return true;
+  const detail = manifestValidator.errors;
   const message = detail?.map((e) => `${e.instancePath || '/'} ${e.message ?? ''}`.trim()).join('; ');
   throw new InfraError('MANIFEST_INVALID', `manifest.json does not match manifest.schema.json${message ? `: ${message}` : ''}`);
 }
@@ -157,6 +168,34 @@ export async function loadManifest(baseUrl: string, options: FetchManifestOption
         'MANIFEST_INVALID',
         `database.seed.url origin ${new URL(manifest.database.seed.url).origin} != ${baseOrigin}`,
       );
+    }
+    // R2-B07a1-16: every binary asset URL (seed, model variants, audio) must
+    // share the manifest origin so a tampered manifest cannot redirect the
+    // download to a foreign host. The legal/attribution URLs are exempt.
+    const pinned: Array<[field: string, url: string]> = [
+      ['models.silly_brain.variants.q4_k_m.url', manifest.models.silly_brain.variants.q4_k_m.url],
+      ['models.brain_plus.variants.q4_k_m.url', manifest.models.brain_plus.variants.q4_k_m.url],
+    ];
+    if (manifest.models.brain_plus.variants.q4_k_s) {
+      pinned.push(['models.brain_plus.variants.q4_k_s.url', manifest.models.brain_plus.variants.q4_k_s.url]);
+    }
+    if (manifest.models.brain_plus.variants.q3_k_m) {
+      pinned.push(['models.brain_plus.variants.q3_k_m.url', manifest.models.brain_plus.variants.q3_k_m.url]);
+    }
+    for (const key of ['piper', 'moonshine'] as const) {
+      const asset = manifest.audio?.[key];
+      if (asset) pinned.push([`audio.${key}.url`, asset.url]);
+    }
+    for (const [field, url] of pinned) {
+      let origin: string;
+      try {
+        origin = new URL(url).origin;
+      } catch {
+        throw new InfraError('MANIFEST_INVALID', `${field} is not a parseable URL: ${url}`);
+      }
+      if (origin !== baseOrigin) {
+        throw new InfraError('MANIFEST_INVALID', `${field} origin ${origin} != manifest origin ${baseOrigin}`);
+      }
     }
     assertContractParity(manifest, options.buildContract ?? getBuildContract());
     return manifest;

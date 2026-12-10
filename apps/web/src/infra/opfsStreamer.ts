@@ -109,6 +109,66 @@ function responseMatchesRange(response: Response, offset: number, etag: string):
   return true;
 }
 
+export interface MemorySeedStreamDeps {
+  fetch: typeof fetch;
+  progress?(state: { bytesLoaded: number; bytesTotal: number }): void;
+  signal?: AbortSignal;
+}
+
+/**
+ * B07a1-M3 / R2-B07a1-7: the degraded in-memory path (multi-tab, Incognito)
+ * cannot hold the storage lock, so it must not write OPFS `.part` files. It
+ * streams the seed over the network with per-chunk progress, a transfer-time
+ * size cap and abort support. This mode is intentionally NON-RESUMABLE: an
+ * abort restarts from zero on the next boot.
+ */
+export async function streamSeedIntoMemory(
+  seed: Pick<SeedDescriptor, 'url' | 'sizeBytes'>,
+  deps: MemorySeedStreamDeps,
+): Promise<Uint8Array> {
+  const response = await deps.fetch(seed.url, { signal: deps.signal });
+  if (!response.ok) {
+    throw new InfraError('R2_UNREACHABLE', `Seed fetch failed: HTTP ${response.status}`);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    // No streamable body: fall back to a single buffered read (still capped).
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > seed.sizeBytes) {
+      throw new InfraError('SEED_INTEGRITY', `Seed exceeds expected size: ${buffer.byteLength} > ${seed.sizeBytes}`);
+    }
+    return new Uint8Array(buffer);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    if (deps.signal?.aborted) {
+      await reader.cancel().catch(() => {});
+      throw new InfraError('ABORTED', 'Seed streaming aborted by user');
+    }
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value) continue;
+    total += value.length;
+    if (total > seed.sizeBytes) {
+      await reader.cancel().catch(() => {});
+      throw new InfraError('SEED_INTEGRITY', `Seed exceeds expected size: ${total} > ${seed.sizeBytes}`);
+    }
+    chunks.push(value);
+    deps.progress?.({ bytesLoaded: total, bytesTotal: seed.sizeBytes });
+  }
+
+  const merged = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, at);
+    at += chunk.length;
+  }
+  return merged;
+}
+
 /**
  * Streams a seed into `.part`, resuming from the persisted offset. Existing
  * bytes are re-hashed on resume so the final digest stays valid.
@@ -131,8 +191,17 @@ export async function streamSeed(seed: SeedDescriptor, deps: SeedStreamDeps): Pr
   await hashExisting(part, hasher, offset);
   const maxAttempts = deps.maxAttempts ?? 3;
   let attempts = 0;
+  let failHandled = false;
 
   const fail = async (err: unknown): Promise<never> => {
+    // R2-B07a1-12: cleanup runs exactly once. A rejection escaping `fail` (e.g.
+    // the PAUSED control-flow error) must never re-enter the cleanup pass —
+    // a second `fail()` would double-close the handle and re-throw a stale
+    // error instead of the caller's.
+    if (failHandled) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    failHandled = true;
     await part.close().catch(() => {});
     if (deps.signal?.aborted || (err instanceof InfraError && err.code === 'ABORTED')) {
       await deps.remove(partName).catch(() => {});
@@ -336,6 +405,8 @@ export async function createOpfsSeedDeps(
 /** Reads the persisted seed cache state for `seed_hash` invalidation and diagnostics. */
 export interface SeedCacheState {
   partBytes: number;
+  /** True when the active seed's `.part` exists, even at zero bytes (R2-B07a1-4). */
+  partExists: boolean;
   ready: boolean;
   marker: string | null;
   orphans: number;
@@ -357,16 +428,22 @@ export async function readSeedCacheState(root: FileSystemDirectoryHandle, filena
   }
 
   let partBytes = 0;
+  let partExists = false;
   let ready = false;
   let orphans = 0;
   if (seedDir) {
     for await (const [name, handle] of (seedDir as unknown as AsyncIterable<[string, FileSystemHandle]>)) {
       if (name === `${filename}.part` && handle.kind === 'file') {
+        // Existence is the orphan signal: a zero-byte leftover `.part` still
+        // means an interrupted stream, so it must not read as "no orphans".
+        partExists = true;
         const file = await (handle as FileSystemFileHandle).getFile();
         partBytes = file.size;
       } else if (name === filename) {
         ready = true;
-      } else if (name.endsWith('.part')) {
+      } else if (name.endsWith('.part') && !/\.gguf(\.part)?$/.test(name)) {
+        // R2-B07a2-14: GGUF model files share SEED_DIR with the seed; they are
+        // not seed orphans (the Brain worker purges its own stale GGUFs).
         orphans += 1;
       }
     }
@@ -379,7 +456,7 @@ export async function readSeedCacheState(root: FileSystemDirectoryHandle, filena
   } catch {
     marker = null;
   }
-  return { partBytes, ready, marker, orphans };
+  return { partBytes, partExists, ready, marker, orphans };
 }
 
 /** Removes GGUF model files from older manifest versions before streaming a new one. */

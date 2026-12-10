@@ -66,4 +66,48 @@ describe('Heartbeat', () => {
     vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS * 3);
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it('emits a phase-only warming_up event for boot phases without byte counts (R2-B07a1-6)', () => {
+    const bus = new ProgressBusImpl();
+    const events: ProgressEvent[] = [];
+    bus.subscribe((event) => events.push(event));
+    const heartbeat = new Heartbeat(bus, () => ({ stage: 'warming_up', bytesLoaded: 0, bytesTotal: 0, message: 'wasm init' }));
+    heartbeat.start();
+    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+    expect(events).toEqual([{ stage: 'warming_up', message: 'wasm init' }]);
+  });
+
+  it('honours an explicit message override on byte stages', () => {
+    const bus = new ProgressBusImpl();
+    const events: ProgressEvent[] = [];
+    bus.subscribe((event) => events.push(event));
+    const heartbeat = new Heartbeat(bus, () => ({
+      stage: 'seed_streaming',
+      bytesLoaded: 10,
+      bytesTotal: 100,
+      message: 'hydrating',
+    }));
+    heartbeat.start();
+    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+    expect(events[0]).toMatchObject({ stage: 'seed_streaming', bytesLoaded: 10, bytesTotal: 100, message: 'hydrating' });
+  });
+
+  it('pause/resume suspend and restore emission without ending the heartbeat', () => {
+    const bus = new ProgressBusImpl();
+    const spy = vi.fn();
+    bus.subscribe(spy);
+    const heartbeat = new Heartbeat(bus, () => ({ stage: 'seed_streaming', bytesLoaded: 1, bytesTotal: 2 }));
+    heartbeat.start();
+    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    heartbeat.pause();
+    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS * 3);
+    expect(spy).toHaveBeenCalledTimes(1);
+
+    heartbeat.resume();
+    vi.advanceTimersByTime(HEARTBEAT_INTERVAL_MS);
+    expect(spy).toHaveBeenCalledTimes(2);
+    expect(heartbeat.running).toBe(true);
+  });
 });

@@ -62,6 +62,7 @@ describe('Combobox', () => {
     const input = screen.getByRole('combobox');
     expect(input.getAttribute('aria-autocomplete')).toBe('list');
     expect(input.getAttribute('aria-expanded')).toBe('false');
+    expect(input.getAttribute('aria-haspopup')).toBe('listbox');
 
     await user.type(input, 'a');
 

@@ -35,6 +35,10 @@ export type WorkerToMain =
   | { type: 'error'; id?: number; code: string; message: string }
   | { type: 'trap'; id?: number; message: string }
   | { type: 'cleared' }
+  | {
+      /** R2-B07a1-4: posted after an `abort` once the in-flight boot has fully unwound (`.part` removed, handles disposed). */
+      type: 'aborted';
+    }
   | { type: 'closed' };
 
 /** Structural view of DedicatedWorkerGlobalScope without pulling the WebWorker lib into the DOM program. */

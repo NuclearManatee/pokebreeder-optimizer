@@ -8,7 +8,7 @@
  *   --llama-url <http://127.0.0.1:8080>  Local llama-server (Task A + Task B)
  *   --golden <contracts/golden-eval.jsonl>
  *   --out <artifacts/eval/>
- *   --promote   Write tracked docs/reports/* when brain_plus Q4_K_M is GO
+ *   --promote   Write tracked docs/reports/* when brain_plus Q4_K_M is GO/CONDITIONAL_GO/WAIVED_GO/HACKATHON_GO
  *   --json      Machine-readable run summary on stdout
  *   --help
  *
@@ -60,6 +60,7 @@ export interface CliArgs {
   golden: string;
   out: string;
   promote: boolean;
+  hackathonGo: string | null;
   json: boolean;
   help: boolean;
 }
@@ -79,6 +80,12 @@ Flags:
   --golden <path>                    Golden JSONL (default contracts/golden-eval.jsonl)
   --out <dir>                        Output dir (default artifacts/eval/)
   --promote                          Also write tracked docs/reports/* artifacts (only on GO)
+  --hackathon-go "<reason>"          Amended hackathon release (domain-eval-and-cli §3.3,
+                                     HACKATHON_GO): authorize promotion of a checkpoint that
+                                     beats Silly Brain while hard thresholds remain failed.
+                                     Requires --promote; records human_waiver + reason +
+                                     the exact failed_thresholds. UI/README disclaimers
+                                     become mandatory.
   --json                             Machine-readable run summary on stdout
   -h, --help                         Show this help
 
@@ -123,6 +130,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     golden: 'contracts/golden-eval.jsonl',
     out: 'artifacts/eval/',
     promote: false,
+    hackathonGo: null,
     json: false,
     help: false,
   };
@@ -131,6 +139,7 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     if (arg === '--help' || arg === '-h') args.help = true;
     else if (arg === '--json') args.json = true;
     else if (arg === '--promote') args.promote = true;
+    else if (arg === '--hackathon-go') args.hackathonGo = argv[++i] ?? null;
     else if (arg === '--llama-url') args.llamaUrl = argv[++i] ?? null;
     else if (arg === '--golden') args.golden = argv[++i] ?? args.golden;
     else if (arg === '--out') args.out = argv[++i] ?? args.out;
@@ -281,6 +290,11 @@ async function runOnce(args: CliArgs, repoRoot: string): Promise<{
         q4KmGraphResultEquivalence: q4KmBaseline,
         // B12 QA-05 (physical iPhone) is the only source of this attestation.
         iosDeviceQaVerified: process.env.IOS_DEVICE_QA_VERIFIED === 'true',
+        // Amended hackathon release (domain §3.3 HACKATHON_GO): --hackathon-go
+        // both authorizes the human waiver and supplies the recorded reason.
+        humanWaiver: args.hackathonGo !== null,
+        waiverReason: args.hackathonGo,
+        hackathonGo: args.hackathonGo !== null,
       });
       const failedCasesPath = `docs/reports/failures-${model.role}-${model.quant.toLowerCase().replace(/_/g, '')}.jsonl`;
       const summary: ModelRunSummary = {

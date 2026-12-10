@@ -6,7 +6,8 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "eval": "echo \"B05 eval not yet configured\"",
+    "start": "node --import ../synth/src/ts-resolve-hook.mjs src/cli.ts",
+    "eval": "node --import ../synth/src/ts-resolve-hook.mjs src/cli.ts",
     "golden:validate": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts",
     "golden:check": "node --import ../synth/src/ts-resolve-hook.mjs src/golden-set.ts --check"
   },

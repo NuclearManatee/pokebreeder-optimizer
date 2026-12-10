@@ -66,7 +66,9 @@ describe('LOCAL-TEST-LAB pilot manifest (D6)', () => {
     const manifest = parseManifest(readJson(PILOT_MANIFEST));
     const variant = manifest.models.brain_plus.variants.q4_k_m;
 
-    const profile = await preflightBrain(caps(), variant, {
+    const profile = await preflightBrain({
+      caps: caps(),
+      modelMeta: variant,
       estimate: async () => ({ quotaBytes: 8_000_000_000, usageBytes: 0 }),
     });
 
@@ -81,7 +83,9 @@ describe('LOCAL-TEST-LAB pilot manifest (D6)', () => {
     const manifest = parseManifest(readJson(PILOT_MANIFEST));
     const variant = manifest.models.silly_brain.variants.q4_k_m;
 
-    const profile = await preflightBrain(caps({ isIOS: true }), variant, {
+    const profile = await preflightBrain({
+      caps: caps({ isIOS: true }),
+      modelMeta: variant,
       estimate: async () => ({ quotaBytes: 8_000_000_000, usageBytes: 0 }),
     });
 

@@ -100,6 +100,20 @@ function buildEmptyGraphScene(ir: BreederQueryIR): GraphScene {
         badges,
         capabilities: ['inspect'],
       });
+    } else if (ir.entities.natureUp || ir.entities.natureDown) {
+      // B02-L02: a nature-stat lookup with no named nature still gets a
+      // target node describing the requested stat modifiers.
+      const parts: string[] = [];
+      if (ir.entities.natureUp) parts.push(`+${formatNatureStatLabel(ir.entities.natureUp)}`);
+      if (ir.entities.natureDown) parts.push(`-${formatNatureStatLabel(ir.entities.natureDown)}`);
+      nodes.push({
+        id: `nat-stat:${ir.entities.natureUp ?? 'none'}/${ir.entities.natureDown ?? 'none'}`,
+        kind: 'nature',
+        label: `Nature ${parts.join(' / ')}`,
+        role: 'target',
+        badges,
+        capabilities: ['inspect'],
+      });
     }
   }
 

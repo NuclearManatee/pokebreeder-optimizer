@@ -104,7 +104,12 @@ export function getActiveOverrides(
   return active;
 }
 
-const DEFAULT_ABSTAIN_POOL: Record<AbstainReason, readonly string[]> = {
+/**
+ * B02-M09: kept byte-identical to `contracts/prompts.json`
+ * `abstain_pool.buckets` — `merge-settings.test.ts` asserts the equality so the
+ * duplication can never drift silently.
+ */
+export const DEFAULT_ABSTAIN_POOL: Record<AbstainReason, readonly string[]> = {
   battle_stats: [
     'PokéBreeder handles Scarlet & Violet breeding chains, Egg Groups, abilities, natures, and evolutions—not IVs, EVs, base stats, or damage math.',
     'IV/EV spreads, Destiny Knot stat inheritance, and competitive battle calculations are outside PokéBreeder\'s breeding-graph scope.',

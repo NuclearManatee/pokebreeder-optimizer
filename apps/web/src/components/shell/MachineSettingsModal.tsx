@@ -3,8 +3,20 @@ import { DEFAULT_SETTINGS, type SessionSettings } from '@pokebreeder/core';
 
 import { APP_META } from '../../config/app-meta';
 import { BRANDING } from '../../config/branding';
+import type { EyesRuntimeStatus } from '../../infra/create-web-engine';
 import { useSession } from '../../state/sessionStore';
 import { Modal } from './Modal';
+
+/** R2-B08b-5: the storage readout reflects the engine's real storage mode. */
+function readRuntimeStorageLabel(engine: ReturnType<typeof useSession>['engine']): string {
+  const withStatus = engine as Partial<{ getEyesRuntimeStatus?: () => EyesRuntimeStatus }>;
+  const status =
+    typeof withStatus.getEyesRuntimeStatus === 'function' ? withStatus.getEyesRuntimeStatus() : null;
+  if (!status) return BRANDING.storage.ram;
+  if (status.storageMode === 'opfs') return BRANDING.storage.opfs;
+  if (status.storageMode === 'in-memory') return `${BRANDING.storage.ram} (EPHEMERAL)`;
+  return BRANDING.storage.ram;
+}
 
 export interface MachineSettingsModalProps {
   open: boolean;
@@ -125,7 +137,9 @@ export function MachineSettingsModal({ open, onClose }: MachineSettingsModalProp
           </div>
           <div className="flex flex-wrap justify-between gap-2 border-b border-ink-border/60 py-1">
             <dt className="text-ink-muted">storage mode</dt>
-            <dd className="text-ink-light">{BRANDING.storage.ram}</dd>
+            <dd className="text-ink-light">
+              {readRuntimeStorageLabel(session.engine)}
+            </dd>
           </div>
           <div className="flex flex-wrap justify-between gap-2 py-1">
             <dt className="text-ink-muted">contract_version</dt>

@@ -8,7 +8,9 @@ import {
   hasPlausibleMildTypo,
   TYPO_BANLIST,
 } from '../apigen/stage1-format.ts';
+import { levenshteinDistance } from '@pokebreeder/core';
 import type { OllamaCloudClient } from './ollama-client.ts';
+import { fenceUntrusted } from './prompt-safety.ts';
 
 const DEEPSEEK_SHARE_FULL: Record<SynthCategory, number> = {
   direct: 0.9,
@@ -147,15 +149,34 @@ export function applyNaturalTypoPerturbation(text: string, seedHash: number): st
   if (candidateIndices.length === 0) return text;
   const pickIdx = candidateIndices[seedHash % candidateIndices.length]!;
   const word = parts[pickIdx]!;
-  const swapOffsets: number[] = [];
+  const rawSwapOffsets: number[] = [];
   for (let j = 1; j < word.length - 1; j++) {
-    if (word[j] !== word[j + 1]) swapOffsets.push(j);
+    if (word[j] !== word[j + 1]) rawSwapOffsets.push(j);
   }
-  const j = swapOffsets[(seedHash >>> 4) % swapOffsets.length]!;
+  // B03-L3: a transposition that yields a banlist word (or lands within edit
+  // distance 1 of one) would corrupt a polarity/preposition token — exclude it.
+  const validSwapOffsets = rawSwapOffsets.filter((j) => {
+    const perturbed = `${word.slice(0, j)}${word[j + 1]}${word[j]}${word.slice(j + 2)}`;
+    if (TYPO_BANLIST.has(perturbed)) return false;
+    return !banlistCollision(perturbed);
+  });
+  if (validSwapOffsets.length === 0) return text;
+  const j = validSwapOffsets[(seedHash >>> 4) % validSwapOffsets.length]!;
   const perturbed = `${word.slice(0, j)}${word[j + 1]}${word[j]}${word.slice(j + 2)}`;
   const copy = [...parts];
   copy[pickIdx] = perturbed;
   return copy.join('');
+}
+
+/** True when `token` is a banlist word or within edit distance 1 of one. */
+function banlistCollision(token: string): boolean {
+  for (const banned of TYPO_BANLIST) {
+    if (token === banned) return true;
+    const maxDist = banned.length <= 4 ? 1 : 2;
+    if (Math.abs(token.length - banned.length) > maxDist) continue;
+    if (levenshteinDistance(token, banned) <= 1) return true;
+  }
+  return false;
 }
 
 export async function synthesizeTaskAUserQuery(
@@ -187,9 +208,7 @@ export async function synthesizeTaskAUserQuery(
         ].join('\n')
       : [
           'Generate ONE natural English user question that maps unambiguously to this exact Pokemon Scarlet & Violet DSL specification:',
-          '```',
-          seed.goldDsl,
-          '```',
+          fenceUntrusted('GOLD_DSL', seed.goldDsl),
           `Explicit constraints to preserve accurately (never flip allow/forbid or drop/invent slots): ${describeConstraintsForTeacher(seed)}.`,
           ...(eggGroupHint ? [eggGroupHint] : []),
           ...(evoDirectionHint ? [evoDirectionHint] : []),
@@ -255,7 +274,11 @@ export async function synthesizeTaskBProse(
         ? `STATUS is ok with TOTAL_SOLUTIONS=${totalSolutions} (> 1): present BEST_OPTION in exact step order, include key NOTES, and cue the user to open the Eyes panel for the remaining ${totalSolutions - 1} routes. ${bridgeGenderHint} ${nonChainHint}`.trim()
         : `STATUS is ok with TOTAL_SOLUTIONS=1: present BEST_OPTION in exact step order and include key NOTES. ${bridgeGenderHint} ${nonChainHint}`.trim();
 
-  const userContent = `${userQuery}\n\n${serializedPayload}\n\nInstruction: Follow the system rules strictly (${isMultiHop ? 'concise, preserving all Female bridge steps cleanly' : '45-85 tokens'}). ${guidance}`;
+  const userContent = [
+    fenceUntrusted('USER_QUERY', userQuery),
+    fenceUntrusted('SOLVER_RESULT', serializedPayload),
+    `Instruction: Follow the system rules strictly (${isMultiHop ? 'concise, preserving all Female bridge steps cleanly' : '45-85 tokens'}). ${guidance}`,
+  ].join('\n\n');
 
   const raw = await client.chat({
     model: teacherModel,

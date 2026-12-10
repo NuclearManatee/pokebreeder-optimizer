@@ -81,14 +81,43 @@ describe('EmptyState', () => {
 
   it('offers an "+" allow chip for an off boolean constraint', () => {
     const { onAction } = setup();
-    const chip = screen.getByRole('button', { name: 'Add Allow Mirror Herb constraint' });
-    expect(chip.textContent).toContain('+ Allow Mirror Herb');
+    const chip = screen.getByRole('button', { name: 'Add Forbid Mirror Herb constraint' });
+    expect(chip.textContent).toContain('+ Forbid Mirror Herb');
     fireEvent.click(chip);
     expect(onAction).toHaveBeenCalledTimes(1);
     expect(onAction).toHaveBeenCalledWith({
       type: 'TOGGLE_CONSTRAINT_TAG',
       constraintKey: 'allowMirrorHerb',
     });
+  });
+
+  it('uses distinct active/inactive labels for the Ditto and Mirror Herb chips', () => {
+    const { container } = setup();
+    const mirrorOff = container.querySelector(
+      '[data-constraint-key="allowMirrorHerb"]'
+    ) as HTMLElement;
+    const dittoOn = container.querySelector('[data-constraint-key="allowDitto"]') as HTMLElement;
+    expect(mirrorOff.textContent).toContain('Forbid Mirror Herb');
+    expect(dittoOn.textContent).toContain('Allow Ditto');
+
+    // Same chips with the opposite polarity must render a different label,
+    // so the toggled state is never ambiguous.
+    const base = query();
+    const flipped = {
+      ...base,
+      constraints: { ...base.constraints, allowMirrorHerb: true, allowDitto: false },
+    };
+    const { container: flippedContainer } = setup(flipped);
+    const mirrorOn = flippedContainer.querySelector(
+      '[data-constraint-key="allowMirrorHerb"]'
+    ) as HTMLElement;
+    const dittoOff = flippedContainer.querySelector(
+      '[data-constraint-key="allowDitto"]'
+    ) as HTMLElement;
+    expect(mirrorOn.textContent).toContain('Allow Mirror Herb');
+    expect(dittoOff.textContent).toContain('Forbid Ditto');
+    expect(mirrorOn.getAttribute('aria-pressed')).toBe('true');
+    expect(dittoOff.getAttribute('aria-pressed')).toBe('false');
   });
 
   it('includes an excluded family through INCLUDE_ENTITY', () => {

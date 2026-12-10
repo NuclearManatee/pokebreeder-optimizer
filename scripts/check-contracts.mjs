@@ -236,6 +236,7 @@ export function runContractsCheck(rootDir = process.cwd()) {
 
   let prompts = null;
   let expectedContractVersion = null;
+  let sha256OfGbnf = null;
 
   if (existsSync(gbnfPath)) {
     const gbnfText = readFileSync(gbnfPath, 'utf8');
@@ -245,19 +246,25 @@ export function runContractsCheck(rootDir = process.cwd()) {
     }
     const sha256 = createHash('sha256').update(Buffer.from(gbnfText, 'utf8')).digest('hex');
     expectedContractVersion = `dsl-v1-${sha256.slice(0, 12)}`;
+    sha256OfGbnf = sha256;
+  }
 
-    if (existsSync(promptsPath)) {
-      try {
-        prompts = JSON.parse(readFileSync(promptsPath, 'utf8'));
-        const validatePrompts = validators.get('prompts.schema.json');
-        if (validatePrompts && !validatePrompts(prompts)) {
-          for (const err of validatePrompts.errors ?? []) {
-            errors.push(`contracts/prompts.json schema error at ${err.instancePath || '/'}: ${err.message}`);
-          }
+  // B02-M03: prompts.json is validated on its own terms — deleting dsl.gbnf
+  // must never silence the prompts validator. The GBNF-hash/version checks run
+  // only when the grammar file is present.
+  if (existsSync(promptsPath)) {
+    try {
+      prompts = JSON.parse(readFileSync(promptsPath, 'utf8'));
+      const validatePrompts = validators.get('prompts.schema.json');
+      if (validatePrompts && !validatePrompts(prompts)) {
+        for (const err of validatePrompts.errors ?? []) {
+          errors.push(`contracts/prompts.json schema error at ${err.instancePath || '/'}: ${err.message}`);
         }
-        if (prompts.dsl_gbnf_sha256 !== sha256) {
+      }
+      if (expectedContractVersion) {
+        if (prompts.dsl_gbnf_sha256 !== sha256OfGbnf) {
           errors.push(
-            `contracts/prompts.json dsl_gbnf_sha256 mismatch: expected ${sha256}, got ${prompts.dsl_gbnf_sha256}`
+            `contracts/prompts.json dsl_gbnf_sha256 mismatch: expected ${sha256OfGbnf}, got ${prompts.dsl_gbnf_sha256}`
           );
         }
         if (prompts.contract_version !== expectedContractVersion) {
@@ -265,39 +272,39 @@ export function runContractsCheck(rootDir = process.cwd()) {
             `contracts/prompts.json contract_version mismatch: expected ${expectedContractVersion}, got ${prompts.contract_version}`
           );
         }
+      }
 
         // Assert zero <think> or <thinking> tags in system prompts or abstain pool
-        const textSurfaces = [
-          ['tasks.dsl.system_prompt', prompts.tasks?.dsl?.system_prompt ?? ''],
-          ['tasks.prose.system_prompt', prompts.tasks?.prose?.system_prompt ?? ''],
-        ];
-        for (const [bucket, list] of Object.entries(prompts.abstain_pool?.buckets ?? {})) {
-          if (Array.isArray(list)) {
-            list.forEach((item, idx) => textSurfaces.push([`abstain_pool.${bucket}[${idx}]`, item]));
-          }
+      const textSurfaces = [
+        ['tasks.dsl.system_prompt', prompts.tasks?.dsl?.system_prompt ?? ''],
+        ['tasks.prose.system_prompt', prompts.tasks?.prose?.system_prompt ?? ''],
+      ];
+      for (const [bucket, list] of Object.entries(prompts.abstain_pool?.buckets ?? {})) {
+        if (Array.isArray(list)) {
+          list.forEach((item, idx) => textSurfaces.push([`abstain_pool.${bucket}[${idx}]`, item]));
         }
-        for (const [label, text] of textSurfaces) {
-          if (/<\/?think(?:ing)?>/i.test(text)) {
-            errors.push(`Prohibited <think>/<thinking> tag found in contracts/prompts.json (${label}).`);
-          }
-        }
-
-        // Enforce <= 768 token budget with realistic user payload margin
-        const dslEst = estimateConservativeTokens(prompts.tasks.dsl.system_prompt) + prompts.tasks.dsl.max_tokens;
-        const proseEst =
-          estimateConservativeTokens(prompts.tasks.prose.system_prompt) + prompts.tasks.prose.max_tokens;
-        if (dslEst > 680) {
-          errors.push(`Task A prompt + max_tokens (${dslEst} est.) leaves insufficient headroom under 768.`);
-        }
-        if (proseEst > 620) {
-          errors.push(`Task B prompt + max_tokens (${proseEst} est.) leaves insufficient headroom under 768.`);
-        }
-      } catch (err) {
-        errors.push(`Failed validating contracts/prompts.json: ${err instanceof Error ? err.message : String(err)}`);
       }
-    } else {
-      errors.push('contracts/dsl.gbnf exists without contracts/prompts.json.');
+      for (const [label, text] of textSurfaces) {
+        if (/<\/?think(?:ing)?>/i.test(text)) {
+          errors.push(`Prohibited <think>/<thinking> tag found in contracts/prompts.json (${label}).`);
+        }
+      }
+
+      // Enforce <= 768 token budget with realistic user payload margin
+      const dslEst = estimateConservativeTokens(prompts.tasks.dsl.system_prompt) + prompts.tasks.dsl.max_tokens;
+      const proseEst =
+        estimateConservativeTokens(prompts.tasks.prose.system_prompt) + prompts.tasks.prose.max_tokens;
+      if (dslEst > 680) {
+        errors.push(`Task A prompt + max_tokens (${dslEst} est.) leaves insufficient headroom under 768.`);
+      }
+      if (proseEst > 620) {
+        errors.push(`Task B prompt + max_tokens (${proseEst} est.) leaves insufficient headroom under 768.`);
+      }
+    } catch (err) {
+      errors.push(`Failed validating contracts/prompts.json: ${err instanceof Error ? err.message : String(err)}`);
     }
+  } else if (existsSync(gbnfPath)) {
+    errors.push('contracts/dsl.gbnf exists without contracts/prompts.json.');
   }
 
   if (existsSync(probesPath)) {

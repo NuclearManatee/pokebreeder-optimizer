@@ -3,6 +3,6 @@ export const APP_META = {
   buildLabel: 'B08a · Eyes on MockBreederEngine',
   contractVersion: null as string | null,
   manifestVersion: null as string | null,
-  brainModelLabel: 'CPU-B EJECTED',
+  brainModelLabel: 'BRAIN EJECTED',
   relateRuntimeLabel: 'Mock GraphRunner',
 } as const;

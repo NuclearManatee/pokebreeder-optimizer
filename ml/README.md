@@ -13,7 +13,7 @@ Isolated Python pipeline for `B04a` / `B04b` (`docs/steps/step-b04a-training-pil
     ```env
     VITE_R2_PUBLIC_URL=https://pokebreeder.r2.cremaschi.dev
     ```
-  - S3 upload credentials for `ml/03_export_gguf.sh` staging upload & `scripts/r2-publish.mjs`:
+  - S3 upload credentials for the workstation publish path (`scripts/finetune/cli.mjs publish` & `scripts/r2-publish.mjs`):
     ```env
     R2_ENDPOINT=https://<account-id>.r2.cloudflarestorage.com
     R2_BUCKET=<bucket-name>
@@ -21,14 +21,21 @@ Isolated Python pipeline for `B04a` / `B04b` (`docs/steps/step-b04a-training-pil
     R2_SECRET_ACCESS_KEY=<scoped-object-rw-secret>
     R2_STAGING_PREFIX=staging
     ```
+  - `ml/03_export_gguf.sh` **refuses** to upload from the pod unless `--allow-pod-upload` is passed (debug only). The supported flow is `fetch` (local SHA-256 verify) then `publish` from the workstation; the finetune CLI never forwards `R2_*` to the pod.
 
 ## 2. Orchestrated RunPod Launch (Recommended)
 
-From repository root (`--dataset pilot` or `--dataset full`):
+Operator entry point for B04b (Secure Cloud / On-Demand only; local SHA-256 before any R2 publish). Do not pass `--cloud COMMUNITY`.
 
 ```bash
-node scripts/finetune/runpod-train.mjs --dataset pilot
+node scripts/finetune/cli.mjs --help
+node scripts/finetune/cli.mjs dry-run --dataset full
+node scripts/finetune/cli.mjs preflight --dataset full
 ```
+
+Copy-paste sequence, env vars, and error codes: [`scripts/finetune/INSTRUCTION.md`](../scripts/finetune/INSTRUCTION.md).
+
+`scripts/finetune/runpod-train.mjs` is an internal library (`cli.mjs` is the only supported entry point; `--step all` is retired). Use `cli.mjs` so a second pod is not launched and weights are verified locally before publish.
 
 ## 3. Manual Pod Execution Sequence
 

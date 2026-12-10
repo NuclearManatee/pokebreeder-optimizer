@@ -26,6 +26,40 @@ DEFAULT_MAX_LENGTH = 768
 TASK_A_MAX_TOKENS = 96
 TASK_B_MAX_TOKENS = 160
 
+# Domain §2.1 (docs/domains/ml-training-gguf.md): pilot ships ~80 calibration
+# samples, full ~250 (strictly train-derived). The bounds are deliberately loose:
+# they exist to catch silent wrapper-format drift (the count collapsing to 0 or
+# ballooning), not to pin the exact tools/synth output byte-for-byte.
+IMATRIX_CALIB_RANGES = {
+    "pilot": (60, 100),
+    "full": (200, 300),
+}
+
+
+def imatrix_calib_failure(count: int, *, exists: bool, mode: str | None) -> str | None:
+    """
+    Gate 1 failure message for the imatrix calibration file, or None if valid.
+
+    The sample count is format-coupled (one ``<|im_start|>system\\n`` marker per
+    sample), so a silent tools/synth wrapper change must fail Gate 1 loudly
+    instead of feeding 0 samples to ``llama-imatrix`` (B04-L1).
+    """
+    if not exists:
+        return "Gate 1 failed: imatrix-calib.txt is missing (required for train-only imatrix calibration)"
+    if count <= 0:
+        return (
+            "Gate 1 failed: imatrix-calib.txt parsed to 0 calibration samples "
+            "(expected one '<|im_start|>system\\n' marker per sample)"
+        )
+    if mode in IMATRIX_CALIB_RANGES:
+        lo, hi = IMATRIX_CALIB_RANGES[mode]
+        if not (lo <= count <= hi):
+            return (
+                f"Gate 1 failed: imatrix_calib_samples={count} outside the expected "
+                f"range [{lo}, {hi}] for the {mode} dataset"
+            )
+    return None
+
 
 def sha256_file(path: Path) -> str:
     h = hashlib.sha256()
@@ -213,6 +247,7 @@ def run_token_ledger(
     contracts_dir: Path,
     base_model: str = DEFAULT_BASE_MODEL,
     max_length: int = DEFAULT_MAX_LENGTH,
+    mode: str | None = None,
 ) -> dict[str, Any]:
     prompts_path = contracts_dir / "prompts.json"
     gbnf_path = contracts_dir / "dsl.gbnf"
@@ -390,10 +425,18 @@ def run_token_ledger(
 
     imatrix_samples = 0
     imatrix_sha: str | None = None
-    if imatrix_path.exists():
+    imatrix_exists = imatrix_path.exists()
+    if imatrix_exists:
         imatrix_text = imatrix_path.read_text(encoding="utf-8")
         imatrix_samples = imatrix_text.count("<|im_start|>system\n")
         imatrix_sha = sha256_file(imatrix_path)
+    # Infer the mode from the directory name when the caller did not pass one,
+    # so explicit --data-dir runs still get the expected-range check.
+    if mode is None and data_dir.name in IMATRIX_CALIB_RANGES:
+        mode = data_dir.name
+    imatrix_failure = imatrix_calib_failure(imatrix_samples, exists=imatrix_exists, mode=mode)
+    if imatrix_failure is not None:
+        failures.append(imatrix_failure)
 
     passed = len(failures) == 0
 
@@ -448,6 +491,7 @@ def main() -> int:
         contracts_dir=args.contracts_dir,
         base_model=args.base_model,
         max_length=args.max_length,
+        mode=args.dataset,
     )
 
     if args.output is not None:

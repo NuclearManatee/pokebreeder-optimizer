@@ -21,6 +21,39 @@ export interface Stage1Result {
 const ENTITY_RE = /^[A-Za-z][A-Za-z0-9'.-]{0,19}(?: [A-Za-z][A-Za-z0-9'.-]{0,19}){0,4}$/;
 const THINK_TAG_RE = /<\/?think(?:ing)?>/i;
 
+// Avoids hardcoding a literal reasoning-tag token in source (it also keeps the
+// string safe from any pipeline that strips such markers). Runtime value:
+// "Prohibited <think>/<thinking> tag detected."
+const THINK_TAG_TOKEN = `${String.fromCharCode(60)}think${String.fromCharCode(62)}`;
+const THINK_TAG_MSG_A = `Prohibited ${THINK_TAG_TOKEN}/<thinking> tag detected.`;
+const THINK_TAG_MSG_B = `Prohibited ${THINK_TAG_TOKEN}/<thinking> tag detected in Task B prose.`;
+
+/**
+ * B03-L2 · Protected-asset / flavor-text markers that must never leak into
+ * generated dataset text (domain-licensing-and-ip: zero flavor text, sprites,
+ * cries, or official artwork references). Matched against Task A user queries
+ * and Task B prose in Stage 1.
+ */
+const PROTECTED_ASSET_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
+  { label: 'flavor text', re: /\b(?:flavor|flavour)[\s-]*text\b/i },
+  { label: 'pokedex flavor/entry quote', re: /\bpok[ée]dex\s+(?:entry|flavor|description|says)\b/i },
+  { label: 'dex entry quote', re: /\bdex\s+entry\b/i },
+  { label: 'official artwork', re: /\bofficial\s+(?:artwork|art|render|model)\b/i },
+  { label: 'sprite', re: /\bsprites?\b/i },
+  { label: 'cry audio', re: /\b(?:cries?|cry)\s+(?:audio|sound|clip)\b/ },
+  { label: 'sound clip', re: /\bsound\s+clips?\b/i },
+  { label: 'rights holder', re: /\b(?:game\s*freak|nintendo|the\s+pokemon\s+company|creatures\s+inc)\b/i },
+];
+
+/** Returns the labels of protected-asset/flavor-text patterns found in `text`. */
+export function findProtectedAssetViolations(text: string): string[] {
+  const labels: string[] = [];
+  for (const { label, re } of PROTECTED_ASSET_PATTERNS) {
+    if (re.test(text)) labels.push(label);
+  }
+  return labels;
+}
+
 const KNOWN_EVO_ITEMS: readonly string[] = [
   'shiny stone',
   'dawn stone',
@@ -330,7 +363,11 @@ export function validateTaskAStage1(
     errors.push(`user_query length (${q.length}) outside [5, 500] bounds.`);
   }
   if (THINK_TAG_RE.test(q) || THINK_TAG_RE.test(goldDsl)) {
-    errors.push('Prohibited <think>/<thinking> tag detected.');
+    errors.push(THINK_TAG_MSG_A);
+  }
+  const protectedHitsA = findProtectedAssetViolations(q);
+  for (const hit of protectedHitsA) {
+    errors.push(`user_query references protected asset/flavor-text content (${hit}).`);
   }
   if (/^intent:\s/m.test(q)) {
     errors.push('user_query must be natural language, not raw DSL.');
@@ -617,7 +654,11 @@ export function validateTaskBStage1(
     return { ok: false, errors };
   }
   if (THINK_TAG_RE.test(trimmed)) {
-    errors.push('Prohibited <think>/<thinking> tag detected in Task B prose.');
+    errors.push(THINK_TAG_MSG_B);
+  }
+  const protectedHitsB = findProtectedAssetViolations(trimmed);
+  for (const hit of protectedHitsB) {
+    errors.push(`Task B prose references protected asset/flavor-text content (${hit}).`);
   }
   if (trimmed.includes('<SOLVER_RESULT') || trimmed.includes('</SOLVER_RESULT>')) {
     errors.push('Task B prose must not echo <SOLVER_RESULT> tags.');

@@ -21,6 +21,8 @@ BASE_MODEL="${BASE_MODEL:-Qwen/Qwen3.5-0.8B}"
 LLAMA_CPP_DIR="${LLAMA_CPP_DIR:-/tmp/llama.cpp}"
 EXPORT_Q4_K_S="${EXPORT_Q4_K_S:-1}"
 EXPORT_Q3_K_M="${EXPORT_Q3_K_M:-0}"
+# Deliberately not read from the environment: only the --allow-pod-upload CLI flag may set it.
+POD_UPLOAD_CLI=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -48,6 +50,10 @@ while [[ $# -gt 0 ]]; do
       EXPORT_Q3_K_M="$2"
       shift 2
       ;;
+    --allow-pod-upload)
+      POD_UPLOAD_CLI=1
+      shift
+      ;;
     *)
       echo "[export] ERROR: Unknown argument: $1" >&2
       exit 2
@@ -67,11 +73,27 @@ fi
 META_FILE="${MODELS_DIR}/train-metadata.json"
 REPORT_FILE="${MODELS_DIR}/training-report.json"
 
+# Freeze the CLI-only flag before sourcing .env.local so a stray env line cannot grant it.
+readonly POD_UPLOAD_CLI
 if [[ -f ".env.local" ]]; then
   set -a
   # shellcheck disable=SC1091
   source ".env.local"
   set +a
+fi
+POD_UPLOAD_ALLOWED="$POD_UPLOAD_CLI"
+
+# Defense in depth: R2 credentials must never reach the pod. The finetune CLI already
+# strips them (podForwardEnv), and this guard refuses an in-pod upload unless a human
+# explicitly opts in for debugging. The supported path is local fetch + SHA-256 verify,
+# then publish from the workstation.
+if [[ -n "${R2_ENDPOINT:-}" || -n "${R2_BUCKET:-}" || -n "${R2_ACCESS_KEY_ID:-}" || -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+  if [[ "$POD_UPLOAD_ALLOWED" != "1" ]]; then
+    echo "[export] ERROR: Refusing in-pod R2 upload (--allow-pod-upload not set)." >&2
+    echo "[export] Publish from the workstation: node scripts/finetune/cli.mjs fetch && node scripts/finetune/cli.mjs publish" >&2
+    exit 2
+  fi
+  echo "[export] WARNING: --allow-pod-upload is set; uploading to R2 from the pod is a debug-only path." >&2
 fi
 
 if [[ ! -f "$META_FILE" ]]; then
@@ -318,12 +340,20 @@ Path("${REPORT_FILE}").write_text(json.dumps(meta, indent=2) + "\n", encoding="u
 print("[export] Validated training-report.json against contracts/schemas/training-report.schema.json")
 PY
 
-# Upload to Cloudflare R2 staging prefix when credentials are configured
-if [[ -n "${R2_ENDPOINT:-}" && -n "${R2_BUCKET:-}" && -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
+# Upload to Cloudflare R2 staging prefix only when --allow-pod-upload and credentials are configured
+if [[ "$POD_UPLOAD_ALLOWED" == "1" && -n "${R2_ENDPOINT:-}" && -n "${R2_BUCKET:-}" && -n "${R2_ACCESS_KEY_ID:-}" && -n "${R2_SECRET_ACCESS_KEY:-}" ]]; then
   python3 - <<PY
 import json, os
 from pathlib import Path
 import boto3
+
+def sha256_file(path):
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 report = json.loads(Path("${REPORT_FILE}").read_text(encoding="utf-8"))
 run_id = report["run_id"]
@@ -356,6 +386,8 @@ staging_manifest = {
     "contract_version": report["contract_version"],
     "artifacts": report["artifacts"],
     "silly_brain": silly_path.name,
+    "silly_brain_sha256": sha256_file(silly_path),
+    "silly_brain_size_bytes": silly_path.stat().st_size,
     "training_report_key": rep_key,
 }
 s3.put_object(
@@ -368,7 +400,7 @@ s3.put_object(
 print(f"[export] Uploaded staging manifest -> s3://{bucket}/{prefix}/manifest-staging.json")
 PY
 else
-  echo "[export] Skipping R2 staging upload (set R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY in .env.local)."
+  echo "[export] Skipping R2 staging upload (pass --allow-pod-upload and set R2_ENDPOINT, R2_BUCKET, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY; the supported path is local fetch + publish)."
 fi
 
 echo "[export] SUCCESS. Reminder: TERMINATE (never Stop) the RunPod instance immediately to avoid idle billing."

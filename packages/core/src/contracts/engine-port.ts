@@ -6,6 +6,7 @@ import type { CatalogItem, CatalogKind, TerminalFieldDescriptor, TerminalPreset 
 export type EngineErrorCode =
   | 'CONTRACT_VERSION_MISMATCH'
   | 'ENTITY_UNRESOLVED'
+  | 'DSL_COMPILE_ERROR'
   | 'WASM_TRAP'
   | 'OOM_GUARD'
   | 'R2_UNREACHABLE'

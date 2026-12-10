@@ -8,14 +8,16 @@ import { CYPHER_TEMPLATES, CypherConsole } from './CypherConsole';
 const mocks = vi.hoisted(() => {
   const runCypher = vi.fn();
   const abort = vi.fn();
+  const abortCypher = vi.fn();
   const state: { status: 'idle' | 'solving' | 'error' } = { status: 'idle' };
-  return { runCypher, abort, state };
+  return { runCypher, abort, abortCypher, state };
 });
 
 vi.mock('../../state/sessionStore', () => ({
   useSession: () => ({
     runCypher: mocks.runCypher,
     abort: mocks.abort,
+    abortCypher: mocks.abortCypher,
     status: mocks.state.status,
   }),
 }));
@@ -39,6 +41,7 @@ async function typeAndRun(query: string): Promise<void> {
 beforeEach(() => {
   mocks.runCypher.mockReset();
   mocks.abort.mockReset();
+  mocks.abortCypher.mockReset();
   mocks.state.status = 'idle';
 });
 
@@ -138,16 +141,30 @@ describe('CypherConsole', () => {
     expect(screen.queryByRole('table')).toBeNull();
   });
 
-  it('shows a generic error with a retry hint for non-guard failures', async () => {
-    mocks.runCypher.mockRejectedValue(new Error('worker exploded'));
+  it('shows a non-guard failure with the sanitized underlying detail and a retry hint', async () => {
+    mocks.runCypher.mockRejectedValue(new Error('worker exploded\u0007'));
 
     render(<CypherConsole />);
     await typeAndRun('MATCH (n:Nature) RETURN n');
 
     const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toMatch(/Cypher execution failed/);
+    // The underlying message surfaces for operator diagnostics…
+    expect(alert.textContent).toContain('worker exploded');
+    // …sanitized: C0/C1 control characters are stripped before rendering.
+    expect(alert.textContent).not.toContain('\u0007');
     expect(alert.textContent).toMatch(/retry/i);
-    expect(alert.textContent).not.toContain('worker exploded');
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  it('caps a very long non-guard error detail', async () => {
+    mocks.runCypher.mockRejectedValue(new Error('x'.repeat(5000)));
+
+    render(<CypherConsole />);
+    await typeAndRun('MATCH (n:Nature) RETURN n');
+
+    const alert = await screen.findByRole('alert');
+    expect((alert.textContent ?? '').length).toBeLessThan(1000);
   });
 
   it('runs on Ctrl+Enter and Cmd+Enter while the editor is focused', async () => {
@@ -168,12 +185,13 @@ describe('CypherConsole', () => {
     });
   });
 
-  it('aborts the session when STOP is pressed', () => {
+  it('aborts only the Cypher request when STOP is pressed, never an unrelated solve', () => {
     render(<CypherConsole />);
 
     fireEvent.click(screen.getByRole('button', { name: '[ STOP ]' }));
 
-    expect(mocks.abort).toHaveBeenCalledTimes(1);
+    expect(mocks.abortCypher).toHaveBeenCalledTimes(1);
+    expect(mocks.abort).not.toHaveBeenCalled();
   });
 
   it('disables RUN while the editor is empty and while the session is solving', () => {

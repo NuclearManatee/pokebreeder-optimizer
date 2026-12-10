@@ -10,34 +10,54 @@ afterEach(() => {
 });
 
 describe('App integration smoke', () => {
-  it('boots Eyes from the hero CTA and renders a solved graph plus result cards', async () => {
+  it('loads MEMORY only from its Service Manual, without running a solve or any CLI upload control', async () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
 
-    const hero = screen.getByRole('button', { name: '[ BOOT EYES + RUN SAMPLE CHAIN ]' });
-    expect(hero).not.toBeNull();
+    expect(screen.queryByRole('button', { name: '[ upload memory ]' })).toBeNull();
     const bay = screen.getByRole('region', { name: 'Active Modules' });
     expect(within(bay).getAllByRole('group')).toHaveLength(4);
     expect(container.querySelectorAll('button button')).toHaveLength(0);
 
-    await user.click(hero);
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' }));
+    await user.click(screen.getByRole('button', { name: '[ LOAD MEMORY ]' }));
 
-    expect(await screen.findByText(/Full in Eyes \(\d+ ranked routes\)/)).not.toBeNull();
-    expect(screen.getByRole('region', { name: 'Ranked results' })).not.toBeNull();
-    expect(screen.getByRole('region', { name: 'Graph viewer' })).not.toBeNull();
-    expect(screen.getAllByRole('group', { name: 'Ranked breeding routes' }).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: '[ BOOT EYES + RUN SAMPLE CHAIN ]' })).toBeNull();
+    // Boot-only: MEMORY goes ONLINE, no sample chain, no GUI result.
+    expect(screen.getByTestId('mem-a-status').textContent).toBe('MEMORY ONLINE');
+    expect(screen.queryByText(/Full in Eyes \(\d+ ranked routes\)/)).toBeNull();
+    expect(screen.queryByText(/upload memory/i)).toBeNull();
     expect(container.querySelectorAll('button button')).toHaveLength(0);
   });
 
-  it('runs a quick scenario and switches the EYES workspace to its result', async () => {
+  it('shows the Examples area only after MEMORY is ready, with examples and nothing else', async () => {
     const user = userEvent.setup();
-    const { container } = render(<App />);
+    render(<App />);
 
-    await user.click(screen.getByRole('button', { name: '[ ABSTAIN ]' }));
+    expect(screen.queryByRole('region', { name: 'Examples' })).toBeNull();
 
-    expect(await screen.findByText(/STATIC REFUSAL/)).not.toBeNull();
-    expect(container.querySelectorAll('button button')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' }));
+    await user.click(screen.getByRole('button', { name: '[ LOAD MEMORY ]' }));
+
+    const examples = screen.getByRole('region', { name: 'Examples' });
+    expect(within(examples).getAllByRole('button')).toHaveLength(4);
+    expect(within(examples).queryByText(/upload|Activate Brain/i)).toBeNull();
+  });
+
+  it('focuses a solved route on the MEMORY overview and [ OVERVIEW ] returns to it without clearing the results', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' }));
+    await user.click(screen.getByRole('button', { name: '[ LOAD MEMORY ]' }));
+    const examples = screen.getByRole('region', { name: 'Examples' });
+    await user.click(within(examples).getAllByRole('button')[0]!);
+
+    expect(await screen.findByText(/Focused route:/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: '[ OVERVIEW ]' }));
+
+    expect(screen.queryByText(/Focused route:/)).toBeNull();
+    expect(screen.getByText(/MEMORY overview\. Select a ranked route card/)).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Graph viewer' })).toBeTruthy();
   });
 
   it('opens Machine Settings from the settings strip', async () => {

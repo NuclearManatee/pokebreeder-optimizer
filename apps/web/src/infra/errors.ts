@@ -8,7 +8,9 @@ export type InfraErrorCode =
   | 'OPFS_UNAVAILABLE'
   | 'RANGE_UNSUPPORTED'
   | 'READ_ONLY_VIOLATION'
-  | 'PAUSED';
+  | 'INVALID_URL'
+  | 'PAUSED'
+  | 'MEMORY_EJECTED';
 
 /** Typed, serializable error shared by the main thread and the RelateDB worker. */
 export class InfraError extends Error {

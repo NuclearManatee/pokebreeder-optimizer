@@ -172,4 +172,39 @@ describe('packages/core/src/compiler', () => {
     expect(plan.intent).toBe('egg_bridge');
     expect(plan.params).toEqual({ groupA: 'monster', groupB: 'water1' });
   });
+
+  it('compiles evolution-chain queries with explicit deterministic ORDER BY (B02-M01)', () => {
+    // Every multi-row evolution-chain query must be ordered so cross-runtime
+    // row order can never decide tie outcomes in the solver.
+    const evoPlan = compileQueryToCypher(
+      parseDsl('intent: evolution_path\nfrom: Scyther', DEFAULT_SETTINGS)
+    );
+    for (const name of ['evo_1_step', 'evo_2_step', 'evo_3_step']) {
+      const q = evoPlan.queries.find((entry) => entry.name === name);
+      expect(q, name).toBeDefined();
+      expect(q!.cypher).toContain('ORDER BY');
+      expect(q!.cypher).toMatch(/ORDER BY path0Slug/);
+    }
+
+    const bridgePlan = compileQueryToCypher(
+      parseDsl('intent: egg_bridge\ngroup_a: Monster\ngroup_b: Water 1', DEFAULT_SETTINGS)
+    );
+    const family = bridgePlan.queries.find((q) => q.name === 'family_evolutions');
+    expect(family).toBeDefined();
+    expect(family!.cypher).toContain('ORDER BY baseSlug');
+
+    const boosterPlan = compileQueryToCypher(
+      parseDsl('intent: breeding_plan\nhatch_booster: true', DEFAULT_SETTINGS)
+    );
+    const boosterEvo = boosterPlan.queries.find((q) => q.name === 'hatch_booster_evolutions');
+    expect(boosterEvo).toBeDefined();
+    expect(boosterEvo!.cypher).toContain('ORDER BY baseSlug');
+
+    const directPlan = compileQueryToCypher(
+      parseDsl('intent: breeding_plan\ntarget: Squirtle', DEFAULT_SETTINGS)
+    );
+    const allEvos = directPlan.queries.find((q) => q.name === 'all_evolutions');
+    expect(allEvos).toBeDefined();
+    expect(allEvos!.cypher).toContain('ORDER BY');
+  });
 });

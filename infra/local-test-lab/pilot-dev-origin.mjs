@@ -25,20 +25,31 @@ if (!Number.isInteger(PORT) || PORT <= 0 || PORT >= 65536) {
   process.exit(1);
 }
 
-const manifest = JSON.parse(readFileSync(FIXTURE, 'utf8'));
-const MODEL_FILENAME = manifest.models.brain_plus.variants.q4_k_m.filename;
-const SEED_FILENAME = manifest.database.seed.filename;
-const MODEL_PATH = join(ROOT, 'artifacts', 'models', MODEL_FILENAME);
-const SEED_PATH = join(ROOT, 'artifacts', 'db', SEED_FILENAME);
-
-if (!existsSync(MODEL_PATH) || !existsSync(SEED_PATH)) {
-  console.error('[pilot-dev-origin] Missing local artifacts (gitignored, never committed):');
-  if (!existsSync(MODEL_PATH)) console.error(`  - ${MODEL_PATH}`);
-  if (!existsSync(SEED_PATH)) console.error(`  - ${SEED_PATH}`);
-  process.exit(1);
+function readPilotManifest() {
+  return JSON.parse(readFileSync(FIXTURE, 'utf8'));
 }
 
-const modelSize = statSync(MODEL_PATH).size;
+function pilotAssets(manifest) {
+  const modelFilename = manifest.models.brain_plus.variants.q4_k_m.filename;
+  const seedFilename = manifest.database.seed.filename;
+  return {
+    modelFilename,
+    seedFilename,
+    modelPath: join(ROOT, 'artifacts', 'models', modelFilename),
+    seedPath: join(ROOT, 'artifacts', 'db', seedFilename),
+  };
+}
+
+// The fixture is re-read on every request, so refreshing a hash after a new
+// fine-tune never requires restarting this origin.
+const initialManifest = readPilotManifest();
+const initialAssets = pilotAssets(initialManifest);
+if (!existsSync(initialAssets.modelPath) || !existsSync(initialAssets.seedPath)) {
+  console.error('[pilot-dev-origin] Missing local artifacts (gitignored, never committed):');
+  if (!existsSync(initialAssets.modelPath)) console.error(`  - ${initialAssets.modelPath}`);
+  if (!existsSync(initialAssets.seedPath)) console.error(`  - ${initialAssets.seedPath}`);
+  process.exit(1);
+}
 
 const CORS = {
   'access-control-allow-origin': '*',
@@ -112,14 +123,24 @@ const server = createServer((req, res) => {
     return;
   }
 
+  // Re-read per request: a refreshed hash after a new fine-tune is picked up live.
+  let manifest;
+  try {
+    manifest = readPilotManifest();
+  } catch (err) {
+    res.writeHead(500, CORS).end(`pilot manifest unreadable: ${err instanceof Error ? err.message : String(err)}`);
+    return;
+  }
+  const { modelFilename, seedFilename, modelPath, seedPath } = pilotAssets(manifest);
+
   if (url.pathname === '/manifest.json') {
     // Derive the origin from the request so `localhost` and `127.0.0.1` both
     // satisfy loadManifest's seed-origin pin.
     const origin = `http://${req.headers.host ?? `127.0.0.1:${PORT}`}`;
     const served = structuredClone(manifest);
-    served.database.seed.url = `${origin}/db/${SEED_FILENAME}`;
-    served.models.silly_brain.variants.q4_k_m.url = `${origin}/models/${MODEL_FILENAME}`;
-    served.models.brain_plus.variants.q4_k_m.url = `${origin}/models/${MODEL_FILENAME}`;
+    served.database.seed.url = `${origin}/db/${seedFilename}`;
+    served.models.silly_brain.variants.q4_k_m.url = `${origin}/models/${modelFilename}`;
+    served.models.brain_plus.variants.q4_k_m.url = `${origin}/models/${modelFilename}`;
     const body = Buffer.from(JSON.stringify(served, null, 2), 'utf8');
     res.writeHead(200, {
       ...CORS,
@@ -131,13 +152,21 @@ const server = createServer((req, res) => {
     return;
   }
 
-  if (url.pathname === `/models/${MODEL_FILENAME}`) {
-    serveFile(req, res, MODEL_PATH, 'application/octet-stream', '"pilot-gguf"');
+  if (url.pathname === `/models/${modelFilename}`) {
+    if (!existsSync(modelPath)) {
+      res.writeHead(404, CORS).end();
+      return;
+    }
+    serveFile(req, res, modelPath, 'application/octet-stream', '"pilot-gguf"');
     return;
   }
 
-  if (url.pathname === `/db/${SEED_FILENAME}`) {
-    serveFile(req, res, SEED_PATH, 'application/gzip', `"seed-${manifest.database.seed.sha256.slice(0, 12)}"`);
+  if (url.pathname === `/db/${seedFilename}`) {
+    if (!existsSync(seedPath)) {
+      res.writeHead(404, CORS).end();
+      return;
+    }
+    serveFile(req, res, seedPath, 'application/gzip', `"seed-${manifest.database.seed.sha256.slice(0, 12)}"`);
     return;
   }
 
@@ -156,7 +185,9 @@ server.on('error', (err) => {
 server.listen(PORT, '127.0.0.1', () => {
   const address = server.address();
   const boundPort = typeof address === 'object' && address ? address.port : PORT;
-  console.log(`[pilot-dev-origin] Pilot GGUF ready (${(modelSize / 1e6).toFixed(0)} MB, hash ${manifest.models.brain_plus.variants.q4_k_m.sha256.slice(0, 12)})`);
+  const modelMb = (statSync(initialAssets.modelPath).size / 1e6).toFixed(0);
+  console.log(`[pilot-dev-origin] Pilot GGUF ready (${modelMb} MB, hash ${initialManifest.models.brain_plus.variants.q4_k_m.sha256.slice(0, 12)})`);
+  console.log('[pilot-dev-origin] Re-reads the manifest fixture on every request.');
   console.log(`[pilot-dev-origin] Serving http://127.0.0.1:${boundPort}`);
   console.log('');
   console.log('  In another terminal:  npm run dev');

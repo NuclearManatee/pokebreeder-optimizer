@@ -23,7 +23,7 @@ import {
   solveBreederQuery,
   mapSolveToTurnResult,
   serializeBrainPayload,
-  createProgressBus,
+  maxHopsAdjustmentNote,
   TERMINAL_FIELDS,
   TERMINAL_PRESETS,
   searchCatalogItems,
@@ -34,14 +34,35 @@ import type { ProgressBus } from '@pokebreeder/core';
 import dslGbnf from '../../../../contracts/dsl.gbnf?raw';
 import promptsContract from '../../../../contracts/prompts.json';
 
-import { probeBootCapabilities, type BootCapabilities } from '../infra/boot-capabilities';
-import type { WebEnginePort, BrainExecutionProfile } from '../infra/create-web-engine';
-import { preflightEyes } from '../infra/preflight';
+import { probeMockBootCapabilities, type BootCapabilities } from '../infra/boot-capabilities';
+import {
+  createMockBrainProfile,
+  removeCacheKeys,
+  safeStorage,
+  type BrainExecutionProfile,
+  type EyesRuntimeStatus,
+  type WebEnginePort,
+} from '../infra/create-web-engine';
+import { preflightEyes, type EyesPreflightDeps } from '../infra/preflight';
 import { loadManifest, type Manifest } from '../infra/manifest';
 import { ProgressBusImpl } from '../infra/progressBus';
 import { assertReadOnlyCypher } from '../infra/readOnly';
-import { InfraError, toInfraError } from '../infra/errors';
+import { releaseStorageLock } from '../infra/storageGuard';
+import { InfraError, isInfraError, toInfraError } from '../infra/errors';
 import type { MainToWorker, WorkerToMain } from '../infra/workers/relate-protocol';
+import {
+  buildMemoryOverview,
+  OVERVIEW_GROUPS_CYPHER,
+  OVERVIEW_MEMBERSHIP_CYPHER,
+  OVERVIEW_PAIRS_CYPHER,
+  type MemoryOverview,
+  type OverviewGroupRow,
+  type OverviewMembershipRow,
+  type OverviewPairRow,
+} from './memory-overview';
+
+/** Shown in every surface that would otherwise boot the seed implicitly. */
+export const MEMORY_EJECTED_MESSAGE = 'MEMORY is ejected. Load MEMORY in MODULES before querying.';
 
 // Re-exported so callers/tests can name the options bag.
 export interface WorkerBreederEngineOptions {
@@ -54,6 +75,8 @@ export interface WorkerBreederEngineOptions {
   workerFactory?: () => Worker;
   progressBus?: ProgressBus;
   autoBoot?: boolean;
+  /** Storage-guard injection for `preflightEyes` (tests; defaults to browser globals). */
+  preflightDeps?: EyesPreflightDeps;
   /** Local LLM port (wllama worker client in production, a fake in tests). */
   brain?: BrainLlmPort;
 }
@@ -76,82 +99,49 @@ export interface BrainLlmPort {
   generate(request: BrainGenerationRequest): Promise<string>;
 }
 
-// Avoid importing createMockBrainProfile from create-web-engine (circular-ish); define locally.
-function createMockBrainProfile(safeGuard = false): BrainExecutionProfile {
-  return {
-    tier: (safeGuard ? 'SAFE_GUARD' : 'FULL') as 'FULL' | 'CONSERVATIVE' | 'SAFE_GUARD',
-    canRunLocally: false,
-    requiresUserOptIn: true,
-    optInReasons: ['Local Brain weights are not wired in the B08b Eyes build.'],
-    r2Reachable: false,
-    supportsRangeResume: false,
-    cacheState: 'none' as const,
-    resumeOffsetBytes: 0,
-    hasEnoughQuota: false,
-    modelVariant: 'q4_k_m' as const,
-    backend: 'wasm-simd' as const,
-    webgpuStatus: 'unavailable' as const,
-    wllamaConfig: {
-      n_ctx: 768,
-      n_batch: 128,
-      n_threads: 1,
-      kvCacheType: 'q8_0' as const,
-      disablePromptCache: true as const,
-      enableThinking: false as const,
-    },
-    pauseGraphDuringInference: false,
-  };
+/**
+ * App-local progress seam (UX spec item 7). The core `BreederEnginePort`
+ * contract stays frozen; only `WorkerBreederEngine` exposes the optional
+ * `askNaturalLanguageWithProgress` capability.
+ */
+export type BrainAskPhase = 'task-a' | 'solving' | 'result-ready' | 'task-b';
+
+export interface BrainAskProgress {
+  phase: BrainAskPhase;
+  /** Populated on `result-ready`: parsed IR + deterministic solver output, before Task B prose. */
+  turn?: EngineTurnResult;
 }
+
+export type BrainAskProgressListener = (progress: BrainAskProgress) => void;
 
 type BrainProfile = ReturnType<typeof createMockBrainProfile>;
 
-// Local copy of the mock's maxHops adjustment note helper.
-function maxHopsAdjustmentNote(
-  requested: BreederQueryIR['constraints']['maxHops'],
-  effective: BreederQueryIR['constraints']['maxHops'],
-  sessionMaxHops: SessionSettings['maxHops']
-): { requested: 1 | 2 | 3; effective: 1 | 2 | 3; direction: 'capped-by-settings' | 'per-turn-tightened' } | undefined {
-  if (requested > effective) {
-    return { requested, effective, direction: 'capped-by-settings' };
-  }
-  if (effective < sessionMaxHops) {
-    return { requested, effective, direction: 'per-turn-tightened' };
-  }
-  return undefined;
-}
+/**
+ * Explicit mapping table (R2-B08b-14): worker-side `InfraErrorCode` -> UI
+ * `EngineErrorCode`. Documented default: anything unknown (manifest, seed
+ * integrity, read-only violation, R2 fetch failure classifying oddly, …)
+ * collapses to `WASM_TRAP` so the typed recovery UI always has a class;
+ * `R2_UNREACHABLE` is mapped explicitly because fetch failures are the one
+ * recovery path with dedicated UI guidance.
+ */
+const WORKER_CODE_TO_ENGINE: Record<string, EngineErrorCode> = {
+  CONTRACT_VERSION_MISMATCH: 'CONTRACT_VERSION_MISMATCH',
+  ENTITY_UNRESOLVED: 'ENTITY_UNRESOLVED',
+  WASM_TRAP: 'WASM_TRAP',
+  OOM_GUARD: 'OOM_GUARD',
+  R2_UNREACHABLE: 'R2_UNREACHABLE',
+  ABORTED: 'ABORTED',
+  MANIFEST_INVALID: 'CONTRACT_VERSION_MISMATCH',
+  SEED_INTEGRITY: 'WASM_TRAP',
+  READ_ONLY_VIOLATION: 'WASM_TRAP',
+  OPFS_UNAVAILABLE: 'WASM_TRAP',
+  RANGE_UNSUPPORTED: 'WASM_TRAP',
+  INVALID_URL: 'R2_UNREACHABLE',
+  PAUSED: 'WASM_TRAP',
+};
 
 function mapToEngineErrorCode(code: string): EngineErrorCode {
-  const engineCodes: EngineErrorCode[] = [
-    'CONTRACT_VERSION_MISMATCH',
-    'ENTITY_UNRESOLVED',
-    'WASM_TRAP',
-    'OOM_GUARD',
-    'R2_UNREACHABLE',
-    'ABORTED',
-  ];
-  if (engineCodes.includes(code as EngineErrorCode)) return code as EngineErrorCode;
-  if (code === 'ABORTED') return 'ABORTED';
-  if (code === 'R2_UNREACHABLE') return 'R2_UNREACHABLE';
-  if (code === 'OOM_GUARD') return 'OOM_GUARD';
-  if (code === 'ENTITY_UNRESOLVED') return 'ENTITY_UNRESOLVED';
-  if (code === 'CONTRACT_VERSION_MISMATCH') return 'CONTRACT_VERSION_MISMATCH';
-  return 'WASM_TRAP';
-}
-
-function removeCacheKeys(storage: Storage | null): void {
-  if (!storage) return;
-  const keys: string[] = [];
-  for (let i = 0; i < storage.length; i += 1) {
-    const key = storage.key(i);
-    if (key?.startsWith('pokebreeder_cache_')) keys.push(key);
-  }
-  for (const key of keys) {
-    try {
-      storage.removeItem(key);
-    } catch {
-      // best effort
-    }
-  }
+  return WORKER_CODE_TO_ENGINE[code] ?? 'WASM_TRAP';
 }
 
 interface PendingQuery {
@@ -162,9 +152,7 @@ interface PendingQuery {
 }
 
 export class WorkerBreederEngine implements WebEnginePort {
-  // WebEnginePort-ish extras
   private readonly r2BaseUrl: string;
-  private readonly safeGuard: boolean;
   private readonly capabilities: BootCapabilities;
   private readonly brainProfile: BrainProfile;
   private readonly bus: ProgressBus;
@@ -174,11 +162,23 @@ export class WorkerBreederEngine implements WebEnginePort {
   private worker: Worker | null = null;
   private manifest: Manifest | null = null;
   private storageMode: 'opfs' | 'in-memory';
-  private booted = false;
-  private bootPromise: Promise<void> | null = null;
+  /**
+   * Boot lifecycle (R2-B08b-8): `failed` is sticky and every query/boot call
+   * surfaces the stored typed error instead of sending work into a DB that
+   * never opened. `clearAllCache()` returns the engine to `idle`.
+   */
+  private bootState: 'idle' | 'booting' | 'ready' | 'failed' = 'idle';
   private bootError: EngineErrorCode | null = null;
+  private bootErrorMessage: string | null = null;
+  private bootPromise: Promise<void> | null = null;
+  private bootAwaiter: Promise<void> | null = null;
   private bootResolve: (() => void) | null = null;
   private bootReject: ((err: Error) => void) | null = null;
+
+  /** Preflight warnings persisted for the UI (R2-B08b-4, no silent degradation). */
+  private preflightWarnings: string[] = [];
+  /** True when the worker reused the committed OPFS seed (ready.cacheHit). */
+  private cacheHit: boolean | null = null;
 
   private readonly pendingQueries = new Map<number, PendingQuery>();
   private queryId = 0;
@@ -189,28 +189,42 @@ export class WorkerBreederEngine implements WebEnginePort {
     const opts: WorkerBreederEngineOptions =
       typeof options === 'string' ? { r2BaseUrl: options } : options ?? {};
     this.options = opts;
-    this.r2BaseUrl = opts.r2BaseUrl ?? (typeof import.meta !== 'undefined' ? (import.meta as any).env?.VITE_R2_PUBLIC_URL ?? '' : '');
-    this.capabilities = opts.capabilities ?? probeBootCapabilities({ safeGuard: opts.safeGuard });
-    this.safeGuard = opts.safeGuard ?? this.capabilities.safeGuard;
-    this.brainProfile = createMockBrainProfile(this.safeGuard);
+    this.r2BaseUrl = opts.r2BaseUrl ?? readEnvR2BaseUrl();
+    this.capabilities = opts.capabilities ?? probeMockBootCapabilities({ safeGuard: opts.safeGuard });
+    const safeGuard = opts.safeGuard ?? this.capabilities.safeGuard;
+    this.brainProfile = createMockBrainProfile(safeGuard);
     this.bus = opts.progressBus ?? new ProgressBusImpl();
     this.brain = opts.brain;
     this.storageMode = opts.storageMode ?? 'in-memory';
     if (opts.manifest) this.manifest = opts.manifest;
     if (opts.worker) this.worker = opts.worker;
-    if (opts.worker && !opts.worker.onmessage) {
-      // attach
-    }
     if (this.worker) this.attachWorker(this.worker);
-    if (opts.autoBoot) void this.boot();
+    if (opts.autoBoot) this.boot().catch(() => {});
   }
 
   // WebEnginePort extras
   getCapabilities(): BootCapabilities {
-    return this.capabilities;
+    // R2-B08b-4: the snapshot stays frozen for platform fields, but the
+    // storage readout reflects the resolved runtime mode ('ram' is the B08a
+    // mock label for the engine's 'in-memory' mode).
+    const storageMode = this.storageMode === 'opfs' ? ('opfs' as const) : ('ram' as const);
+    return this.capabilities.storageMode === storageMode
+      ? this.capabilities
+      : { ...this.capabilities, storageMode };
   }
   getBrainProfile(): BrainProfile {
     return this.brainProfile;
+  }
+
+  /** Real Eyes runtime identity for the UI status strip and the wasm E2E. */
+  getEyesRuntimeStatus(): EyesRuntimeStatus {
+    return {
+      engineKind: 'worker',
+      storageMode: this.storageMode,
+      preflightWarnings: [...this.preflightWarnings],
+      cacheHit: this.cacheHit,
+      state: this.bootState,
+    };
   }
 
   getTerminalSchema(): TerminalFieldDescriptor[] {
@@ -229,10 +243,33 @@ export class WorkerBreederEngine implements WebEnginePort {
 
   private attachWorker(w: Worker): void {
     w.onmessage = (event: MessageEvent<WorkerToMain>) => this.handleWorkerMessage(event.data);
-    if (!w.onerror) {
-      w.onerror = (event: ErrorEvent) => {
-        this.bus.emit({ stage: 'error', message: event.message });
-      };
+    w.onerror = (event: ErrorEvent) => {
+      // R2-B08b-7: a worker crash must never leave promises pending forever.
+      this.handleWorkerCrash(event.message);
+    };
+  }
+
+  /**
+   * Worker crash / OOM / termination: reject the boot awaiter and every pending
+   * query with WASM_TRAP, drop the worker so a retry can build a fresh one, and
+   * mark boot as failed so no query is ever sent into a DB that never opened.
+   */
+  private handleWorkerCrash(message: string): void {
+    const err = new InfraError('WASM_TRAP', message || 'RelateDB worker crashed.');
+    for (const pending of this.pendingQueries.values()) {
+      pending.reject(err);
+    }
+    this.pendingQueries.clear();
+    this.failBoot('WASM_TRAP', err.message);
+    this.bus.emit({ stage: 'error', message: err.message });
+    const worker = this.worker;
+    this.worker = null;
+    if (worker) {
+      try {
+        worker.terminate();
+      } catch {
+        // Already gone.
+      }
     }
   }
 
@@ -257,19 +294,27 @@ export class WorkerBreederEngine implements WebEnginePort {
     return null;
   }
 
-  async boot(): Promise<void> {
-    if (this.booted) return;
-    if (this.bootPromise) return this.bootPromise;
-    this.bootPromise = this.doBoot();
-    try {
-      await this.bootPromise;
-    } finally {
-      // keep promise for reuse
+  async boot(signal?: AbortSignal): Promise<void> {
+    if (this.bootState === 'ready') return;
+    if (this.bootState === 'failed') {
+      // R2-B08b-8: a failed boot is surfaced consistently; clearing the cache
+      // resets the engine to `idle` so an explicit retry is still possible.
+      throw new InfraError(
+        this.bootError ?? 'WASM_TRAP',
+        this.bootErrorMessage ?? 'Engine boot failed.'
+      );
     }
-    return;
+    if (this.bootPromise) return this.bootPromise;
+    const promise = this.doBoot(signal);
+    this.bootPromise = promise;
+    try {
+      await promise;
+    } finally {
+      if (this.bootPromise === promise) this.bootPromise = null;
+    }
   }
 
-  private async doBoot(): Promise<void> {
+  private async doBoot(signal?: AbortSignal): Promise<void> {
     let resolveBoot!: () => void;
     let rejectBoot!: (err: Error) => void;
     const promise = new Promise<void>((res, rej) => {
@@ -278,28 +323,23 @@ export class WorkerBreederEngine implements WebEnginePort {
     });
     this.bootResolve = resolveBoot;
     this.bootReject = rejectBoot;
+    this.bootAwaiter = promise;
 
     try {
-      const caps = this.capabilities;
-      const preflight = await preflightEyes(caps).catch(() => ({
-        opfsAvailable: false,
-        tabLockAcquired: false,
-        relateStorageMode: 'in-memory' as const,
-        quotaBytes: null,
-        usageBytes: null,
-        warnings: [],
-      }));
+      const preflight = await preflightEyes(this.capabilities, this.options.preflightDeps);
+      this.preflightWarnings = [...preflight.warnings];
       this.storageMode = (this.options.storageMode ?? preflight.relateStorageMode) as 'opfs' | 'in-memory';
+      // R2-B08b-4: in-memory degradation is never silent.
+      if (this.storageMode === 'in-memory' && this.preflightWarnings.length > 0) {
+        this.bus.emit({
+          stage: 'warming_up',
+          message: `EPHEMERAL RAM STORE · ${this.preflightWarnings.join(' · ')}`,
+        });
+      }
 
       const r2 = this.r2BaseUrl;
       if (!r2) {
-        // No R2 URL: stay in mock-ish degraded mode.
-        this.booted = true;
-        this.bootError = 'R2_UNREACHABLE';
-        resolveBoot();
-        this.bootResolve = null;
-        this.bootReject = null;
-        return;
+        this.failNow('R2_UNREACHABLE', 'No R2 base URL configured for the RelateDB seed.');
       }
 
       // Load manifest if not provided.
@@ -308,23 +348,34 @@ export class WorkerBreederEngine implements WebEnginePort {
           this.manifest = await loadManifest(r2);
         } catch (err) {
           const infra = toInfraError(err, 'MANIFEST_INVALID');
-          this.bootError = mapToEngineErrorCode(infra.code);
-          this.booted = true;
-          rejectBoot(new Error(infra.message));
-          this.bootResolve = null;
-          this.bootReject = null;
-          return;
+          this.failNow(mapToEngineErrorCode(infra.code), infra.message);
         }
       }
 
       const worker = this.ensureWorker();
       if (!worker) {
-        this.bootError = 'WASM_TRAP';
-        this.booted = true;
-        rejectBoot(new Error('Worker unavailable'));
+        this.failNow('WASM_TRAP', 'RelateDB worker unavailable');
+      }
+
+      // R2-B08b-6: thread the signal into boot so an abort during seed
+      // hydration actually stops the worker (download + OPFS handles unwind).
+      const abortBoot = (): void => {
+        worker.postMessage({ type: 'abort' } as MainToWorker);
+        this.bootState = 'idle';
+        this.bootError = null;
+        this.bootErrorMessage = null;
+        rejectBoot(new InfraError('ABORTED', 'Boot aborted.'));
+        void this.bootAwaiter?.catch(() => {});
         this.bootResolve = null;
         this.bootReject = null;
-        return;
+        this.bootPromise = null;
+      };
+      if (signal) {
+        if (signal.aborted) {
+          abortBoot();
+          return;
+        }
+        signal.addEventListener('abort', abortBoot, { once: true });
       }
 
       const seed = this.manifest.database.seed;
@@ -339,19 +390,53 @@ export class WorkerBreederEngine implements WebEnginePort {
       };
       worker.postMessage(bootMsg);
 
-      // Wait for ready/error/trap.
+      // Wait for ready/error/trap/aborted.
       await promise;
-      this.booted = true;
-      this.bootResolve = null;
-      this.bootReject = null;
+      if (signal) signal.removeEventListener('abort', abortBoot);
+      this.bootState = 'ready';
+      this.bootError = null;
+      this.bootErrorMessage = null;
+      this.bootAwaiter = null;
+      this.bus.emit({
+        stage: 'ready',
+        message:
+          this.storageMode === 'in-memory'
+            ? `EPHEMERAL RAM STORE · ${this.preflightWarnings.join(' · ') || 'restricted storage'}`
+            : 'Eyes Ready',
+      });
     } catch (err) {
-      const infra = toInfraError(err);
-      this.bootError = mapToEngineErrorCode(infra.code);
-      this.booted = true;
-      if (this.bootReject) this.bootReject(new Error(infra.message));
-      this.bootResolve = null;
-      this.bootReject = null;
+      // A user-initiated abort keeps the engine retryable (idle); only real
+      // failures mark boot as failed. Either way `boot()` must reject so no
+      // caller proceeds against an unbooted engine.
+      if (!isInfraError(err) || err.code !== 'ABORTED') {
+        const infra = toInfraError(err);
+        this.failBoot(mapToEngineErrorCode(infra.code), infra.message);
+      }
+      throw err;
     }
+  }
+
+  /** Marks boot failed and throws so `boot()` rejects with the typed error. */
+  private failNow(code: EngineErrorCode, message: string): never {
+    this.failBoot(code, message);
+    throw new InfraError(code, message);
+  }
+
+  /** Marks boot as failed and rejects any pending boot awaiter (R2-B08b-8). */
+  private failBoot(code: EngineErrorCode, message: string): void {
+    this.bootState = 'failed';
+    this.bootError = code;
+    this.bootErrorMessage = message;
+    if (this.bootReject) {
+      this.bootReject(new InfraError(code, message));
+      // The awaiter is surfaced through boot()'s rejection; never leave the
+      // awaiter itself as an unhandled rejection.
+      void this.bootAwaiter?.catch(() => {});
+    }
+    this.bootResolve = null;
+    this.bootReject = null;
+    this.bootPromise = null;
+    this.bootAwaiter = null;
   }
 
   private handleWorkerMessage(message: WorkerToMain): void {
@@ -361,6 +446,7 @@ export class WorkerBreederEngine implements WebEnginePort {
     }
     if (message.type === 'ready') {
       this.storageMode = message.storageMode;
+      this.cacheHit = message.cacheHit;
       if (this.bootResolve) {
         this.bootResolve();
         this.bootResolve = null;
@@ -387,17 +473,14 @@ export class WorkerBreederEngine implements WebEnginePort {
           if (pending.abortHandler && pending.signal) {
             pending.signal.removeEventListener('abort', pending.abortHandler);
           }
-          pending.reject(new InfraError(mapToEngineErrorCode(message.code) as any, message.message));
+          pending.reject(new InfraError(mapToEngineErrorCode(message.code), message.message));
         }
         return;
       }
       // boot-level error
       if (this.bootReject) {
-        this.bootError = mapToEngineErrorCode(message.code);
-        this.bootReject(new InfraError(mapToEngineErrorCode(message.code) as any, message.message));
-        this.bootResolve = null;
-        this.bootReject = null;
-      } else {
+        this.failBoot(mapToEngineErrorCode(message.code), message.message);
+      } else if (this.bootState !== 'failed') {
         this.bus.emit({ stage: 'error', message: message.message });
       }
       return;
@@ -415,10 +498,22 @@ export class WorkerBreederEngine implements WebEnginePort {
         return;
       }
       if (this.bootReject) {
-        this.bootError = 'WASM_TRAP';
-        this.bootReject(new InfraError('WASM_TRAP', message.message));
+        this.failBoot('WASM_TRAP', message.message);
+      }
+      return;
+    }
+    if (message.type === 'aborted') {
+      // The worker acked a fully unwound boot. If the abort raced ahead of the
+      // main-thread listener, settle the boot awaiter here and stay retryable.
+      if (this.bootReject) {
+        this.bootState = 'idle';
+        this.bootError = null;
+        this.bootErrorMessage = null;
+        this.bootReject(new InfraError('ABORTED', 'Boot aborted.'));
+        void this.bootAwaiter?.catch(() => {});
         this.bootResolve = null;
         this.bootReject = null;
+        this.bootPromise = null;
       }
       return;
     }
@@ -427,20 +522,74 @@ export class WorkerBreederEngine implements WebEnginePort {
         this.clearResolver();
         this.clearResolver = null;
       }
-      this.booted = false;
+      this.bootState = 'idle';
       this.bootPromise = null;
+      this.bootAwaiter = null;
       this.bootError = null;
+      this.bootErrorMessage = null;
       return;
     }
+  }
+
+  /**
+   * MEMORY gate: queries may only run once the manual MEMORY boot has started
+   * (in flight) or finished. A query on an ejected engine never starts the seed
+   * download. A `failed` boot is still routed to its stored typed error.
+   */
+  private memoryAccessible(): boolean {
+    return this.bootState !== 'idle' || this.bootPromise !== null;
+  }
+
+  private memoryEjectedTurn(): EngineTurnResult {
+    // EngineErrorCode is frozen in core; the message carries the real reason.
+    return { kind: 'error', errorCode: 'WASM_TRAP', message: MEMORY_EJECTED_MESSAGE };
+  }
+
+  /**
+   * Fixed, read-only overview of the Egg Group structure (app-local capability,
+   * not part of BreederEnginePort). Two fixed Cypher aggregations; no raw
+   * Pokémon nodes and no caller-supplied query text.
+   */
+  async getMemoryOverview(signal?: AbortSignal): Promise<MemoryOverview> {
+    const groupRows = await this.runWorkerQuery(OVERVIEW_GROUPS_CYPHER, undefined, signal);
+    const pairRows = await this.runWorkerQuery(OVERVIEW_PAIRS_CYPHER, undefined, signal);
+    // Family memberships only power the drill-down association connectors:
+    // a failure degrades them, it must never take the whole overview down.
+    let membershipRows: unknown[] = [];
+    try {
+      membershipRows = await this.runWorkerQuery(OVERVIEW_MEMBERSHIP_CYPHER, undefined, signal);
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      membershipRows = [];
+    }
+    const groups: OverviewGroupRow[] = groupRows.map((row) => {
+      const record = row as Record<string, unknown>;
+      return { slug: String(record.slug ?? ''), name: String(record.name ?? '') };
+    });
+    const pairs: OverviewPairRow[] = pairRows.map((row) => {
+      const record = row as Record<string, unknown>;
+      return { a: String(record.a ?? ''), b: String(record.b ?? ''), families: Number(record.families ?? 0) };
+    });
+    const memberships: OverviewMembershipRow[] = membershipRows.map((row) => {
+      const record = row as Record<string, unknown>;
+      return { family: String(record.family ?? ''), slug: String(record.slug ?? '') };
+    });
+    return buildMemoryOverview(groups, pairs, memberships);
   }
 
   private async runWorkerQuery(cypher: string, params: Record<string, unknown> | undefined, signal?: AbortSignal): Promise<unknown[]> {
     if (signal?.aborted) {
       throw new InfraError('ABORTED', 'Request aborted');
     }
-    await this.boot();
-    if (this.bootError && !this.worker) {
-      throw new InfraError(this.bootError, 'Engine not booted');
+    if (!this.memoryAccessible()) {
+      throw new InfraError('MEMORY_EJECTED', MEMORY_EJECTED_MESSAGE);
+    }
+    await this.boot(signal);
+    if (this.bootState === 'failed') {
+      throw new InfraError(
+        this.bootError ?? 'WASM_TRAP',
+        this.bootErrorMessage ?? 'Engine boot failed.'
+      );
     }
     const worker = this.worker ?? this.ensureWorker();
     if (!worker) {
@@ -458,6 +607,8 @@ export class WorkerBreederEngine implements WebEnginePort {
         };
         abortHandler = () => {
           this.pendingQueries.delete(id);
+          // R2-B08b-6: tell the worker to unwind the in-flight query too.
+          worker.postMessage({ type: 'abort' } as MainToWorker);
           reject(new InfraError('ABORTED', 'Request aborted'));
         };
         pending.abortHandler = abortHandler;
@@ -487,9 +638,10 @@ export class WorkerBreederEngine implements WebEnginePort {
     if (signal?.aborted) {
       return { kind: 'error', errorCode: 'ABORTED', message: 'Request aborted.' };
     }
+    if (!this.memoryAccessible()) return this.memoryEjectedTurn();
 
     try {
-      await this.boot();
+      await this.boot(signal);
     } catch (err) {
       const infra = toInfraError(err);
       return { kind: 'error', errorCode: mapToEngineErrorCode(infra.code), message: infra.message };
@@ -497,10 +649,6 @@ export class WorkerBreederEngine implements WebEnginePort {
 
     if (signal?.aborted) {
       return { kind: 'error', errorCode: 'ABORTED', message: 'Request aborted.' };
-    }
-
-    if (this.bootError && !this.worker) {
-      return { kind: 'error', errorCode: this.bootError, message: 'Engine boot failed.' };
     }
 
     // replicate mock derivation
@@ -534,24 +682,38 @@ export class WorkerBreederEngine implements WebEnginePort {
       };
     }
 
-    const runner: GraphRunner = {
-      query: async <T = Record<string, unknown>>(cypher: string, params?: Record<string, unknown>) => {
-        const rows = await this.runWorkerQuery(cypher, params, signal);
-        return rows as T[];
-      },
-    };
-
     try {
-      const solve = await solveBreederQuery(effectiveIR, runner);
+      // R2-B08b-12: real measurements — the trace is a user-facing
+      // transparency surface, so compile/db/solve are timed, not fabricated.
+      const compileStart = nowMs();
       const plan = compileQueryToCypher(effectiveIR);
-      const trace: any = {
+      const compileMs = Math.round(nowMs() - compileStart);
+
+      let dbMs = 0;
+      const solveStart = nowMs();
+      const runner: GraphRunner = {
+        query: async <T = Record<string, unknown>>(cypher: string, params?: Record<string, unknown>) => {
+          const dbStart = nowMs();
+          const rows = await this.runWorkerQuery(cypher, params, signal);
+          dbMs += nowMs() - dbStart;
+          return rows as T[];
+        },
+      };
+      const solve = await solveBreederQuery(effectiveIR, runner);
+      const solveMs = Math.round(nowMs() - solveStart);
+
+      const trace: QueryExecutionTrace = {
         origin: 'guided-terminal',
         dslText,
         cypherQuery: plan.cypher,
         cypherParams: plan.params,
         activeOverrides,
         maxHopsAdjustment,
-        timingsMs: { compile: 2, db: 4, solve: 1 },
+        timingsMs: {
+          compile: compileMs,
+          db: Math.round(dbMs),
+          solve: Math.max(0, solveMs - Math.round(dbMs)),
+        },
       };
       this.bus.emit({ stage: 'ready', message: 'Eyes Ready' });
       return mapSolveToTurnResult(effectiveIR, solve, trace);
@@ -573,6 +735,45 @@ export class WorkerBreederEngine implements WebEnginePort {
     },
     signal?: AbortSignal
   ): Promise<EngineTurnResult> {
+    return this.runAsk(prompt, opts, signal);
+  }
+
+  /**
+   * Optional Worker-only capability: same stateless Task A/B orchestration as
+   * `askNaturalLanguage`, plus app-local phase callbacks so the UI can refresh
+   * Graph/Results as soon as Task A parsing + the deterministic solve finish,
+   * before Task B prose streams. SessionSettings stay read-only, the K = 1
+   * Brain payload, the 6-hex nonce and the abstain short-circuit are intact.
+   */
+  async askNaturalLanguageWithProgress(
+    prompt: string,
+    opts: {
+      brainTier: 'silly' | 'plus';
+      sessionSettings: SessionSettings;
+      onToken?: (chunk: string) => void;
+    },
+    signal: AbortSignal | undefined,
+    onProgress?: BrainAskProgressListener
+  ): Promise<EngineTurnResult> {
+    return this.runAsk(prompt, opts, signal, onProgress);
+  }
+
+  async bootMemory(): Promise<void> {
+    // Boot-only path (UX spec item 1): seed the RelateDB worker and wait for
+    // readiness. No preset solve, no sample chain, no SessionSettings change.
+    await this.boot();
+  }
+
+  private async runAsk(
+    prompt: string,
+    opts: {
+      brainTier: 'silly' | 'plus';
+      sessionSettings: SessionSettings;
+      onToken?: (chunk: string) => void;
+    },
+    signal?: AbortSignal,
+    onProgress?: BrainAskProgressListener
+  ): Promise<EngineTurnResult> {
     const aborted = (): EngineTurnResult => ({
       kind: 'error',
       errorCode: 'ABORTED',
@@ -587,11 +788,14 @@ export class WorkerBreederEngine implements WebEnginePort {
         message: 'Local Brain is unavailable in this build. Use the Guided Breeder.',
       };
     }
+    // Checked before Task A so an ejected MEMORY never spends an LLM turn or boots the seed.
+    if (!this.memoryAccessible()) return this.memoryEjectedTurn();
 
     let llmTaskA = 0;
     let llmTaskB = 0;
 
     // ---- Task A: DSL with GBNF (stateless, cache off, thinking off) --------
+    onProgress?.({ phase: 'task-a' });
     const taskAStart = nowMs();
     let dslText: string;
     try {
@@ -640,7 +844,7 @@ export class WorkerBreederEngine implements WebEnginePort {
 
     if (ir.intent === 'abstain') {
       const reason = ir.abstainReason ?? 'off_topic';
-      return {
+      const abstainTurn: EngineTurnResult = {
         kind: 'abstained',
         query: ir,
         reason,
@@ -654,9 +858,13 @@ export class WorkerBreederEngine implements WebEnginePort {
           timingsMs: { llmTaskA, compile: 0, db: 0, solve: 0 },
         },
       };
+      // Static refusal appears immediately; there is no streaming state.
+      onProgress?.({ phase: 'result-ready', turn: abstainTurn });
+      return abstainTurn;
     }
 
     // ---- RelateDB solve -> full solutions in Eyes + K = 1 payload --------
+    onProgress?.({ phase: 'solving' });
     let plan!: ReturnType<typeof compileQueryToCypher>;
     let solve!: SolveResponse;
     let compileMs = 0;
@@ -685,7 +893,29 @@ export class WorkerBreederEngine implements WebEnginePort {
 
     const serializedPayload = serializeBrainPayload(solve.brainPayload);
 
+    // Intermediate turn (parsed IR + solver output, no prose yet) so the UI can
+    // refresh Graph/Results before Task B completes.
+    const intermediateTrace: QueryExecutionTrace = {
+      origin: 'brain',
+      dslText,
+      cypherQuery: plan.cypher,
+      cypherParams: plan.params,
+      activeOverrides,
+      maxHopsAdjustment,
+      timingsMs: {
+        llmTaskA,
+        compile: compileMs,
+        db: Math.round(dbMs),
+        solve: Math.max(0, solveMs - Math.round(dbMs)),
+      },
+    };
+    onProgress?.({
+      phase: 'result-ready',
+      turn: mapSolveToTurnResult(ir, solve, intermediateTrace),
+    });
+
     // ---- Task B: prose over the nonce-delimited Top-1 payload ------------
+    onProgress?.({ phase: 'task-b' });
     const taskBStart = nowMs();
     let prose: string;
     try {
@@ -742,10 +972,12 @@ export class WorkerBreederEngine implements WebEnginePort {
   async clearAllCache(): Promise<void> {
     removeCacheKeys(safeStorage('local'));
     removeCacheKeys(safeStorage('session'));
+    // Boot first so the worker knows the real storage mode (its clear path
+    // deletes OPFS artifacts only when it booted/was told it owns OPFS).
     try {
       await this.boot();
     } catch {
-      // ignore
+      // A failed boot must not block the cache clear.
     }
     if (this.worker) {
       await new Promise<void>((resolve) => {
@@ -759,22 +991,26 @@ export class WorkerBreederEngine implements WebEnginePort {
         }, 2000);
       });
     }
+    // R2-B08b-9: release the tab's storage lock after the OPFS clear so the
+    // next boot's preflight re-acquires it instead of self-detecting a fake
+    // multi-tab conflict and silently degrading to in-memory.
+    releaseStorageLock();
+  }
+}
+
+/** Reads the build-time R2 origin (set by Vite / the lab build). */
+function readEnvR2BaseUrl(): string {
+  try {
+    const env = (import.meta as { env?: Record<string, string | undefined> }).env;
+    return env?.VITE_R2_PUBLIC_URL ?? '';
+  } catch {
+    return '';
   }
 }
 
 // Helpers
 function nowMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
-}
-
-function safeStorage(which: 'local' | 'session'): Storage | null {
-  try {
-    if (which === 'local' && typeof localStorage !== 'undefined') return localStorage;
-    if (which === 'session' && typeof sessionStorage !== 'undefined') return sessionStorage;
-  } catch {
-    // ignore
-  }
-  return null;
 }
 
 

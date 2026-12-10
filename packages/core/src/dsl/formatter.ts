@@ -1,5 +1,6 @@
 import {
   DEFAULT_SETTINGS,
+  getBreedingPlanSubMode,
   type BreederQueryIR,
   type SessionSettings,
 } from '../contracts/query-ir.js';
@@ -77,7 +78,12 @@ export function formatDsl(
   }
 
   // breeding_plan
-  if (ir.entities.hatchBooster) {
+  // B02-L01: the compile-time sub-mode is derived from entities plus the
+  // ActiveQueryDraft subMode hint, so a hatch-booster-hinted draft with empty
+  // entities serializes to parseable DSL instead of bare `intent: breeding_plan`.
+  const subMode = getBreedingPlanSubMode(ir);
+
+  if (subMode === 'hatch_booster') {
     lines.push('hatch_booster: true');
     appendConstraintOverrides(lines, ir, sessionSettings, {
       trade: true,
@@ -132,5 +138,14 @@ export function formatDsl(
     if (ir.entities.natureUp) lines.push(`nature_up: ${ir.entities.natureUp}`);
     if (ir.entities.natureDown) lines.push(`nature_down: ${ir.entities.natureDown}`);
   }
+  // B02-L15: constraint overrides are part of the round-trip for nature-lookup
+  // IRs too (the parser branch accepts the same constraint keys).
+  appendConstraintOverrides(lines, ir, sessionSettings, {
+    mirrorHerb: true,
+    ditto: true,
+    trade: true,
+    evoItems: true,
+    exclude: true,
+  });
   return lines.join('\n');
 }

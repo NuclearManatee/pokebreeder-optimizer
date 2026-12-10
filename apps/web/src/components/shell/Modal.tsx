@@ -57,6 +57,10 @@ export function Modal({ open, titleId, onClose, children, footer, className }: M
 
       if (event.key !== 'Tab') return;
 
+      // A closed/unmounted dialog must never swallow Tab navigation; the trap
+      // only applies while this modal is actually rendered and connected.
+      if (!dialog?.isConnected) return;
+
       // Own Tab entirely so userEvent/browser focus movement cannot escape the trap.
       event.preventDefault();
       const items = focusableElements();

@@ -74,6 +74,15 @@ export function formatLearnDetail(
   return 'via Mirror Herb';
 }
 
+/**
+ * The egg always hatches into the target's base evolutionary stage (B02-M11):
+ * a payload step that says "Egg: X" must name the species that actually
+ * hatches, never an evolved target requested by the user.
+ */
+function eggSpeciesName(sol: { target: { baseStageSlug: string; slug: string; name: string } }): string {
+  return getCanonicalEntityName('pokemon', sol.target.baseStageSlug);
+}
+
 export function toActionSolution(sol: RankedSolution): ActionSolution {
   if (sol.kind === 'evolution_path') {
     const hasTrade = sol.edges.some((e) => e.requiresTrade);
@@ -178,7 +187,7 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
     const extraTxt = extras.length > 0 ? ` (${extras.join(', ')})` : '';
     const partnerTxt = sol.usesDitto ? 'Ditto' : `compatible ${breedable.name} / Egg Group mate`;
     steps.push(
-      `STEP ${stepNum} (Breed): ${breedable.name} + ${partnerTxt} -> Egg: ${sol.target.name}${extraTxt}`
+      `STEP ${stepNum} (Breed): ${breedable.name} + ${partnerTxt} -> Egg: ${eggSpeciesName(sol)}${extraTxt}`
     );
     return {
       headline: 'BEST_OPTION [direct plan]:',
@@ -216,7 +225,7 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
     );
     if (sol.donorSpecialItem) {
       steps.push(
-        `STEP ${stepNum} (Breed): ${targetBreed.name} (holding ${formatItemDisplayName(sol.donorSpecialItem)}) + ${sol.usesDitto ? 'Ditto' : 'compatible mate'} -> Egg: ${sol.target.name} (${moveName})`
+        `STEP ${stepNum} (Breed): ${targetBreed.name} (holding ${formatItemDisplayName(sol.donorSpecialItem)}) + ${sol.usesDitto ? 'Ditto' : 'compatible mate'} -> Egg: ${eggSpeciesName(sol)} (${moveName})`
       );
     } else if (sol.usesDitto) {
       const extras: string[] = [moveName];
@@ -228,7 +237,7 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
       if (sol.natureResult) extras.push(sol.natureResult.name);
       const breedParent = donor.canBreed ? donor : targetBreed;
       steps.push(
-        `STEP ${stepNum} (Breed): ${breedParent.name} + Ditto -> Egg: ${sol.target.name} (${extras.join(', ')})`
+        `STEP ${stepNum} (Breed): ${breedParent.name} + Ditto -> Egg: ${eggSpeciesName(sol)} (${extras.join(', ')})`
       );
     }
     const methodLabel =
@@ -270,7 +279,7 @@ export function toActionSolution(sol: RankedSolution): ActionSolution {
     : `Female ${targetBreed.name}`;
 
   steps.push(
-    `STEP ${stepNum} (Final Breed): Male ${prevMale} (${moveName}) + ${motherLabel} [Egg Group: ${finalEgName}] -> Egg: ${sol.target.name} (${targetSuffixParts.join(', ')})`
+    `STEP ${stepNum} (Final Breed): Male ${prevMale} (${moveName}) + ${motherLabel} [Egg Group: ${finalEgName}] -> Egg: ${eggSpeciesName(sol)} (${targetSuffixParts.join(', ')})`
   );
 
   const methodTag = sol.donorSpecialItem
@@ -332,7 +341,9 @@ export function buildBrainTop1Payload(
     intent: solve.intent,
     status: solve.status,
     total_solutions: solve.total_solutions,
-    shown: solve.status === 'ok' ? 1 : 0,
+    // B02-L04: shown is 1 only when a real top solution exists; an ok-but-empty
+    // response must never advertise a solution it cannot show.
+    shown: top ? 1 : 0,
     active_constraints: buildActiveConstraintsList(ir),
     top_solution: top ? toActionSolution(top) : null,
     notes: top ? top.notes : [],

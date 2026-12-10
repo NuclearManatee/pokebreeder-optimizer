@@ -8,6 +8,7 @@ import type { Manifest, ModelVariant } from '../infra/manifest';
 import { loadManifest } from '../infra/manifest';
 import { preflightBrain, type BrainPreflightDeps } from '../infra/preflight';
 import { probeBootCapabilities as probePlatformCapabilities } from '../infra/preflight';
+import { resolveDeviceTier } from '../infra/tiering';
 import { resolveCrashSentinel } from '../infra/crashSentinel';
 import { InfraError, toInfraError } from '../infra/errors';
 import type { MainToBrainWorker, BrainWorkerToMain } from '../infra/workers/wllama.protocol';
@@ -70,8 +71,21 @@ const INITIAL_STATE: BrainState = {
   inferring: false,
 };
 
-/** Silly <-> Plus resolve to the same pilot GGUF in LOCAL-TEST-LAB, different weights in production. */
-export function resolveTierVariant(manifest: Manifest, tier: BrainTier): ModelVariant {
+/**
+ * Model variant resolution (R2-DELTA-1 / domain-infra-wasm-r2 §3.1): the
+ * default is always the tier's `Q4_K_M`. Only the explicit SAFE_GUARD
+ * experimental opt-in (TECH-LEAD #16 — Q3 is never the default) selects
+ * `Q3_K_M` when the manifest carries it, falling back to Q4_K_M otherwise.
+ */
+export function resolveTierVariant(
+  manifest: Manifest,
+  tier: BrainTier,
+  options: { optIn?: boolean } = {},
+): ModelVariant {
+  if (options.optIn) {
+    const q3 = manifest.models.brain_plus.variants.q3_k_m;
+    if (q3) return q3;
+  }
   return tier === 'silly'
     ? manifest.models.silly_brain.variants.q4_k_m
     : manifest.models.brain_plus.variants.q4_k_m;
@@ -163,6 +177,8 @@ interface PendingInference {
   reject: (err: Error) => void;
   onToken?: (chunk: string) => void;
   removeAbort?: () => void;
+  /** R2-DELTA-14: per-request stream buffer — concurrent turns never interleave. */
+  text: string;
 }
 
 /**
@@ -178,6 +194,8 @@ export class BrainStore {
   private worker: Worker | null = null;
   private pending = new Map<number, PendingInference>();
   private nextInferenceId = 0;
+  /** R2-DELTA-14: in-flight inference ids; `inferring` is derived from this. */
+  private readonly inFlight = new Set<number>();
   private lastProgressSample: { at: number; loaded: number } | null = null;
 
   constructor(deps: BrainStoreDeps = {}) {
@@ -198,6 +216,11 @@ export class BrainStore {
   private set(patch: Partial<BrainState>): void {
     this.state = { ...this.state, ...patch };
     for (const listener of [...this.listeners]) listener();
+  }
+
+  /** R2-DELTA-14: `inferring` reflects every in-flight inference, not the last one. */
+  private syncInferring(): void {
+    this.set({ inferring: this.inFlight.size > 0 });
   }
 
   // -- worker --------------------------------------------------------------
@@ -247,7 +270,10 @@ export class BrainStore {
         const pending = this.pending.get(message.id);
         if (pending) {
           pending.onToken?.(message.text);
-          this.set({ streamingText: this.state.streamingText + message.text });
+          // Per-request buffer: a late token from turn N never merges into
+          // turn N+1's stream text.
+          pending.text += message.text;
+          this.set({ streamingText: pending.text });
         }
         return;
       }
@@ -271,7 +297,7 @@ export class BrainStore {
           return;
         }
         const resumable = message.code === 'PAUSED' || message.code === 'ABORTED';
-        if (message.code === 'WASM_TRAP') {
+        if (message.code === 'WASM_TRAP' || message.code === 'GPU_WATCHDOG') {
           // domain-infra-wasm-r2 §3.1: a GPU/WASM stall blacklists WebGPU for the next boot.
           try {
             (this.deps.localStorage ?? safeLocalStorage())?.setItem('pokebreeder_gpu_blacklisted', '1');
@@ -360,12 +386,19 @@ export class BrainStore {
       }
     }
 
-    const variant = resolveTierVariant(manifest, this.state.tier);
+    // R2-DELTA-1: the variant comes from the resolved device tier, not from a
+    // hardcoded quant. Only the confirmed SAFE_GUARD opt-in selects Q3_K_M.
+    const confirmedOptIn = options.bootAnyway === true;
+    const variant = resolveTierVariant(manifest, this.state.tier, {
+      optIn: confirmedOptIn && resolveDeviceTier(caps) === 'SAFE_GUARD',
+    });
     const sentinel = resolveCrashSentinel(sessionStorage);
 
     let profile: BrainExecutionProfile;
     try {
-      profile = await (this.deps.preflight ?? preflightBrain)(caps, variant, {
+      profile = await (this.deps.preflight ?? preflightBrain)({
+        caps,
+        modelMeta: variant,
         r2BaseUrl,
         sessionStorage,
         localStorage,
@@ -387,14 +420,27 @@ export class BrainStore {
       return;
     }
 
-    // domain-infra-wasm-r2 §3.2(1): never start a download without 1.3x residual quota.
-    if (!profile.hasEnoughQuota && !options.bootAnyway) {
+    // domain-infra-wasm-r2 §3.2(1)/§3.1 + TECH-LEAD #15: the hard resource
+    // gates are NOT bypassable — `bootAnyway` only skips the SAFE_GUARD /
+    // crash-sentinel prompts, never quota or canRunLocally.
+    if (!profile.hasEnoughQuota) {
       this.set({
         status: 'error',
         profile,
         error: {
           code: 'OOM_GUARD',
-          message: 'INSUFFICIENT LOCAL STORAGE - CLEAR CACHE OR USE EYES',
+          message: 'INSUFFICIENT LOCAL STORAGE - CLEAR BRAIN CACHE OR USE EYES',
+        },
+      });
+      return;
+    }
+    if (!profile.canRunLocally) {
+      this.set({
+        status: 'error',
+        profile,
+        error: {
+          code: 'R2_UNREACHABLE',
+          message: 'MODEL SOURCE UNREACHABLE AND NOTHING CACHED - USE EYES',
         },
       });
       return;
@@ -427,6 +473,24 @@ export class BrainStore {
     return this.activate({ bootAnyway: true });
   }
 
+  /**
+   * Commit point of the BRAIN manual's [ INSERT AND BOOT ] (selection is local
+   * to the UI until here). A cold selection (nothing loaded) just adopts the
+   * tier and activates it with no purge; a different model that is already
+   * loaded takes the single-slot replacement path (`switchTier`).
+   */
+  async activateTier(tier: BrainTier): Promise<void> {
+    const { status } = this.state;
+    if (tier === this.state.tier) {
+      if (status === 'online' || status === 'downloading' || status === 'warming' || status === 'preflight') return;
+      if (status === 'resumable') return this.resume();
+      return this.activate();
+    }
+    if (status === 'online' || status === 'resumable') return this.switchTier(tier);
+    this.set({ tier, error: null, notice: null });
+    await this.activate();
+  }
+
   async switchTier(tier: BrainTier): Promise<void> {
     if (tier === this.state.tier) return;
     this.hardAbort();
@@ -457,7 +521,8 @@ export class BrainStore {
       pending.reject(new DOMException('Aborted', 'AbortError'));
     }
     this.pending.clear();
-    this.set({ inferring: false });
+    this.inFlight.clear();
+    this.syncInferring();
   }
 
   async resume(): Promise<void> {
@@ -481,14 +546,19 @@ export class BrainStore {
 
   private generate(request: BrainGenerationRequest): Promise<string> {
     const id = ++this.nextInferenceId;
-    this.set({ inferring: true, streamingText: '' });
-
     return new Promise<string>((resolve, reject) => {
       if (request.signal?.aborted) {
         reject(new DOMException('Aborted', 'AbortError'));
         return;
       }
-      const pending: PendingInference = { resolve, reject, onToken: request.onToken };
+      // R2-DELTA-14: every in-flight turn is tracked by id, so one turn's
+      // completion can never clear another's `inferring` state and its stream
+      // text can never interleave into another turn's buffer.
+      this.inFlight.add(id);
+      this.syncInferring();
+      this.set({ streamingText: '' });
+
+      const pending: PendingInference = { resolve, reject, onToken: request.onToken, text: '' };
       const onAbort = (): void => {
         this.pending.delete(id);
         this.post({ type: 'abort', id });
@@ -511,7 +581,8 @@ export class BrainStore {
         stream: request.onToken !== undefined,
       });
     }).finally(() => {
-      this.set({ inferring: false });
+      this.inFlight.delete(id);
+      this.syncInferring();
     });
   }
 }

@@ -135,7 +135,19 @@ export async function verifyR2Staging(options = {}) {
     assert(headRes.ok, `Missing R2 artifact ${key}: HTTP ${headRes.status}`);
     const len = Number(headRes.headers.get('content-length'));
     assert(len === art.size_bytes, `Size mismatch for ${key}: R2=${len} vs report=${art.size_bytes}`);
-    console.log(`[verify] R2 OK: ${key} (${len.toLocaleString('en-US')} bytes)`);
+    // R2-DELTA-11: when the object carries x-amz-meta-sha256 (written by cli.mjs
+    // publish), verify it against the report. Objects staged by older tooling may
+    // lack the metadata; that is reported but not fatal here.
+    const remoteSha = (headRes.headers.get('x-amz-meta-sha256') ?? '').trim().toLowerCase();
+    if (remoteSha) {
+      assert(
+        remoteSha === art.sha256,
+        `SHA-256 metadata mismatch for ${key}: R2=${remoteSha} vs report=${art.sha256}`,
+      );
+      console.log(`[verify] R2 OK: ${key} (${len.toLocaleString('en-US')} bytes, sha256 metadata verified)`);
+    } else {
+      console.log(`[verify] R2 OK: ${key} (${len.toLocaleString('en-US')} bytes; no x-amz-meta-sha256 metadata)`);
+    }
   }
 
   const sillyKey = `${prefix}/${report.run_id}/${stagingManifest.silly_brain}`;
@@ -144,6 +156,20 @@ export async function verifyR2Staging(options = {}) {
   const sillyLen = sillyHead.headers.get('content-length');
   assert(sillyLen !== null && Number(sillyLen) > 0, `Unexpected Content-Length for ${sillyKey}: ${sillyLen}`);
   console.log(`[verify] R2 OK: ${sillyKey} (${Number(sillyLen).toLocaleString('en-US')} bytes)`);
+  if (stagingManifest.silly_brain_sha256) {
+    const sillyRemoteSha = (sillyHead.headers.get('x-amz-meta-sha256') ?? '').trim().toLowerCase();
+    if (sillyRemoteSha) {
+      assert(
+        sillyRemoteSha === stagingManifest.silly_brain_sha256,
+        `SHA-256 metadata mismatch for ${sillyKey}: R2=${sillyRemoteSha} vs manifest=${stagingManifest.silly_brain_sha256}`,
+      );
+      console.log(`[verify] silly_brain sha256 (metadata verified): ${sillyRemoteSha}`);
+    } else {
+      console.log(`[verify] silly_brain sha256 (recorded): ${stagingManifest.silly_brain_sha256}`);
+    }
+  } else {
+    console.warn('[verify] WARN: staging manifest has no silly_brain_sha256; provenance lives in legal/MODIFICATIONS.md only.');
+  }
 
   const repKey = `${prefix}/${report.run_id}/training-report.json`;
   const repRes = await s3Request(env, 'GET', repKey);

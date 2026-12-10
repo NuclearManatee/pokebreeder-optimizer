@@ -265,6 +265,7 @@ export function Combobox({
         role="combobox"
         autoComplete="off"
         aria-autocomplete="list"
+        aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={listboxId}
         aria-activedescendant={open && activeIndex >= 0 ? optionId(activeIndex) : undefined}

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   LOCK_RETRIES,
@@ -8,6 +8,10 @@ import {
   type LockManagerLike,
   type StorageGuardDeps,
 } from './storageGuard';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 interface FakeLockManager extends LockManagerLike {
   held: Set<string>;
@@ -85,8 +89,13 @@ describe('acquireStorageLock', () => {
     first.release();
   });
 
-  it('is best-effort when the Web Locks API is missing', async () => {
-    await expect(acquireStorageLock({ locks: undefined })).resolves.toMatchObject({ acquired: true });
+  it('refuses the OPFS write path when the Web Locks API is missing (R2-B07a1-11)', async () => {
+    // Hermeticity: Node >= 21 (root `npm test` runs the `node` environment)
+    // exposes a real `navigator.locks`, so the "unavailable" case must hide it
+    // explicitly instead of relying on the runtime lacking the API.
+    vi.stubGlobal('navigator', { ...navigator, locks: undefined });
+    const handle = await acquireStorageLock({ locks: undefined });
+    expect(handle.acquired).toBe(false);
   });
 });
 
@@ -107,6 +116,59 @@ describe('probeOpfsWrite', () => {
       available: false,
       reason: 'OPFS_UNAVAILABLE',
     });
+  });
+
+  it('removes the probe directory itself, not only the probe file (R2-B07a1-13)', async () => {
+    const removedEntries: Array<{ name: string; recursive?: boolean }> = [];
+    const dir: Record<string, unknown> = {};
+    dir.getDirectoryHandle = async () => dir;
+    dir.getFileHandle = async () => ({
+      createWritable: async () => ({
+        write: async () => {},
+        close: async () => {},
+      }),
+      getFile: async () => new File([new Uint8Array(1024) as unknown as BlobPart], 'probe.bin'),
+    });
+    dir.removeEntry = async () => {};
+    const root = {
+      getDirectory: async () => rootHandle,
+      estimate: async () => ({ quota: 1, usage: 0 }),
+    } as unknown as StorageGuardDeps['storage'];
+    const rootHandle = {
+      getDirectoryHandle: dir.getDirectoryHandle as unknown,
+      removeEntry: (name: string, options?: { recursive?: boolean }) => {
+        removedEntries.push({ name, ...options });
+        return Promise.resolve();
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    await expect(probeOpfsWrite({ storage: root })).resolves.toEqual({ available: true });
+    expect(removedEntries).toContainEqual({ name: 'pokedex-probe', recursive: true });
+  });
+
+  it('removes the probe directory even when the probe write fails', async () => {
+    const removedEntries: Array<{ name: string; recursive?: boolean }> = [];
+    const dir: Record<string, unknown> = {};
+    dir.getDirectoryHandle = async () => dir;
+    dir.getFileHandle = async () => ({
+      createWritable: async () => {
+        throw new Error('write failed');
+      },
+      getFile: async () => new File([], 'probe.bin'),
+    });
+    dir.removeEntry = async () => {};
+    const rootHandle = {
+      getDirectoryHandle: dir.getDirectoryHandle as unknown,
+      removeEntry: (name: string, options?: { recursive?: boolean }) => {
+        removedEntries.push({ name, ...options });
+        return Promise.resolve();
+      },
+    } as unknown as FileSystemDirectoryHandle;
+    const root = {
+      getDirectory: async () => rootHandle,
+      estimate: async () => ({ quota: 1, usage: 0 }),
+    } as unknown as StorageGuardDeps['storage'];
+    await expect(probeOpfsWrite({ storage: root })).resolves.toMatchObject({ available: false });
+    expect(removedEntries).toContainEqual({ name: 'pokedex-probe', recursive: true });
   });
 });
 

@@ -180,6 +180,7 @@ OPTIONAL MATCH (s1)-[e2:EVOLVES_TO]->(s2:Pokemon)
 RETURN DISTINCT root.slug AS baseSlug,
        ${evoEdgeProjection('e1', 'root', 's1')} AS edge1,
        ${evoEdgeProjection('e2', 's1', 's2')} AS edge2
+ORDER BY baseSlug, edge1.from, edge1.to, edge2.from, edge2.to
       `.trim(),
       params: { groupA: ir.entities.groupA, groupB: ir.entities.groupB },
     });
@@ -226,7 +227,9 @@ RETURN DISTINCT root.slug AS baseSlug,
 MATCH (n0:Pokemon)-[e1:EVOLVES_TO]->(n1:Pokemon)
 WHERE ${p1Where.join(' AND ')}
 RETURN [${pokemonProjection('n0')}, ${pokemonProjection('n1')}] AS pathNodes,
-       [${evoEdgeProjection('e1', 'n0', 'n1')}] AS pathEdges
+       [${evoEdgeProjection('e1', 'n0', 'n1')}] AS pathEdges,
+       n0.slug AS path0Slug, n1.slug AS path1Slug
+ORDER BY path0Slug, path1Slug
         `.trim(),
         params,
       },
@@ -236,7 +239,9 @@ RETURN [${pokemonProjection('n0')}, ${pokemonProjection('n1')}] AS pathNodes,
 MATCH (n0:Pokemon)-[e1:EVOLVES_TO]->(n1:Pokemon)-[e2:EVOLVES_TO]->(n2:Pokemon)
 WHERE ${p2Where.join(' AND ')}
 RETURN [${pokemonProjection('n0')}, ${pokemonProjection('n1')}, ${pokemonProjection('n2')}] AS pathNodes,
-       [${evoEdgeProjection('e1', 'n0', 'n1')}, ${evoEdgeProjection('e2', 'n1', 'n2')}] AS pathEdges
+       [${evoEdgeProjection('e1', 'n0', 'n1')}, ${evoEdgeProjection('e2', 'n1', 'n2')}] AS pathEdges,
+       n0.slug AS path0Slug, n1.slug AS path1Slug, n2.slug AS path2Slug
+ORDER BY path0Slug, path1Slug, path2Slug
         `.trim(),
         params,
       },
@@ -246,7 +251,9 @@ RETURN [${pokemonProjection('n0')}, ${pokemonProjection('n1')}, ${pokemonProject
 MATCH (n0:Pokemon)-[e1:EVOLVES_TO]->(n1:Pokemon)-[e2:EVOLVES_TO]->(n2:Pokemon)-[e3:EVOLVES_TO]->(n3:Pokemon)
 WHERE ${p3Where.join(' AND ')}
 RETURN [${pokemonProjection('n0')}, ${pokemonProjection('n1')}, ${pokemonProjection('n2')}, ${pokemonProjection('n3')}] AS pathNodes,
-       [${evoEdgeProjection('e1', 'n0', 'n1')}, ${evoEdgeProjection('e2', 'n1', 'n2')}, ${evoEdgeProjection('e3', 'n2', 'n3')}] AS pathEdges
+       [${evoEdgeProjection('e1', 'n0', 'n1')}, ${evoEdgeProjection('e2', 'n1', 'n2')}, ${evoEdgeProjection('e3', 'n2', 'n3')}] AS pathEdges,
+       n0.slug AS path0Slug, n1.slug AS path1Slug, n2.slug AS path2Slug, n3.slug AS path3Slug
+ORDER BY path0Slug, path1Slug, path2Slug, path3Slug
         `.trim(),
         params,
       }
@@ -284,6 +291,7 @@ OPTIONAL MATCH (s1)-[e2:EVOLVES_TO]->(s2:Pokemon)
 RETURN DISTINCT root.slug AS baseSlug,
        ${evoEdgeProjection('e1', 'root', 's1')} AS edge1,
        ${evoEdgeProjection('e2', 's1', 's2')} AS edge2
+ORDER BY baseSlug, edge1.from, edge1.to, edge2.from, edge2.to
       `.trim(),
       params: {},
     });
@@ -322,6 +330,7 @@ RETURN ${pokemonProjection('t')} AS target,
       cypher: `
 MATCH (a:Pokemon)-[e:EVOLVES_TO]->(b:Pokemon)
 RETURN ${evoEdgeProjection('e', 'a', 'b')} AS edge
+ORDER BY edge.from, edge.to
       `.trim(),
       params: {},
     });
@@ -517,6 +526,7 @@ ORDER BY donor.speciesId, donor.slug, bridge2.speciesId, bridge2.slug, bridge1.s
       cypher: `
 MATCH (a:Pokemon)-[e:EVOLVES_TO]->(b:Pokemon)
 RETURN ${evoEdgeProjection('e', 'a', 'b')} AS edge
+ORDER BY edge.from, edge.to
       `.trim(),
       params: {},
     });
@@ -527,6 +537,7 @@ RETURN ${evoEdgeProjection('e', 'a', 'b')} AS edge
       cypher: `
 MATCH (a:Pokemon)-[e:EVOLVES_TO]->(b:Pokemon)
 RETURN ${evoEdgeProjection('e', 'a', 'b')} AS edge
+ORDER BY edge.from, edge.to
       `.trim(),
       params: {},
     });

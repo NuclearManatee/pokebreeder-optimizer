@@ -198,7 +198,7 @@
           "properties": {
             "status": {
               "type": "string",
-              "enum": ["BASELINE_ONLY", "GO", "CONDITIONAL_GO", "WAIVED_GO", "NO_GO"]
+              "enum": ["BASELINE_ONLY", "GO", "CONDITIONAL_GO", "WAIVED_GO", "HACKATHON_GO", "NO_GO"]
             },
             "promotable_to_r2": { "type": "boolean" },
             "human_waiver": { "type": "boolean", "default": false },
@@ -257,6 +257,34 @@
               "gate_decision": {
                 "type": "object",
                 "properties": { "ios_device_qa_verified": { "const": true } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "gate_decision": {
+                "type": "object",
+                "properties": { "status": { "const": "HACKATHON_GO" } },
+                "required": ["status"]
+              }
+            },
+            "required": ["gate_decision"]
+          },
+          "then": {
+            "type": "object",
+            "properties": {
+              "gate_decision": {
+                "type": "object",
+                "properties": {
+                  "human_waiver": { "const": true },
+                  "waiver_reason": { "type": "string", "minLength": 5 },
+                  "promotable_to_r2": { "const": true },
+                  "failed_thresholds": { "type": "array", "minItems": 1 },
+                  "notes": { "type": "string", "minLength": 20 }
+                }
               }
             }
           }

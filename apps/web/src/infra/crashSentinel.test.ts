@@ -63,4 +63,26 @@ describe('crashSentinel', () => {
     expect(readBootState(s)).toBe('crashed');
     expect(isPreviousCrash(s)).toBe(false);
   });
+
+  it('only a stale loading state counts as a crash; crashed/ready do not re-block (R2-B07a2-3)', () => {
+    const s = makeStorage();
+    markCrashed(s);
+    expect(resolveCrashSentinel(s)).toEqual({ previousCrash: false, state: 'crashed' });
+    markReady(s);
+    expect(resolveCrashSentinel(s)).toEqual({ previousCrash: false, state: 'ready' });
+  });
+
+  it('main-thread write discipline: loading is written around a real load and cleared by ready/crashed (R2-B07a2-3)', () => {
+    const s = makeStorage();
+    // Main thread marks loading before spawning the worker for a real load.
+    markLoading(s);
+    // Worker ready message → main thread transitions to ready; a later boot
+    // must not report a previous crash.
+    markReady(s);
+    expect(isPreviousCrash(s)).toBe(false);
+    // Worker crashed message → blocked on the next boot until opt-in.
+    markCrashed(s);
+    expect(isPreviousCrash(s)).toBe(false);
+    expect(readBootState(s)).toBe('crashed');
+  });
 });

@@ -7,6 +7,8 @@ export interface GraphNodeCardData extends Record<string, unknown> {
   onOpen: (nodeId: string) => void;
   direction: 'LR' | 'TB';
   isOpen?: boolean;
+  /** Outside the focused route: drawn as context, marked by a dashed border and a text tag. */
+  dimmed?: boolean;
 }
 
 export type GraphNodeCardNode = Node<GraphNodeCardData, 'graphNode'>;
@@ -32,16 +34,17 @@ const TONE_CLASS: Record<GraphNodeBadge['tone'], string> = {
  * text: only the semantic fields carried by `GraphNodeVM`.
  */
 export function GraphNodeCard({ data }: NodeProps<GraphNodeCardNode>) {
-  const { vm, onOpen, direction, isOpen } = data;
+  const { vm, onOpen, direction, isOpen, dimmed } = data;
   const sourcePosition = direction === 'TB' ? Position.Bottom : Position.Right;
   const targetPosition = direction === 'TB' ? Position.Top : Position.Left;
+  const contextSuffix = dimmed === true ? ' Outside the focused route.' : '';
 
   return (
     <div
-      className={`nodrag flex min-h-[72px] w-[190px] cursor-pointer flex-col justify-center gap-1 bg-scope-bg px-3 py-2 font-mono text-left shadow-cel-sm ${ROLE_CLASS[vm.role]} ${isOpen === true ? 'ring-2 ring-status-warn' : ''}`}
+      className={`nodrag flex min-h-[72px] w-[190px] cursor-pointer flex-col justify-center gap-1 bg-scope-bg px-3 py-2 font-mono text-left shadow-cel-sm ${ROLE_CLASS[vm.role]} ${dimmed === true ? 'border-dashed' : ''} ${isOpen === true ? 'ring-2 ring-status-warn' : ''}`}
       role="button"
       tabIndex={0}
-      aria-label={`${vm.label}. ${vm.kind} node, role ${vm.role}. Press Enter or Space for capabilities.`}
+      aria-label={`${vm.label}. ${vm.kind} node, role ${vm.role}. Press Enter or Space for capabilities.${contextSuffix}`}
       aria-expanded={isOpen === true}
       onClick={() => onOpen(vm.id)}
       onKeyDown={(event) => {
@@ -52,7 +55,14 @@ export function GraphNodeCard({ data }: NodeProps<GraphNodeCardNode>) {
       }}
     >
       <Handle type="target" position={targetPosition} className="!h-2 !w-2 !bg-scope-text" />
-      <span className="text-[13px] font-bold text-scope-text">{vm.label}</span>
+      <span className="flex items-baseline justify-between gap-2">
+        <span className="text-[13px] font-bold text-scope-text">{vm.label}</span>
+        {dimmed === true ? (
+          <span className="shrink-0 rounded-sm border border-scope-secondary px-1 text-[9px] font-bold tracking-[0.08em] text-scope-secondary uppercase">
+            Context
+          </span>
+        ) : null}
+      </span>
       {vm.subtitle ? (
         <span className="text-[11px] leading-tight text-scope-secondary">{vm.subtitle}</span>
       ) : null}

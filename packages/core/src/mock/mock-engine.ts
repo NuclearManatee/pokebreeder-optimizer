@@ -17,9 +17,9 @@ import type {
   TerminalFieldDescriptor,
   TerminalPreset,
 } from '../contracts/terminal-schema.js';
-import { compileQueryToCypher } from '../compiler/cypher-compiler.js';
+import { compileQueryToCypher, CompilerError } from '../compiler/cypher-compiler.js';
 import { assertReadOnlyCypher } from '../compiler/read-only-guard.js';
-import { searchCatalogItems } from '../dsl/entity-resolver.js';
+import { DslParseError, searchCatalogItems } from '../dsl/entity-resolver.js';
 import { formatDsl } from '../dsl/formatter.js';
 import {
   deriveEffectiveIr,
@@ -51,7 +51,6 @@ export function createProgressBus(): ProgressBus {
 export interface MockEngineOptions {
   safeGuard?: boolean;
   simulatedError?: EngineErrorCode | null;
-  heartbeatIntervalMs?: number;
 }
 
 function inferMockDsl(prompt: string): string {
@@ -99,7 +98,7 @@ function inferMockDsl(prompt: string): string {
  * hops than the session default (honored as requested, still surfaced so the
  * adjustment is never silent). dslText stays pure Form A DSL.
  */
-function maxHopsAdjustmentNote(
+export function maxHopsAdjustmentNote(
   requested: BreederQueryIR['constraints']['maxHops'],
   effective: BreederQueryIR['constraints']['maxHops'],
   sessionMaxHops: SessionSettings['maxHops']
@@ -198,8 +197,24 @@ export class MockBreederEngine implements BreederEnginePort {
       };
     }
 
-    const plan = compileQueryToCypher(effectiveIR);
-    const solve = await solveBreederQuery(effectiveIR, this.runner);
+    // B02-M10: an incomplete draft (e.g. breeding_plan with no target) cannot
+    // compile; the port boundary must surface a structured error turn instead
+    // of leaking a thrown CompilerError into the application.
+    let plan;
+    let solve;
+    try {
+      plan = compileQueryToCypher(effectiveIR);
+      solve = await solveBreederQuery(effectiveIR, this.runner);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof DslParseError && err.code === 'ENTITY_UNRESOLVED') {
+        return { kind: 'error', errorCode: 'ENTITY_UNRESOLVED', message };
+      }
+      if (err instanceof CompilerError || err instanceof DslParseError) {
+        return { kind: 'error', errorCode: 'DSL_COMPILE_ERROR', message };
+      }
+      throw err;
+    }
 
     const trace: QueryExecutionTrace = {
       origin: 'guided-terminal',
@@ -283,8 +298,22 @@ export class MockBreederEngine implements BreederEnginePort {
       };
     }
 
-    const plan = compileQueryToCypher(ir);
-    const solve = await solveBreederQuery(ir, this.runner);
+    // B02-M10: same structured-error surface on the Brain path.
+    let plan;
+    let solve;
+    try {
+      plan = compileQueryToCypher(ir);
+      solve = await solveBreederQuery(ir, this.runner);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof DslParseError && err.code === 'ENTITY_UNRESOLVED') {
+        return { kind: 'error', errorCode: 'ENTITY_UNRESOLVED', message };
+      }
+      if (err instanceof CompilerError || err instanceof DslParseError) {
+        return { kind: 'error', errorCode: 'DSL_COMPILE_ERROR', message };
+      }
+      throw err;
+    }
     const serialized = serializeBrainPayload(solve.brainPayload);
 
     let prose: string;

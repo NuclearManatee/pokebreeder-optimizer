@@ -5,6 +5,10 @@
 
 export type WebGpuStatus = 'hardware' | 'software-rejected' | 'unavailable' | 'blacklisted';
 
+/** domain-infra-wasm-r2 §3.1 stall window: 12–15 s (upper bound used). */
+export const WEBGPU_WATCHDOG_MS = 15_000;
+export const WEBGPU_WATCHDOG_MIN_MS = 12_000;
+
 export const GPU_BLACKLIST_KEY = 'pokebreeder_gpu_blacklisted';
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null | undefined;

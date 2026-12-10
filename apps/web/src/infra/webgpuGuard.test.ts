@@ -87,4 +87,28 @@ describe('webgpuGuard', () => {
       }, 50);
     });
   });
+
+  it('can be re-armed after firing (watchdog recovery semantics, R2-B07a2-4)', () => {
+    const fired: number[] = [];
+    let scheduled: (() => void) | null = null;
+    const timers = {
+      setTimeoutFn: (cb: () => void) => {
+        scheduled = cb;
+        return 1 as unknown as ReturnType<typeof setTimeout>;
+      },
+      clearTimeoutFn: () => {
+        scheduled = null;
+      },
+    };
+    const wd = createWebGpuWatchdog({ timeoutMs: 12_000, onTimeout: () => fired.push(1), ...timers });
+    wd.start();
+    scheduled!();
+    expect(wd.fired).toBe(true);
+    expect(fired).toHaveLength(1);
+
+    // The worker recreates the watchdog for the CPU-WASM recovery attempt.
+    wd.start();
+    scheduled!();
+    expect(fired).toHaveLength(2);
+  });
 });

@@ -125,6 +125,23 @@
   .edge-dash {
     animation: edge-dash 1.6s linear infinite;
   }
+
+  /* Slot readiness cue (UX spec items 1/3): hard LED blink. Color is never the
+     only signal — EJECTED/ONLINE text and accessible names always accompany it.
+     Reduced motion (OS media query and the app toggle below) freezes it. */
+  .cel-blink {
+    animation: cel-blink 1.1s steps(1, end) infinite;
+  }
+}
+
+@keyframes cel-blink {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
 }
 
 @keyframes phosphor-pulse {

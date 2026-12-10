@@ -1,4 +1,5 @@
 import type { DatasetRow } from '../types.ts';
+import { compareCodeUnit } from '../code-unit-compare.ts';
 
 export interface SplitResult {
   train: DatasetRow[];
@@ -76,8 +77,8 @@ export function splitGroupedRows(
     // Prefer compact groups first inside each stratum so small val/test splits avoid multi-row group spikes
     byStratum.get(sk)!.sort((a, b) => {
       if (a.rows.length !== b.rows.length) return a.rows.length - b.rows.length;
-      if (a.teacher !== b.teacher) return a.teacher.localeCompare(b.teacher);
-      return a.key.localeCompare(b.key);
+      if (a.teacher !== b.teacher) return compareCodeUnit(a.teacher, b.teacher);
+      return compareCodeUnit(a.key, b.key);
     });
   }
 
@@ -163,7 +164,7 @@ export function splitGroupedRows(
     const aCount = allGroups.filter((g) => g.category === a).length;
     const bCount = allGroups.filter((g) => g.category === b).length;
     if (aCount !== bCount) return aCount - bCount;
-    return a.localeCompare(b);
+    return compareCodeUnit(a, b);
   });
 
   for (const cat of allCategories) {
@@ -183,7 +184,7 @@ export function splitGroupedRows(
           const bDef = (budget.targetMap.get(b.intent) ?? 0) - (curIntentMap.get(b.intent) ?? 0);
           if (aDef !== bDef) return bDef - aDef;
           if (a.rows.length !== b.rows.length) return a.rows.length - b.rows.length;
-          return a.key.localeCompare(b.key);
+          return compareCodeUnit(a.key, b.key);
         });
       const pick = catCandidates[0];
       if (pick) placeGroup(pick, dest);
@@ -228,7 +229,7 @@ export function splitGroupedRows(
           const bDef = (budget.targetMap.get(b.intent) ?? 0) - (curIntentMap.get(b.intent) ?? 0);
           if (aDef !== bDef) return bDef - aDef;
           if (a.rows.length !== b.rows.length) return a.rows.length - b.rows.length;
-          return a.key.localeCompare(b.key);
+          return compareCodeUnit(a.key, b.key);
         });
 
       const pick = candidates[0];
@@ -240,9 +241,9 @@ export function splitGroupedRows(
   }
 
   const orderedGroups = [...allGroups].sort((a, b) => {
-    if (a.stratum !== b.stratum) return a.stratum.localeCompare(b.stratum);
-    if (a.teacher !== b.teacher) return a.teacher.localeCompare(b.teacher);
-    return a.key.localeCompare(b.key);
+    if (a.stratum !== b.stratum) return compareCodeUnit(a.stratum, b.stratum);
+    if (a.teacher !== b.teacher) return compareCodeUnit(a.teacher, b.teacher);
+    return compareCodeUnit(a.key, b.key);
   });
 
   const train: DatasetRow[] = [];

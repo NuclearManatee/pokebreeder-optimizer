@@ -10,10 +10,17 @@ export interface BrainWllamaConfig {
 export interface BrainLoadParams {
   modelUrl: string;
   filename: string;
+  /** Manifest size — every load path verifies against it (R2-B07a2-2). */
   sizeBytes: number;
+  /** Manifest SHA-256 — every load path verifies against it (R2-B07a2-2). */
   sha256: string;
   config: BrainWllamaConfig;
-  parallelDownloads?: number;
+  /**
+   * WebGPU stall watchdog in milliseconds (domain-infra-wasm-r2 §3.1: 12–15 s).
+   * The main thread arms it only when the execution profile prefers the GPU
+   * path; `0`/`undefined` disables it so a legal slow CPU load is never killed.
+   */
+  watchdogMs?: number;
   grammar?: string;
 }
 

@@ -3,6 +3,7 @@ import { DEFAULT_SETTINGS, type BreederQueryIR } from '../contracts/query-ir.js'
 import type { ProgressEvent } from '../contracts/engine-port.js';
 import { formatDsl } from '../dsl/formatter.js';
 import { parseDsl } from '../dsl/parser.js';
+import { TERMINAL_FIELDS, TERMINAL_PRESETS } from '../schema/terminal-schema.js';
 import { applyGraphAction } from '../ui-mapper/apply-action.js';
 import { MockBreederEngine } from './mock-engine.js';
 
@@ -417,6 +418,56 @@ describe('packages/core/src/mock · MockBreederEngine & UI Mapper', () => {
     expect(evolutionChat.kind).toBe('abstained');
     if (evolutionChat.kind === 'abstained') {
       expect(evolutionChat.reason).toBe('off_topic');
+    }
+  });
+
+  it('returns kind:"error" (never throws) for incomplete Guided drafts (B02-M10)', async () => {
+    const engine = new MockBreederEngine();
+    const incompleteDraft: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: {},
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+
+    // breeding_plan with no target / hatch_booster / nature fields cannot be
+    // compiled; the engine must surface a structured error turn, not a thrown
+    // CompilerError leaking out of the port boundary.
+    const res = await engine.solveStructured(incompleteDraft, DEFAULT_SETTINGS);
+    expect(res.kind).toBe('error');
+    if (res.kind === 'error') {
+      expect(res.errorCode).toBe('DSL_COMPILE_ERROR');
+      expect(res.message).toContain('target');
+    }
+
+    // Ditto-forbidden egg_bridge-style incompleteness routes through the same
+    // structured error surface.
+    const noGroups: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'egg_bridge',
+      entities: {},
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+    const res2 = await engine.solveStructured(noGroups, DEFAULT_SETTINGS);
+    expect(res2.kind).toBe('error');
+    if (res2.kind === 'error') {
+      expect(res2.errorCode).toBe('DSL_COMPILE_ERROR');
+    }
+  });
+
+  it('exports TERMINAL_FIELDS / TERMINAL_PRESETS frozen so shared schema objects cannot mutate (B02-L09)', () => {
+    expect(Object.isFrozen(TERMINAL_FIELDS)).toBe(true);
+    expect(Object.isFrozen(TERMINAL_PRESETS)).toBe(true);
+    for (const field of TERMINAL_FIELDS) {
+      expect(Object.isFrozen(field)).toBe(true);
+    }
+    for (const preset of TERMINAL_PRESETS) {
+      expect(Object.isFrozen(preset)).toBe(true);
+      expect(Object.isFrozen(preset.ir)).toBe(true);
+      expect(Object.isFrozen(preset.ir.entities)).toBe(true);
+      expect(Object.isFrozen(preset.ir.constraints)).toBe(true);
     }
   });
 });

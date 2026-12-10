@@ -56,6 +56,13 @@ describe('apps/web/src/infra · createWebEngine & boot capabilities', () => {
     expect(engine.getBrainProfile().canRunLocally).toBe(false);
   });
 
+  it('bootMemory resolves immediately for the in-memory mock without any solve', async () => {
+    const engine = createWebEngine();
+    await expect(engine.bootMemory()).resolves.toBeUndefined();
+    // Boot-only: no turn was produced by the boot action itself.
+    expect(engine.getEyesRuntimeStatus?.()?.state).toBe('ready');
+  });
+
   it('propagates the safeGuard option to capabilities and the brain profile', () => {
     const engine = createWebEngine({ safeGuard: true });
     expect(engine.getCapabilities().safeGuard).toBe(true);

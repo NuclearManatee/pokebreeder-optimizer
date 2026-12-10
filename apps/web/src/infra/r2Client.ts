@@ -41,11 +41,29 @@ function resolveFetch(options: R2ClientOptions): typeof fetch {
 }
 
 /**
+ * B02 P2: only HTTP(S) requests are ever issued from the browser. A non-HTTP(S)
+ * URL (file:, data:, ftp:, extension schemes) is a manifest/injection bug —
+ * reject it before touching the network instead of letting fetch fail opaquely.
+ */
+export function assertHttpUrl(url: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new InfraError('INVALID_URL', `URL is not parseable: ${url}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new InfraError('INVALID_URL', `Non-HTTP(S) URL rejected (${parsed.protocol}): ${url}`);
+  }
+}
+
+/**
  * HEAD probe used before any download. Corporate proxies that silently drop
  * `.gguf`/seed requests surface here as R2_UNREACHABLE instead of an endless
  * spinner (domain-infra-wasm-r2 §4).
  */
 export async function headAsset(url: string, options: R2ClientOptions = {}): Promise<AssetHead> {
+  assertHttpUrl(url);
   const fetchImpl = resolveFetch(options);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), options.timeoutMs ?? R2_HEAD_TIMEOUT_MS);
@@ -91,6 +109,7 @@ export interface RangeResult {
  * A changed ETag yields HTTP 200 (restart); 429/5xx are retried with backoff.
  */
 export async function fetchRange(url: string, options: RangeRequestOptions): Promise<RangeResult> {
+  assertHttpUrl(url);
   const fetchImpl = resolveFetch(options);
   const sleep = options.sleep ?? defaultSleep;
   const maxRetries = options.maxRetries ?? 3;

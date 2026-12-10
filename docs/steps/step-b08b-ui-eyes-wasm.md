@@ -3,7 +3,11 @@ id: "step-b08b-ui-eyes-wasm"
 title: "B08b · Eyes WASM Binding & Milestone 1 End-to-End Gate"
 kind: "step"
 viewer_visibility: "primary"
-done: true
+# R2-B08b-1 (batch5-diff): the QG3 Playwright lane (tests/e2e/eyes-wasm-e2e.spec.ts)
+# wired into infra/local-test-lab/run-e2e.sh has never been EXECUTED against the
+# real seed. done stays false until a lab run (`npm run lab:test` with the real
+# artifacts/db seed) exits 0 with a strictly positive executed-test count.
+done: false
 okf:
   version: "1.0"
   depends_on:

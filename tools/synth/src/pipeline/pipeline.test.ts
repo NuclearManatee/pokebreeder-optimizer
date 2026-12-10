@@ -2,8 +2,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { loadContracts, resolveRepoRoot } from '../contracts-loader.ts';
-import type { DatasetRow } from '../types.ts';
+import { DEFAULT_SETTINGS, parseDsl } from '@pokebreeder/core';
+import { loadContracts, resolveRepoRoot, type GoldenEvalEntry } from '../contracts-loader.ts';
+import type { DatasetRow, ScenarioSeed } from '../types.ts';
 import {
   buildImatrixCalibrationLines,
   exportDatasetArtifacts,
@@ -13,13 +14,17 @@ import {
 import {
   AdmissionQueue,
   buildStratifiedAuditSamples,
+  deriveNeedB,
   parseCliArgs,
+  rebuildResumeDedupState,
   resolveQuotaOutcome,
   type AuditSampleEntry,
 } from './cli.ts';
+import { compareCodeUnit } from '../code-unit-compare.ts';
 import { splitGroupedRows } from './splitter.ts';
 import { getQuotaTarget } from '../sampler/program-first.ts';
-import { CheckpointStore, computeSeedFingerprint } from '../llm/teacher-router.ts';
+import { CheckpointStore, computeSeedFingerprint, type CheckpointEntry } from '../llm/teacher-router.ts';
+import { QueryDeduplicator } from '../sampler/dedup.ts';
 
 function makeValidRow(overrides: Partial<DatasetRow> & { id: string; scenario_id: string }): DatasetRow {
   const contracts = loadContracts(resolveRepoRoot());
@@ -408,5 +413,314 @@ describe('D4 · Synchronized Grouped Splitter, Schema Validator & Exporter', () 
     });
     expect(resolveQuotaOutcome(3999, 1800, quota, 'full', false, true).ok).toBe(false);
     expect(resolveQuotaOutcome(4500, 1800, quota, 'pilot', false, true).ok).toBe(false);
+  });
+});
+
+describe('B03-L1 · parseCliArgs rejects unknown flags and valueless --concurrency', () => {
+  it('rejects unknown --flags and bare positional arguments', () => {
+    expect(() => parseCliArgs(['--bogus'])).toThrow(/Unknown CLI flag "--bogus"/);
+    expect(() => parseCliArgs(['--export-only', '--wat'])).toThrow(/Unknown CLI flag "--wat"/);
+    expect(() => parseCliArgs(['resume.jsonl'])).toThrow(/Unexpected positional argument "resume\.jsonl"/);
+  });
+
+  it('requires a value for --concurrency and rejects non-numeric values', () => {
+    expect(() => parseCliArgs(['--concurrency'])).toThrow(/--concurrency requires a value/);
+    expect(() => parseCliArgs(['--concurrency', 'abc'])).toThrow(/Invalid --concurrency value/);
+    expect(() => parseCliArgs(['--concurrency', '0'])).toThrow(/Invalid --concurrency value/);
+    expect(parseCliArgs(['--concurrency', '2']).concurrency).toBe(2);
+    // Still clamped to the documented <=3 ceiling.
+    expect(parseCliArgs(['--concurrency', '99']).concurrency).toBe(3);
+  });
+
+  it('keeps accepting every documented flag', () => {
+    const args = parseCliArgs([
+      '--mode', 'pilot',
+      '--wait-offpeak',
+      '--allow-peak',
+      '--verify-only',
+      '--smoke-api',
+      '--accept-cut-line',
+      '--accept-partial-quota',
+      '--export-only',
+      '--resume',
+    ]);
+    expect(args).toMatchObject({
+      mode: 'pilot',
+      waitOffPeak: true,
+      allowPeak: true,
+      verifyOnly: true,
+      smokeApi: true,
+      acceptCutLine: true,
+      acceptPartialQuota: true,
+      exportOnly: true,
+    });
+  });
+});
+
+describe('B03-M1 · Task B inclusion honours seed.includeTaskB on both flows', () => {
+  function makeNeedBSeed(includeTaskB: boolean): Pick<ScenarioSeed, 'includeTaskB' | 'intent' | 'solveResponse'> {
+    const solve: NonNullable<ScenarioSeed['solveResponse']> = {
+      intent: 'breeding_plan',
+      status: 'ok',
+      total_solutions: 1,
+      solutions: [],
+      brainPayload: {
+        intent: 'breeding_plan',
+        status: 'ok',
+        total_solutions: 1,
+        shown: 1,
+        active_constraints: [],
+        top_solution: null,
+        notes: [],
+        empty_reason: null,
+      },
+    };
+    return { includeTaskB, intent: 'breeding_plan', solveResponse: solve };
+  }
+
+  it('never mints Task B from seeds outside the intended stratification', () => {
+    expect(
+      deriveNeedB({ seed: makeNeedBSeed(false), needA: true, taskBCapacity: true, exportOnly: false })
+    ).toBe(false);
+    expect(
+      deriveNeedB({ seed: makeNeedBSeed(false), needA: true, taskBCapacity: true, exportOnly: true })
+    ).toBe(false);
+  });
+
+  it('keeps the other exclusion rules intact when includeTaskB is true', () => {
+    const seed = makeNeedBSeed(true);
+    expect(deriveNeedB({ seed, needA: true, taskBCapacity: true, exportOnly: false })).toBe(true);
+
+    const abstainSeed = { ...seed, intent: 'abstain' as const };
+    expect(deriveNeedB({ seed: abstainSeed, needA: true, taskBCapacity: true, exportOnly: false })).toBe(false);
+
+    const noSolve = { ...seed, solveResponse: null };
+    expect(deriveNeedB({ seed: noSolve, needA: true, taskBCapacity: true, exportOnly: false })).toBe(false);
+
+    // Normal flow: Task B is only requested when Task A quota still needs filling.
+    expect(deriveNeedB({ seed, needA: false, taskBCapacity: true, exportOnly: false })).toBe(false);
+    // Export-only/resume flow: replay is independent of Task A quota.
+    expect(deriveNeedB({ seed, needA: false, taskBCapacity: true, exportOnly: true })).toBe(true);
+
+    // Capacity gate still applies on both flows.
+    expect(deriveNeedB({ seed, needA: true, taskBCapacity: false, exportOnly: false })).toBe(false);
+    expect(deriveNeedB({ seed, needA: false, taskBCapacity: false, exportOnly: true })).toBe(false);
+  });
+});
+
+describe('B03-M3 · splitter and CLI ordering use a stable code-unit comparator', () => {
+  it('compareCodeUnit is locale-independent and matches UTF-16 code-unit order', () => {
+    expect(compareCodeUnit('a-b', 'ab')).toBe(-1);
+    expect(compareCodeUnit('ab', 'a-b')).toBe(1);
+    expect(compareCodeUnit('same', 'same')).toBe(0);
+    expect(compareCodeUnit('A', 'a')).toBe(-1);
+    expect(compareCodeUnit('scn_10', 'scn_2')).toBe(-1); // code-unit: '1' < '2'
+  });
+
+  it('orders same-stratum groups by code-unit key even when keys contain hyphens', () => {
+    const rows: DatasetRow[] = [];
+    for (const groupKey of ['breeding_plan::k-a', 'breeding_plan::ka']) {
+      for (let i = 1; i <= 3; i++) {
+        rows.push(
+          makeValidRow({
+            id: `${groupKey}_${i}`,
+            scenario_id: `${groupKey}_${i}`,
+            trace: {
+              split_group_key: groupKey,
+              style_register: 'direct',
+              apigen_judge_model: 'gemma4',
+              apigen_verdict: 'PASS',
+            },
+          })
+        );
+      }
+    }
+    const split = splitGroupedRows(rows, 0.05, 0.05);
+    // Both groups must stay in train (a 2-group stratum keeps >=1 group in train),
+    // and their train order must follow code-unit key order: 'k-a' < 'ka'.
+    expect(split.val).toHaveLength(0);
+    expect(split.test).toHaveLength(0);
+    expect(split.train.map((r) => r.trace.split_group_key)).toEqual([
+      'breeding_plan::k-a',
+      'breeding_plan::k-a',
+      'breeding_plan::k-a',
+      'breeding_plan::ka',
+      'breeding_plan::ka',
+      'breeding_plan::ka',
+    ]);
+  });
+});
+
+describe('B03-M2 · Golden Eval overlap checks are scoped by requireGoldenEval', () => {
+  const golden: GoldenEvalEntry[] = [
+    {
+      id: 'gold_test_1',
+      category: 'direct',
+      expected_intent: 'breeding_plan',
+      user_query: 'How do I breed Dragon Dance onto Squirtle for real?',
+      gold_dsl: 'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance',
+      gold_ir: { intent: 'breeding_plan', entities: {} },
+    },
+  ];
+
+  it('does NOT fail pilot verification on golden overlap when requireGoldenEval is false', () => {
+    const contracts = loadContracts(resolveRepoRoot());
+    (contracts as { goldenEval?: GoldenEvalEntry[] | null }).goldenEval = golden;
+    const train = [makeValidRow({ id: 'scn_00001_dsl', scenario_id: 'scn_00001' })];
+    // Overwrite the user query with the exact golden text.
+    train[0]!.messages[1].content = 'How do I breed Dragon Dance onto Squirtle for real?';
+    const res = validateDatasetSplits(train, [], buildImatrixCalibrationLines(train, 1), contracts, {
+      requireGoldenEval: false,
+    });
+    expect(res.ok).toBe(true);
+    expect(res.errors.some((e) => e.includes('Golden eval'))).toBe(false);
+    expect(res.stats.goldenPairHoldoutRatio).toBeNull();
+  });
+
+  it('STILL enforces golden disjointness and the missing-golden gate when requireGoldenEval is true', () => {
+    const contracts = loadContracts(resolveRepoRoot());
+    (contracts as { goldenEval?: GoldenEvalEntry[] | null }).goldenEval = golden;
+    const train = [makeValidRow({ id: 'scn_00001_dsl', scenario_id: 'scn_00001' })];
+    train[0]!.messages[1].content = 'How do I breed Dragon Dance onto Squirtle for real?';
+    const res = validateDatasetSplits(train, [], [], contracts, { requireGoldenEval: true });
+    expect(res.ok).toBe(false);
+    expect(res.errors.some((e) => e.includes('Golden eval exact user_query overlap'))).toBe(true);
+
+    // Missing golden file is a hard error only under the full-run gate.
+    const noGolden = { ...contracts, goldenEval: null };
+    expect(
+      validateDatasetSplits(
+        [makeValidRow({ id: 'scn_00002_dsl', scenario_id: 'scn_00002' })],
+        [],
+        buildImatrixCalibrationLines([makeValidRow({ id: 'scn_00002_dsl', scenario_id: 'scn_00002' })], 1),
+        noGolden,
+        { requireGoldenEval: true }
+      ).ok
+    ).toBe(false);
+    expect(
+      validateDatasetSplits(
+        [makeValidRow({ id: 'scn_00003_dsl', scenario_id: 'scn_00003' })],
+        [],
+        buildImatrixCalibrationLines([makeValidRow({ id: 'scn_00003_dsl', scenario_id: 'scn_00003' })], 1),
+        noGolden,
+        { requireGoldenEval: false }
+      ).ok
+    ).toBe(true);
+  });
+});
+
+describe('R2-DELTA-4 · resumed dedup state is rebuilt deterministically from admitted checkpoint rows', () => {
+  const CV = 'dsl-v1-testcontract';
+  const dsl = 'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance';
+  const q1 = 'How do I breed Dragon Dance onto Squirtle safely?';
+  const q2 = 'How do I breed Belly Drum onto Charmander quickly?';
+  const q3 = q1; // exact duplicate: a fresh run rejects it during admission
+  const q4 = 'How do I breed Aqua Jet onto Totodile today?';
+  const q5 = 'How do I breed Leaf Blade onto Grotle tonight?';
+  const queryTexts: Record<string, string> = { scn_1: q1, scn_2: q2, scn_3: q3, scn_4: q4, scn_5: q5 };
+
+  function makeSeed(scenarioId: string): ScenarioSeed {
+    return {
+      scenarioId,
+      category: 'direct',
+      intent: 'breeding_plan',
+      styleRegister: 'direct',
+      splitGroupKey: `breeding_plan::squirtle::${scenarioId}`,
+      entityPairKey: null,
+      goldDsl: dsl,
+      goldIr: parseDsl(dsl, DEFAULT_SETTINGS),
+      sessionSettings: DEFAULT_SETTINGS,
+      solveResponse: null,
+      includeTaskB: false,
+    };
+  }
+
+  const seeds = ['scn_1', 'scn_2', 'scn_3', 'scn_4', 'scn_5'].map(makeSeed);
+
+  function passEntry(scenarioId: string, userQuery: string, opts: Partial<CheckpointEntry> = {}): CheckpointEntry {
+    return {
+      scenarioId,
+      teacherModel: 'deepseek-v4.1-flash',
+      userQuery,
+      stage1Ok: true,
+      stage2Ok: true,
+      stage3TaskAVerdict: 'PASS',
+      stage3TaskAReason: 'OK',
+      contractVersion: CV,
+      goldDslHash: computeSeedFingerprint(dsl),
+      attempt: 1,
+      timestamp: '2026-12-09T00:00:00.000Z',
+      ...opts,
+    };
+  }
+
+  it('re-admits exactly the checkpointed rows a fresh run accepted (resume == fresh)', () => {
+    // Fresh-run simulation: admission decisions in seed order.
+    const fresh = new QueryDeduplicator();
+    const freshAdmitted: string[] = [];
+    for (const seed of seeds) {
+      if (fresh.checkAndAdd(seed.category, queryTexts[seed.scenarioId]!).ok) {
+        freshAdmitted.push(seed.scenarioId);
+      }
+    }
+    expect(freshAdmitted).toEqual(['scn_1', 'scn_2', 'scn_4', 'scn_5']);
+
+    // Crash after scn_2: checkpoint holds PASS rows for scn_1/scn_2, a dedup-rejected
+    // FAIL row for scn_3, and a stale row for scn_5.
+    const priorMap = new Map<string, CheckpointEntry>([
+      ['scn_1', passEntry('scn_1', q1)],
+      ['scn_2', passEntry('scn_2', q2)],
+      ['scn_3', passEntry('scn_3', q3, { stage1Ok: false, stage2Ok: false, stage3TaskAVerdict: 'FAIL', stage3TaskAReason: 'FORMAT_OR_LENGTH' })],
+      ['scn_5', passEntry('scn_5', 'stale', { contractVersion: 'dsl-v1-000000000000' })],
+    ]);
+
+    const resumed = new QueryDeduplicator();
+    const rebuild = rebuildResumeDedupState(resumed, priorMap, seeds, CV);
+    expect(rebuild.rebuilt).toBe(2);
+    expect(rebuild.rejectedPriorIds).toEqual([]);
+
+    // Continue the resumed run: scn_3 retries (same deterministic query -> rejected again,
+    // as in the fresh run); scn_4 has no prior and is admitted fresh.
+    const resumedAdmitted: string[] = ['scn_1', 'scn_2'];
+    for (const seed of seeds.slice(2)) {
+      if (rebuild.rejectedPriorIds.includes(seed.scenarioId)) continue;
+      if (resumed.checkAndAdd(seed.category, queryTexts[seed.scenarioId]!).ok) {
+        resumedAdmitted.push(seed.scenarioId);
+      }
+    }
+    expect(resumedAdmitted).toEqual(freshAdmitted);
+  });
+
+  it('rebuild does NOT bypass rejection rules: golden-overlapping priors are refused', () => {
+    const goldenDedup = new QueryDeduplicator({
+      goldenEval: [
+        {
+          id: 'gold_x',
+          category: 'direct',
+          expected_intent: 'breeding_plan',
+          user_query: q1,
+          gold_dsl: dsl,
+          gold_ir: { intent: 'breeding_plan', entities: {} },
+        },
+      ],
+    });
+    const priorMap = new Map<string, CheckpointEntry>([['scn_1', passEntry('scn_1', q1)]]);
+    const rebuild = rebuildResumeDedupState(goldenDedup, priorMap, seeds, CV);
+    expect(rebuild.rebuilt).toBe(0);
+    expect(rebuild.rejectedPriorIds).toEqual(['scn_1']);
+  });
+
+  it('rebuild is deterministic: two runs over the same checkpoint yield identical state', () => {
+    const priorMap = new Map<string, CheckpointEntry>([
+      ['scn_1', passEntry('scn_1', q1)],
+      ['scn_2', passEntry('scn_2', q2)],
+    ]);
+    const a = rebuildResumeDedupState(new QueryDeduplicator(), priorMap, seeds, CV);
+    const b = rebuildResumeDedupState(new QueryDeduplicator(), priorMap, seeds, CV);
+    expect(a).toEqual(b);
+    // The rebuilt state rejects the same later duplicates a fresh admission would.
+    const check = new QueryDeduplicator();
+    rebuildResumeDedupState(check, priorMap, seeds, CV);
+    expect(check.checkAndAdd('direct', q1).ok).toBe(false);
   });
 });

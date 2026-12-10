@@ -122,6 +122,27 @@ test.describe('PokéBreeder Local Test Lab — Infra & Chaos E2E', () => {
     expect(r3.status()).toBe(200);
   });
 
+  test('Rate-limit burst counter resets per test: a new burst returns 429 again without an explicit reset', async ({
+    request,
+  }) => {
+    const r2Origin = R2_BASE_URL.replace(/\/poke-breeder-test$/, '');
+    // Consume the first burst (429, 429, 200) and do NOT reset afterwards.
+    await request.get(`${r2Origin}/rate-limited/reset`);
+    expect((await request.get(`${r2Origin}/rate-limited/probe.gguf`)).status()).toBe(429);
+    expect((await request.get(`${r2Origin}/rate-limited/probe.gguf`)).status()).toBe(429);
+    expect((await request.get(`${r2Origin}/rate-limited/probe.gguf`)).status()).toBe(200);
+
+    // Wait past the server's burst-idle window (RATE_LIMIT_BURST_IDLE_MS =
+    // 1.5x the advertised Retry-After = 1s), then prove the counter reset on
+    // its own so the next test observes a fresh 429/429/200 cycle.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const fresh = await request.get(`${r2Origin}/rate-limited/probe.gguf`);
+    expect(fresh.status()).toBe(429);
+    expect(fresh.headers()['retry-after']).toBe('1');
+    expect((await request.get(`${r2Origin}/rate-limited/probe.gguf`)).status()).toBe(429);
+    expect((await request.get(`${r2Origin}/rate-limited/probe.gguf`)).status()).toBe(200);
+  });
+
   test('embedder.test cross-origin iframe degrades to unisolated n_threads=1 with OPEN IN FULL TAB', async ({ page }) => {
     await page.goto(EMBEDDER_URL);
     const frame = page.frameLocator('#app-frame');

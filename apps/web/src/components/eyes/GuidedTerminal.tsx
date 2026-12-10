@@ -12,8 +12,9 @@ import { GuidedField, buildFieldPatch, type GuidedFieldValue } from './GuidedFie
 /**
  * Guided Breeder surface (step-b08a D5). Renders the engine-owned
  * TerminalFieldDescriptor schema grouped by section plus preset chips.
- * Fully zero-LLM: preset picks and the submit button call
- * session.solve(session.draft), which re-solves the draft through the port.
+ * Fully zero-LLM: preset picks, every field edit, and the submit button call
+ * session.solve(), which re-solves the draft through the port immediately
+ * (ui-decoupling.md §3.1) with stale-request cancellation in the store.
  */
 
 const SECTION_ORDER: readonly TerminalSection[] = ['target', 'requirements', 'constraints'];
@@ -70,7 +71,12 @@ export function GuidedTerminal() {
   function handleFieldChange(fieldId: string, value: GuidedFieldValue) {
     const field = schema.find((candidate) => candidate.id === fieldId);
     if (!field) return;
+    // Zero-LLM Manual Tweaking (ui-decoupling.md §3.1): every field edit mutates
+    // only ActiveQueryDraft and invokes solveStructured() immediately — no
+    // debounce. The store's per-sequence request ids + abort cancel the stale
+    // request so late results are discarded.
     session.updateDraft(buildFieldPatch(session.draft, field, value, session.settings));
+    void session.solve();
   }
 
   function handlePreset(preset: TerminalPreset) {

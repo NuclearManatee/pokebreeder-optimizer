@@ -18,6 +18,7 @@ import {
   buildEvolutionPathSortKey,
   buildHatchBoosterSortKey,
   computeEdgeFriction,
+  findBestEvolutionChain,
 } from './ranking.js';
 import { solveBreederQuery } from './solver.js';
 
@@ -745,5 +746,381 @@ describe('CORE.3-R · Ranking, Deduplication & Top-1 Brain Payload', () => {
     const evoXml = serializeBrainPayload(evoPayload, 'ev7631');
     expect(evoXml).toContain('STEP 1 (Evolve): Steenee -> Tsareena (knowing Stomp)');
     expect(evoXml).toContain('Evolution condition: Steenee -> Tsareena (knowing Stomp).');
+  });
+});
+
+describe('CORE.3-R · determinism & payload fidelity hardening (C03a: B02-M01/M11, B01-F6, B02 P2)', () => {
+  function makeEvoEdge(from: string, to: string): EvolutionEdgeInfo {
+    return {
+      from,
+      fromName: from,
+      to,
+      toName: to,
+      trigger: 'level-up',
+      minLevel: 10,
+      item: null,
+      requiresTrade: false,
+      requiresStone: false,
+      requiresItem: false,
+      requiresFriendship: false,
+      timeOfDay: null,
+      genderRequired: null,
+      conditionNote: null,
+    };
+  }
+
+  it('M01 · findBestEvolutionChain breaks equal-(maxFriction,steps) ties deterministically regardless of row order', () => {
+    // Two equal-friction 2-edge routes: a -> b1 -> z and a -> b2 -> z.
+    const edges = [
+      makeEvoEdge('a', 'b2'),
+      makeEvoEdge('a', 'b1'),
+      makeEvoEdge('b1', 'z'),
+      makeEvoEdge('b2', 'z'),
+    ];
+
+    const forward = findBestEvolutionChain('a', 'z', edges, {
+      forbidTrade: false,
+      forbidEvoItems: false,
+    });
+    const reversed = findBestEvolutionChain(
+      'a',
+      'z',
+      [...edges].reverse(),
+      { forbidTrade: false, forbidEvoItems: false }
+    );
+
+    expect(forward).not.toBeNull();
+    const forwardChain = forward!.map((e) => `${e.from}>${e.to}`);
+    // Deterministic slug-chain tie-break: 'a>b1' < 'a>b2'.
+    expect(forwardChain).toEqual(['a>b1', 'b1>z']);
+    expect(reversed!.map((e) => `${e.from}>${e.to}`)).toEqual(forwardChain);
+  });
+
+  it('B01-F6 · branching lines resolve each sibling parent HA (Tyrogue -> Hitmons)', async () => {
+    const tyrogue = makeMon({
+      slug: 'tyrogue', speciesId: 236, name: 'Tyrogue', genderRate: 0, canBeFemale: false,
+      isBaby: true, canBreed: false, baseStageSlug: 'tyrogue', firstBreedableStageSlug: 'hitmonchan',
+    });
+    const hitmonchan = makeMon({
+      slug: 'hitmonchan', speciesId: 107, name: 'Hitmonchan', genderRate: 0, canBeFemale: false,
+      canBreed: true, baseStageSlug: 'tyrogue', firstBreedableStageSlug: 'hitmonchan',
+    });
+
+    const runner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('AS eggGroupSlug')) {
+          return [{ target: hitmonchan, basePokemon: tyrogue, breedablePokemon: hitmonchan, eggGroupSlug: 'humanshape', eggGroupName: 'Human-Like' }] as T[];
+        }
+        if (cypher.includes('WHERE p.baseStageSlug = t.baseStageSlug') && cypher.includes('AS pokemonSlug')) {
+          // Branching family rows in shuffled order: sibling HAs must not bleed
+          // into hitmonchan's parent resolution.
+          return [
+            { pokemonSlug: 'hitmontop', slug: 'technician', name: 'Technician', slot: 3, isHidden: true },
+            { pokemonSlug: 'hitmonlee', slug: 'unburden', name: 'Unburden', slot: 3, isHidden: true },
+            { pokemonSlug: 'tyrogue', slug: 'vital-spirit', name: 'Vital Spirit', slot: 3, isHidden: true },
+            { pokemonSlug: 'hitmonchan', slug: 'inner-focus', name: 'Inner Focus', slot: 3, isHidden: true },
+          ] as T[];
+        }
+        if (cypher.includes('HAS_ABILITY') && !cypher.includes('AS pokemonSlug')) {
+          return [{ slug: 'inner-focus', name: 'Inner Focus', slot: 3, isHidden: true }] as T[];
+        }
+        return [];
+      },
+    };
+
+    const res = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'hitmonchan', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+        overrides: {},
+      },
+      runner
+    );
+    expect(res.status).toBe('ok');
+    const xml = serializeBrainPayload(res.brainPayload, 'b1f600');
+    expect(xml).toContain('Inner Focus');
+    expect(xml).not.toContain('Unburden');
+    expect(xml).not.toContain('Technician');
+  });
+
+  it('B01-F6 · same-species sibling forms resolve their own parent HA (Maushold)', async () => {
+    const familyOfThree = makeMon({
+      slug: 'maushold-family-of-three', speciesId: 925, name: 'Maushold (Family of Three)',
+      baseStageSlug: 'tandemaus', firstBreedableStageSlug: 'maushold-family-of-three',
+    });
+    const familyOfFour = makeMon({
+      slug: 'maushold-family-of-four', speciesId: 925, name: 'Maushold',
+      baseStageSlug: 'tandemaus', firstBreedableStageSlug: 'maushold-family-of-four',
+    });
+
+    const runner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('AS eggGroupSlug')) {
+          return [{ target: familyOfThree, basePokemon: familyOfFour, breedablePokemon: familyOfThree, eggGroupSlug: 'field', eggGroupName: 'Field' }] as T[];
+        }
+        if (cypher.includes('WHERE p.baseStageSlug = t.baseStageSlug') && cypher.includes('AS pokemonSlug')) {
+          // Sibling-first ordering: family-of-four rows must not be picked for
+          // the family-of-three parent.
+          return [
+            { pokemonSlug: 'tandemaus', slug: 'cheek-pouch', name: 'Cheek Pouch', slot: 3, isHidden: true },
+            { pokemonSlug: 'maushold-family-of-four', slug: 'defiant', name: 'Defiant', slot: 3, isHidden: true },
+            { pokemonSlug: 'maushold-family-of-three', slug: 'technician', name: 'Technician', slot: 3, isHidden: true },
+          ] as T[];
+        }
+        if (cypher.includes('HAS_ABILITY') && !cypher.includes('AS pokemonSlug')) {
+          return [{ slug: 'technician', name: 'Technician', slot: 3, isHidden: true }] as T[];
+        }
+        return [];
+      },
+    };
+
+    const res = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'maushold-family-of-three', ability: { kind: 'hidden' } },
+        constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+        overrides: {},
+      },
+      runner
+    );
+    expect(res.status).toBe('ok');
+    const xml = serializeBrainPayload(res.brainPayload, 'b1f602');
+    expect(xml).toContain('Technician');
+    expect(xml).not.toContain('Defiant');
+  });
+
+  it('M11 · Brain payload egg species is the base stage, not the evolved target', () => {
+    const charizard = makeMon({
+      slug: 'charizard', speciesId: 6, name: 'Charizard', genderRate: 1,
+      baseStageSlug: 'charmander', firstBreedableStageSlug: 'charmander',
+    });
+    const charmander = makeMon({ slug: 'charmander', speciesId: 4, name: 'Charmander', genderRate: 1 });
+    const ir: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: { targetPokemon: 'charizard' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+
+    const directSol: RankedBreedingPlanSolution = {
+      kind: 'breeding_plan',
+      subKind: 'direct_plan',
+      dedupKey: 'charizard',
+      target: charizard,
+      breedableTarget: charmander,
+      bridges: [],
+      sharedEggGroups: [],
+      hopCount: 0,
+      requiredEvolutions: [],
+      usesDitto: false,
+      hatchSteps: 2560,
+      hatchStepsBoosted: 1280,
+      sortKey: [0, 6, 'charizard'],
+      notes: [],
+    };
+    const payload = buildBrainTop1Payload(
+      { intent: 'breeding_plan', status: 'ok', total_solutions: 1, solutions: [directSol] },
+      ir
+    );
+    const xml = serializeBrainPayload(payload, 'egg001');
+    expect(xml).toContain('-> Egg: Charmander');
+    expect(xml).not.toContain('-> Egg: Charizard');
+
+    // Ditto-native variant with an evolved target (Raichu eggs hatch Pichu).
+    const raichu = makeMon({
+      slug: 'raichu', speciesId: 26, name: 'Raichu', genderRate: 4,
+      baseStageSlug: 'pichu', firstBreedableStageSlug: 'raichu',
+    });
+    const pikachu = makeMon({
+      slug: 'pikachu', speciesId: 25, name: 'Pikachu', genderRate: 4,
+      baseStageSlug: 'pichu', firstBreedableStageSlug: 'pikachu',
+    });
+    const donorMoveSol: RankedBreedingPlanSolution = {
+      kind: 'breeding_plan',
+      subKind: 'egg_move',
+      dedupKey: 'pichu',
+      target: raichu,
+      breedableTarget: pikachu,
+      move: { slug: 'dragon-dance', name: 'Dragon Dance' },
+      donor: pikachu,
+      donorLearnMethod: 'level-up',
+      donorLearnLevel: 20,
+      donorSpecialItem: null,
+      bridges: [],
+      sharedEggGroups: [],
+      hopCount: 0,
+      requiredEvolutions: [],
+      usesDitto: true,
+      hatchSteps: 2560,
+      hatchStepsBoosted: 1280,
+      sortKey: [0, 0, 0, 0, 0, 0, 20, 25, 'pikachu'],
+      notes: [],
+    };
+    const payload2 = buildBrainTop1Payload(
+      { intent: 'breeding_plan', status: 'ok', total_solutions: 1, solutions: [donorMoveSol] },
+      ir
+    );
+    const xml2 = serializeBrainPayload(payload2, 'egg002');
+    expect(xml2).toContain('-> Egg: Pichu (Dragon Dance)');
+    expect(xml2).not.toContain('-> Egg: Raichu');
+  });
+
+  it('M11 · final-breed step for a 1-hop chain prints the egg species (base stage)', () => {
+    const raichu = makeMon({
+      slug: 'raichu', speciesId: 26, name: 'Raichu', genderRate: 4,
+      baseStageSlug: 'pichu', firstBreedableStageSlug: 'raichu',
+    });
+    const donor = makeMon({ slug: 'horsea', speciesId: 116, name: 'Horsea' });
+    const sol: RankedBreedingPlanSolution = {
+      kind: 'breeding_plan',
+      subKind: 'egg_move',
+      dedupKey: 'horsea',
+      target: raichu,
+      breedableTarget: raichu,
+      move: { slug: 'dragon-dance', name: 'Dragon Dance' },
+      donor,
+      donorLearnMethod: 'level-up',
+      donorLearnLevel: 30,
+      donorSpecialItem: null,
+      bridges: [],
+      sharedEggGroups: [{ slug: 'water1', name: 'Water 1' }],
+      hopCount: 1,
+      requiredEvolutions: [],
+      usesDitto: false,
+      hatchSteps: 2560,
+      hatchStepsBoosted: 1280,
+      sortKey: [1, 0, 0, 0, 0, 0, 30, 116, 'horsea'],
+      notes: [],
+    };
+    const ir: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: { targetPokemon: 'raichu', move: 'dragon-dance' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+    const payload = buildBrainTop1Payload(
+      { intent: 'breeding_plan', status: 'ok', total_solutions: 1, solutions: [sol] },
+      ir
+    );
+    const xml = serializeBrainPayload(payload, 'egg003');
+    expect(xml).toContain('-> Egg: Pichu (Dragon Dance)');
+    expect(xml).not.toContain('-> Egg: Raichu');
+  });
+
+  it('L04 · shown is 1 only with a non-null top_solution (ok-but-empty input)', () => {
+    const ir: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: { targetPokemon: 'squirtle' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+    const payload = buildBrainTop1Payload(
+      { intent: 'breeding_plan', status: 'ok', total_solutions: 0, solutions: [] },
+      ir
+    );
+    expect(payload.shown).toBe(0);
+    expect(payload.top_solution).toBeNull();
+  });
+
+  it('L06 · Light Ball route reports actual breed-target Ditto need, not allowDitto', async () => {
+    const pichu = makeMon({
+      slug: 'pichu', speciesId: 172, name: 'Pichu', genderRate: 4,
+      isBaby: true, canBreed: false, baseStageSlug: 'pichu', firstBreedableStageSlug: 'pikachu',
+    });
+    const pikachu = makeMon({
+      slug: 'pikachu', speciesId: 25, name: 'Pikachu', genderRate: 4,
+      baseStageSlug: 'pichu', firstBreedableStageSlug: 'pikachu',
+    });
+    const pichuPikachuEdge = makeEvoEdge('pichu', 'pikachu');
+
+    const runner: GraphRunner = {
+      async query<T>(cypher: string): Promise<T[]> {
+        if (cypher.includes('AS eggGroupSlug')) {
+          return [{ target: pichu, basePokemon: pichu, breedablePokemon: pikachu, eggGroupSlug: 'field', eggGroupName: 'Field' }] as T[];
+        }
+        if (cypher.includes('AS baseIsEggMove')) {
+          return [{ moveSlug: 'volt-tackle', moveName: 'Volt Tackle', baseIsEggMove: false, baseCanBeDirectDonor: false, baseBestDirectMethod: null, baseLearnLevel: null, baseMirrorHerbTransferable: false, baseSpecialItem: 'light-ball' }] as T[];
+        }
+        if (cypher.includes('RETURN {') && cypher.includes('AS edge')) {
+          return [{ edge: pichuPikachuEdge }] as T[];
+        }
+        return [];
+      },
+    };
+
+    // 50/50 Pikachu line needs no Ditto even when Ditto is allowed.
+    const allowRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'pichu', move: 'volt-tackle' },
+        constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+        overrides: {},
+      },
+      runner
+    );
+    expect(allowRes.status).toBe('ok');
+    const top = allowRes.solutions[0];
+    expect(top).toBeDefined();
+    if (top?.kind === 'breeding_plan') {
+      expect(top.donorSpecialItem).toBe('light-ball');
+      expect(top.usesDitto).toBe(false);
+    }
+    expect(allowRes.brainPayload.notes.some((n) => n.includes('Ditto pairing'))).toBe(false);
+
+    // Forbidden Ditto on a 50/50 line: the Light Ball route stays available.
+    const forbidRes = await solveBreederQuery(
+      {
+        schemaVersion: 'ir-v1',
+        intent: 'breeding_plan',
+        entities: { targetPokemon: 'pichu', move: 'volt-tackle' },
+        constraints: { ...DEFAULT_SETTINGS, allowDitto: false, excludedFamilies: [] },
+        overrides: { allowDitto: false },
+      },
+      runner
+    );
+    expect(forbidRes.status).toBe('ok');
+  });
+
+  it('Nature lookup ranking is deterministic under shuffled row order (B02 P2)', async () => {
+    const natures = [
+      { slug: 'hasty', name: 'Hasty', increasedStat: 'speed', decreasedStat: 'defense', isNeutral: false },
+      { slug: 'jolly', name: 'Jolly', increasedStat: 'speed', decreasedStat: 'sp_atk', isNeutral: false },
+      { slug: 'naive', name: 'Naive', increasedStat: 'speed', decreasedStat: 'sp_def', isNeutral: false },
+      { slug: 'serious', name: 'Serious', increasedStat: 'speed', decreasedStat: 'speed', isNeutral: true },
+    ];
+
+    let flip = false;
+    const runner: GraphRunner = {
+      async query<T>(): Promise<T[]> {
+        flip = !flip;
+        return (flip ? [...natures].reverse() : natures) as unknown as T[];
+      },
+    };
+
+    const ir: BreederQueryIR = {
+      schemaVersion: 'ir-v1',
+      intent: 'breeding_plan',
+      entities: { natureUp: 'speed' },
+      constraints: { ...DEFAULT_SETTINGS, excludedFamilies: [] },
+      overrides: {},
+    };
+
+    const res1 = await solveBreederQuery(ir, runner);
+    const res2 = await solveBreederQuery(ir, runner);
+    expect(res1.status).toBe('ok');
+    expect(res1.solutions).toEqual(res2.solutions);
+    expect(res1.solutions.map((s) => (s as RankedBreedingPlanSolution).natureResult?.slug)).toEqual([
+      'hasty',
+      'jolly',
+      'naive',
+      'serious',
+    ]);
   });
 });

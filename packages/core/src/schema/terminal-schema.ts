@@ -28,7 +28,23 @@ function hasNonPartnerRequirements(draft: ActiveQueryDraft): boolean {
   );
 }
 
-export const TERMINAL_FIELDS: TerminalFieldDescriptor[] = [
+/**
+ * B02-L09: deep-freezes shared exported collections so no consumer can mutate
+ * the terminal schema shared across engines/sessions.
+ */
+function deepFreeze<T>(value: T): T {
+  if ((typeof value === 'object' || typeof value === 'function') && value !== null) {
+    if (!Object.isFrozen(value)) {
+      Object.freeze(value);
+      for (const key of Object.getOwnPropertyNames(value as object)) {
+        deepFreeze((value as Record<string, unknown>)[key]);
+      }
+    }
+  }
+  return value;
+}
+
+const TERMINAL_FIELD_LIST: TerminalFieldDescriptor[] = [
   {
     id: 'intent',
     section: 'target',
@@ -241,7 +257,9 @@ export const TERMINAL_FIELDS: TerminalFieldDescriptor[] = [
   },
 ];
 
-export const TERMINAL_PRESETS: TerminalPreset[] = [
+export const TERMINAL_FIELDS: TerminalFieldDescriptor[] = deepFreeze(TERMINAL_FIELD_LIST);
+
+const TERMINAL_PRESET_LIST: TerminalPreset[] = [
   {
     id: 'squirtle-aqua-jet',
     label: 'Squirtle · Aqua Jet',
@@ -332,3 +350,5 @@ export const TERMINAL_PRESETS: TerminalPreset[] = [
     },
   },
 ];
+
+export const TERMINAL_PRESETS: TerminalPreset[] = deepFreeze(TERMINAL_PRESET_LIST);

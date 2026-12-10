@@ -302,55 +302,60 @@ export function validateDatasetSplits(
   }
 
   let goldenPairHoldoutRatio: number | null = null;
-  if (options.requireGoldenEval && (!contracts.goldenEval || contracts.goldenEval.length === 0)) {
-    errors.push('Missing contracts/golden-eval.jsonl required for QG3 full dataset disjointness gate.');
-  } else if (contracts.goldenEval && contracts.goldenEval.length > 0) {
-    const trainQueries = new Set(
-      allRows
+  if (options.requireGoldenEval) {
+    // Golden Eval disjointness is a full-run (QG3) gate only: pilot `--verify-only`
+    // validates the requirements its own mode declared (B03-M2 scoping, not a
+    // relaxation — full runs still fail on any overlap or holdout shortfall).
+    if (!contracts.goldenEval || contracts.goldenEval.length === 0) {
+      errors.push('Missing contracts/golden-eval.jsonl required for QG3 full dataset disjointness gate.');
+    } else {
+      const trainQueries = new Set(
+        allRows
+          .filter((r) => r.task === 'dsl')
+          .map((r) => normalizeQueryKey(r.messages[1].content))
+      );
+      const trainGrams = allRows
         .filter((r) => r.task === 'dsl')
-        .map((r) => normalizeQueryKey(r.messages[1].content))
-    );
-    const trainGrams = allRows
-      .filter((r) => r.task === 'dsl')
-      .map((r) => buildNgrams(r.messages[1].content));
+        .map((r) => buildNgrams(r.messages[1].content));
 
-    const trainPairs = new Set<string>();
-    for (const r of train) {
-      if (r.task !== 'dsl') continue;
-      try {
-        const pair = extractEntityPairKey(parseDsl(r.messages[2].content));
-        if (pair) trainPairs.add(pair);
-      } catch {
-        // ignore
-      }
-    }
-
-    const goldenPairs = extractGoldenPairKeys(contracts.goldenEval, { excludeIconic: true });
-    for (const g of contracts.goldenEval) {
-      const gNorm = normalizeQueryKey(g.user_query);
-      if (trainQueries.has(gNorm)) {
-        errors.push(`Golden eval exact user_query overlap on "${g.id}".`);
-        break;
-      }
-      const gGram = buildNgrams(gNorm);
-      for (const tg of trainGrams) {
-        if (jaccardSimilarity(gGram, tg) >= GOLDEN_NEAR_DUP_THRESHOLD) {
-          errors.push(`Golden eval near-duplicate overlap on "${g.id}".`);
-          break;
+      const trainPairs = new Set<string>();
+      for (const r of train) {
+        if (r.task !== 'dsl') continue;
+        try {
+          const pair = extractEntityPairKey(parseDsl(r.messages[2].content));
+          if (pair) trainPairs.add(pair);
+        } catch {
+          // ignore
         }
       }
-    }
 
-    if (goldenPairs.size > 0) {
-      let unseen = 0;
-      for (const gp of goldenPairs) {
-        if (!trainPairs.has(gp)) unseen++;
+      const goldenPairs = extractGoldenPairKeys(contracts.goldenEval, { excludeIconic: true });
+      for (const g of contracts.goldenEval) {
+        const gNorm = normalizeQueryKey(g.user_query);
+        if (trainQueries.has(gNorm)) {
+          errors.push(`Golden eval exact user_query overlap on "${g.id}".`);
+          break;
+        }
+        const gGram = buildNgrams(gNorm);
+        for (const tg of trainGrams) {
+          if (jaccardSimilarity(gGram, tg) >= GOLDEN_NEAR_DUP_THRESHOLD) {
+            errors.push(`Golden eval near-duplicate overlap on "${g.id}".`);
+            break;
+          }
+        }
       }
-      goldenPairHoldoutRatio = Number((unseen / goldenPairs.size).toFixed(4));
-      if (options.requireGoldenEval && goldenPairHoldoutRatio < 0.35) {
-        errors.push(
-          `Golden eval unseen entity-pair holdout ratio (${(goldenPairHoldoutRatio * 100).toFixed(1)}%) is below ~35% target.`
-        );
+
+      if (goldenPairs.size > 0) {
+        let unseen = 0;
+        for (const gp of goldenPairs) {
+          if (!trainPairs.has(gp)) unseen++;
+        }
+        goldenPairHoldoutRatio = Number((unseen / goldenPairs.size).toFixed(4));
+        if (goldenPairHoldoutRatio < 0.35) {
+          errors.push(
+            `Golden eval unseen entity-pair holdout ratio (${(goldenPairHoldoutRatio * 100).toFixed(1)}%) is below ~35% target.`
+          );
+        }
       }
     }
   }

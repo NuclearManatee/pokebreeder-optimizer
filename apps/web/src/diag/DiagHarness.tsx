@@ -3,11 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProgressEvent } from '@pokebreeder/core';
 
 import { MobileGuard } from '../components/guards/MobileGuard';
+import { markCrashed, markLoading, markReady, resolveCrashSentinel } from '../infra/crashSentinel';
 import { InfraError } from '../infra/errors';
 import { loadManifest, type Manifest } from '../infra/manifest';
 import { readSeedCacheState } from '../infra/opfsStreamer';
 import { preflightBrain, preflightEyes, probeBootCapabilities } from '../infra/preflight';
-import { probeWebGpu } from '../infra/webgpuGuard';
+import { blacklistGpu, probeWebGpu, WEBGPU_WATCHDOG_MS } from '../infra/webgpuGuard';
 import { headAsset } from '../infra/r2Client';
 import { releaseStorageLock } from '../infra/storageGuard';
 import { resolveDeviceTier, resolveThreadCount } from '../infra/tiering';
@@ -20,6 +21,10 @@ import type { BrainWorkerToMain, MainToBrainWorker } from '../infra/workers/wlla
  * consumed by the LOCAL-TEST-LAB Playwright chaos suite. Brain controls are
  * added by B07a2.
  */
+
+/** Bounded fallback before `terminate()` when the worker never acknowledges abort/close. */
+export const UNMOUNT_ACK_TIMEOUT_MS = 5_000;
+
 export function DiagHarness() {
   const params = new URLSearchParams(window.location.search);
   const r2BaseUrl = import.meta.env.VITE_R2_PUBLIC_URL ?? '';
@@ -30,6 +35,8 @@ export function DiagHarness() {
   const [caps, setCaps] = useState<BootCapabilities | null>(null);
   const [eyes, setEyes] = useState<EyesPreflightResult | null>(null);
   const [storageMode, setStorageMode] = useState<'opfs' | 'in-memory'>('in-memory');
+  /** Ref mirror of `storageMode` so message handlers never go stale. */
+  const storageModeRef = useRef<'opfs' | 'in-memory'>('in-memory');
   const [r2Status, setR2Status] = useState('probing');
   const [eyesStatus, setEyesStatus] = useState('booting');
   const [hydrated, setHydrated] = useState<boolean | null>(null);
@@ -38,7 +45,7 @@ export function DiagHarness() {
   const [seedHash, setSeedHash] = useState<string | null>(null);
   const [resumedFrom, setResumedFrom] = useState<number | null>(null);
   const [heartbeatMs, setHeartbeatMs] = useState<string>('…');
-  const [orphans, setOrphans] = useState<number | null>(null);
+  const [orphans, setOrphans] = useState<number | 'unknown' | null>(null);
   const [rows, setRows] = useState<unknown[] | null>(null);
   const [pokemonCount, setPokemonCount] = useState<string>('…');
   const [log, setLog] = useState<string[]>([]);
@@ -52,6 +59,8 @@ export function DiagHarness() {
   const brainWorkerRef = useRef<Worker | null>(null);
   const brainAbortedRef = useRef(false);
   const brainModeRef = useRef<'load' | 'download' | null>(null);
+  /** R2-B07a2-4: one automatic CPU-WASM recovery after a WebGPU watchdog abort. */
+  const watchdogRecoveredRef = useRef(false);
   const lastBrainDownloadRef = useRef<{
     modelUrl: string;
     filename: string;
@@ -63,11 +72,36 @@ export function DiagHarness() {
   const append = useCallback((line: string) => setLog((prev) => [...prev.slice(-29), line]), []);
   const workerRef = useRef<Worker | null>(null);
   const manifestRef = useRef<Manifest | null>(null);
-  const bootedRef = useRef(false);
-  const cancelledRef = useRef(false);
+  /** Per-boot cancellation token (R2-B07a1-5): StrictMode runs setup → cleanup → setup on the same instance, so a shared boolean cannot tell two runs apart. */
+  const bootRunRef = useRef<{ cancelled: boolean } | null>(null);
   const abortedRef = useRef(false);
   const queryIdRef = useRef(0);
   const lastProgressRef = useRef(0);
+
+  const updateStorageMode = useCallback((mode: 'opfs' | 'in-memory') => {
+    storageModeRef.current = mode;
+    setStorageMode(mode);
+  }, []);
+
+  /**
+   * R2-B07a1-4: one post-acknowledgement read replaces the old 10 s blind
+   * poll. `.part` is counted by existence, even at zero bytes, and any OPFS
+   * read error surfaces as `unknown` instead of a false-pass `0`.
+   */
+  const reconcileOrphansAfterAbort = useCallback(async (): Promise<void> => {
+    const filename = manifestRef.current?.database.seed.filename;
+    if (!filename) {
+      setOrphans(0);
+      return;
+    }
+    try {
+      const root = await navigator.storage.getDirectory();
+      const state = await readSeedCacheState(root, filename);
+      setOrphans(state.orphans + (state.partExists ? 1 : 0));
+    } catch {
+      setOrphans('unknown');
+    }
+  }, []);
 
   const onWorkerMessage = useCallback(
     (message: WorkerToMain) => {
@@ -84,14 +118,16 @@ export function DiagHarness() {
             setSeedStatus(`${label} ${event.bytesLoaded ?? 0}/${event.bytesTotal}`);
           }
         } else if (event.stage === 'warming_up') {
-          setSeedStatus('hydrating');
+          // R2-B07a1-6: long boot phases emit phase-labelled warming_up events
+          // (wasm init, opfs open, verify, gunzip, hydrating…).
+          setSeedStatus(event.message ?? 'hydrating');
         } else if (event.stage === 'error') {
           setSeedStatus(`error: ${event.message ?? 'unknown'}`);
         }
         return;
       }
       if (message.type === 'ready') {
-        setStorageMode(message.storageMode);
+        updateStorageMode(message.storageMode);
         setSeedHash(message.seedHash12);
         setHydrated(message.hydrated);
         setCacheHit(message.cacheHit);
@@ -127,9 +163,17 @@ export function DiagHarness() {
         setSeedStatus('cleared');
         setOrphans(0);
         setRows(null);
+        return;
+      }
+      if (message.type === 'aborted') {
+        // R2-B07a1-4: the abort is acknowledgement-driven — the worker posts
+        // `aborted` after the in-flight boot unwound and removed the `.part`.
+        setSeedStatus('aborted');
+        if (storageModeRef.current === 'opfs') void reconcileOrphansAfterAbort();
+        return;
       }
     },
-    [append],
+    [append, reconcileOrphansAfterAbort],
   );
 
   const startWorker = useCallback(
@@ -159,23 +203,31 @@ export function DiagHarness() {
     [append, forceSeedMismatch, onWorkerMessage, r2BaseUrl],
   );
 
-  const boot = useCallback(async () => {
+  const boot = useCallback(async (run: { cancelled: boolean }) => {
     append(`boot r2=${r2BaseUrl || '(none)'}`);
+    // R2-B07a2-3: resolve the Crash-Sentinel on boot from the window — a prior
+    // 'loading' state is a Jetsam/LMK kill, it transitions to 'crashed' and
+    // blocks auto-load until the user explicitly opts in.
+    const sentinel = resolveCrashSentinel(window.sessionStorage);
+    if (sentinel.previousCrash) {
+      setBrainCrashBlocked(true);
+      append('crash-sentinel: previous load crashed (Jetsam/LMK)');
+    }
     const capabilities = await probeBootCapabilities();
-    if (cancelledRef.current) return;
+    if (run.cancelled) return;
     setCaps(capabilities);
     void probeWebGpu().then((r) => {
-      if (cancelledRef.current) return;
+      if (run.cancelled) return;
       setWebgpuStatus(r.status);
       setBackend(r.status === 'hardware' ? 'webgpu' : capabilities.hasWasmSimd ? 'wasm-simd' : 'wasm-compat');
     });
     const preflight = await preflightEyes(capabilities);
-    if (cancelledRef.current) {
+    if (run.cancelled) {
       releaseStorageLock();
       return;
     }
     setEyes(preflight);
-    setStorageMode(preflight.relateStorageMode);
+    updateStorageMode(preflight.relateStorageMode);
 
     if (!r2BaseUrl) {
       setR2Status('NO_R2_URL');
@@ -185,7 +237,7 @@ export function DiagHarness() {
 
     try {
       const head = await headAsset(`${r2BaseUrl.replace(/\/+$/, '')}/manifest.json`);
-      if (cancelledRef.current) {
+      if (run.cancelled) {
         releaseStorageLock();
         return;
       }
@@ -199,7 +251,7 @@ export function DiagHarness() {
 
     try {
       const manifest = await loadManifest(r2BaseUrl, { stagingManifestUrl });
-      if (cancelledRef.current) {
+      if (run.cancelled) {
         releaseStorageLock();
         return;
       }
@@ -215,13 +267,16 @@ export function DiagHarness() {
   }, [append, r2BaseUrl, stagingManifestUrl, startWorker]);
 
   useEffect(() => {
-    if (!bootedRef.current) {
-      bootedRef.current = true;
-      void boot();
-    }
-    // Always return cleanup: React StrictMode mounts effects twice in dev.
+    // R2-B07a1-5: StrictMode invokes setup → cleanup → setup on the same
+    // instance. Mark any previous run cancelled and boot again with a fresh
+    // per-run token so the second mount actually boots.
+    if (bootRunRef.current) bootRunRef.current.cancelled = true;
+    const run = { cancelled: false };
+    bootRunRef.current = run;
+    void boot(run);
     return () => {
-      cancelledRef.current = true;
+      run.cancelled = true;
+      if (bootRunRef.current === run) bootRunRef.current = null;
       const worker = workerRef.current;
       workerRef.current = null;
       brainWorkerRef.current?.terminate();
@@ -230,8 +285,10 @@ export function DiagHarness() {
         releaseStorageLock();
         return;
       }
-      // Cooperative close barrier: never release the storage lock while the
-      // worker may still hold OPFS sync access handles.
+      // B07a1-M5 / R2-B07a1-9: abort first, then wait for the worker's
+      // `aborted`/`closed` acknowledgement before terminating — terminating
+      // mid-OPFS-write leaves a `.part` behind and tears down sync handles
+      // under the storage lock. The bounded fallback is for a stuck worker.
       let released = false;
       const finish = (): void => {
         if (released) return;
@@ -240,10 +297,14 @@ export function DiagHarness() {
         releaseStorageLock();
       };
       worker.onmessage = (event: MessageEvent<WorkerToMain>) => {
+        if (event.data.type === 'aborted') {
+          worker.postMessage({ type: 'close' } satisfies MainToWorker);
+          return;
+        }
         if (event.data.type === 'closed') finish();
       };
-      worker.postMessage({ type: 'close' } satisfies MainToWorker);
-      setTimeout(finish, 500);
+      worker.postMessage({ type: 'abort' } satisfies MainToWorker);
+      setTimeout(finish, UNMOUNT_ACK_TIMEOUT_MS);
     };
   }, [boot]);
 
@@ -264,31 +325,13 @@ export function DiagHarness() {
     post({ type: 'abort' });
     brainWorkerRef.current?.postMessage({ type: 'abort' } satisfies MainToBrainWorker);
     setSeedStatus('aborted');
-    if (storageMode !== 'opfs') {
+    if (storageModeRef.current !== 'opfs') {
       // A degraded tab must not even read the lock holder's OPFS state.
       setOrphans(0);
       return;
     }
-    void (async () => {
-      const filename = manifestRef.current?.database.seed.filename;
-      if (!filename) {
-        setOrphans(0);
-        return;
-      }
-      for (let attempt = 0; attempt < 20; attempt += 1) {
-        try {
-          const root = await navigator.storage.getDirectory();
-          const state = await readSeedCacheState(root, filename);
-          const count = state.orphans + (state.partBytes > 0 ? 1 : 0);
-          setOrphans(count);
-          if (count === 0) return;
-        } catch {
-          setOrphans(0);
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    })();
+    // R2-B07a1-4: the orphan check runs on the worker's `aborted`
+    // acknowledgement (see onWorkerMessage), not on blind OPFS polling.
   };
 
   const resume = (): void => {
@@ -322,6 +365,15 @@ export function DiagHarness() {
         return;
       }
       if (m.type === 'loaded') {
+        // R2-B07a2-3: the main thread owns the sentinel persistence around the
+        // real load; the worker scope has no sessionStorage.
+        if (m.ok) {
+          markReady(window.sessionStorage);
+          setBrainCrashBlocked(false);
+        } else {
+          markCrashed(window.sessionStorage);
+          setBrainCrashBlocked(true);
+        }
         setBrainStatus(
           m.ok
             ? brainModeRef.current === 'download'
@@ -341,6 +393,26 @@ export function DiagHarness() {
         return;
       }
       if (m.type === 'error') {
+        if (m.code === 'GPU_WATCHDOG') {
+          // R2-B07a2-4 / R2-DELTA-3: the worker aborted the stalled load;
+          // blacklist the GPU and recover automatically on CPU WASM once.
+          blacklistGpu(window.localStorage);
+          setWebgpuStatus('blacklisted');
+          setBackend('wasm-simd');
+          if (!watchdogRecoveredRef.current && brainModeRef.current && lastBrainDownloadRef.current && brainWorkerRef.current) {
+            watchdogRecoveredRef.current = true;
+            markLoading(window.sessionStorage);
+            setBrainStatus('recovering on cpu wasm');
+            append('brain:gpu-watchdog → cpu wasm recovery');
+            brainWorkerRef.current.postMessage({
+              type: 'load',
+              params: { ...lastBrainDownloadRef.current, watchdogMs: 0 },
+            } satisfies MainToBrainWorker);
+            return;
+          }
+          setBrainStatus('gpu-watchdog · cpu recovery unavailable');
+          return;
+        }
         if (m.code === 'PAUSED') setBrainStatus('paused · partial kept');
         else if (m.code === 'ABORTED') setBrainStatus('aborted');
         else if (brainModeRef.current === 'download') setBrainStatus(`interrupted · partial kept (${m.code})`);
@@ -352,7 +424,14 @@ export function DiagHarness() {
         return;
       }
       if (m.type === 'sentinel') {
-        if (m.state === 'crashed') setBrainCrashBlocked(true);
+        // The worker mirrors its load lifecycle; storage writes stay here.
+        if (m.state === 'ready') {
+          markReady(window.sessionStorage);
+          setBrainCrashBlocked(false);
+        } else if (m.state === 'crashed') {
+          markCrashed(window.sessionStorage);
+          setBrainCrashBlocked(true);
+        }
         return;
       }
     };
@@ -364,9 +443,10 @@ export function DiagHarness() {
     append('brain:worker:created');
   }, [append]);
 
-  const testBrain = useCallback(async (mode: 'load' | 'download' = 'load') => {
+  const testBrain = useCallback(async (mode: 'load' | 'download' = 'load', options?: { confirmedOptIn?: boolean }) => {
     brainAbortedRef.current = false;
     brainModeRef.current = mode;
+    watchdogRecoveredRef.current = false;
     let manifest = manifestRef.current;
     if (!manifest) {
       // Wait briefly for the manifest to finish loading (lazy boot race).
@@ -381,29 +461,64 @@ export function DiagHarness() {
       return;
     }
     const capsNow = caps ?? (await probeBootCapabilities());
-    if (capsNow.previousBrainCrash) {
+    if (capsNow.previousBrainCrash && !options?.confirmedOptIn) {
       setBrainCrashBlocked(true);
       setBrainStatus('crash-blocked');
       return;
     }
     const tier = resolveDeviceTier(capsNow);
+    // domain-infra-wasm-r2 §3.1: Q3_K_M is an explicit experimental opt-in —
+    // never the default SAFE_GUARD variant (TECH-LEAD #16).
     const variant =
-      tier === 'SAFE_GUARD'
+      options?.confirmedOptIn && tier === 'SAFE_GUARD'
         ? (manifest.models.brain_plus.variants.q3_k_m ?? manifest.models.brain_plus.variants.q4_k_m)
         : manifest.models.brain_plus.variants.q4_k_m;
-    const profile = await preflightBrain(capsNow, {
-      url: variant.url,
-      filename: variant.filename,
-      sizeBytes: variant.sizeBytes,
-      sha256: variant.sha256,
-      quant: variant.quant,
+    // R2-B07a2-11: wire the real OPFS cache/resume state into the profile so
+    // the telemetry (cacheState/resumeOffsetBytes) is live, not dead fields.
+    let opfsRoot: FileSystemDirectoryHandle | null = null;
+    try {
+      opfsRoot = await navigator.storage.getDirectory();
+    } catch {
+      opfsRoot = null;
+    }
+    const profile = await preflightBrain({
+      caps: capsNow,
+      modelMeta: {
+        url: variant.url,
+        filename: variant.filename,
+        sizeBytes: variant.sizeBytes,
+        sha256: variant.sha256,
+        quant: variant.quant,
+      },
+      ...(opfsRoot
+        ? {
+            readCacheState: async (_root: unknown, filename: string) => {
+              const state = await readSeedCacheState(opfsRoot, filename);
+              return { ready: state.ready, partBytes: state.partBytes };
+            },
+            root: opfsRoot,
+          }
+        : {}),
     });
     setBrainProfile(profile);
-    if (tier === 'SAFE_GUARD') {
+    if (tier === 'SAFE_GUARD' && !options?.confirmedOptIn) {
       setBrainCrashBlocked(false);
       setBrainStatus('mobile-guard');
       return;
     }
+    // R2-B07a2-5 / TECH-LEAD #15: the confirmed opt-in bypasses the SAFE_GUARD
+    // prompt and the crash re-block, but NEVER the quota / canRunLocally gates.
+    if (!profile.hasEnoughQuota || !profile.canRunLocally) {
+      setBrainStatus(
+        !profile.hasEnoughQuota
+          ? 'quota-blocked · clear OPFS cache or use Eyes'
+          : 'unavailable · R2 unreachable and nothing cached',
+      );
+      return;
+    }
+    // R2-B07a2-3: write 'loading' from the window around the real load; the
+    // worker's ready/crashed messages transition it.
+    markLoading(window.sessionStorage);
     startBrainWorker();
     const worker = brainWorkerRef.current;
     if (!worker) return;
@@ -420,8 +535,13 @@ export function DiagHarness() {
       sha256: variant.sha256,
       config,
     };
+    // R2-B07a2-4: the 12–15 s WebGPU watchdog is armed only on the GPU path.
+    const watchdogMs = profile.backend === 'webgpu' ? WEBGPU_WATCHDOG_MS : 0;
     if (mode === 'download') {
-      worker.postMessage({ type: 'download', params: lastBrainDownloadRef.current } satisfies MainToBrainWorker);
+      worker.postMessage({
+        type: 'download',
+        params: { ...lastBrainDownloadRef.current, ...(watchdogMs ? { watchdogMs } : {}) },
+      } satisfies MainToBrainWorker);
       setBrainStatus('streaming');
       return;
     }
@@ -429,7 +549,7 @@ export function DiagHarness() {
       type: 'load',
       params: {
         ...lastBrainDownloadRef.current,
-        parallelDownloads: tier === 'FULL' ? 3 : 1,
+        ...(watchdogMs ? { watchdogMs } : {}),
         grammar: undefined,
       },
     } satisfies MainToBrainWorker);
@@ -448,9 +568,12 @@ export function DiagHarness() {
     worker?.postMessage({ type: 'clearCache' } satisfies MainToBrainWorker);
   }, []);
 
+  // R2-B07a2-5: the Mobile Guard's explicit, user-confirmed opt-in actually
+  // starts the documented Q3 profile (Q3_K_M / q8_0 / n_ctx 768 / n_threads 2)
+  // instead of re-entering the same guard. Quota/canRunLocally stay enforced.
   const bootAnyway = useCallback(() => {
     setBrainCrashBlocked(false);
-    void testBrain();
+    void testBrain('load', { confirmedOptIn: true });
   }, [testBrain]);
 
   return (
@@ -479,6 +602,14 @@ export function DiagHarness() {
         <dd data-testid="diag-eyes-storage">{storageMode}</dd>
         <dt>eyes status</dt>
         <dd data-testid="diag-eyes-status">{eyesStatus}</dd>
+        <dt>opfs available</dt>
+        <dd data-testid="diag-opfs-available">{eyes ? String(eyes.opfsAvailable) : '…'}</dd>
+        <dt>storage lock</dt>
+        <dd data-testid="diag-lock-acquired">{eyes ? String(eyes.tabLockAcquired) : '…'}</dd>
+        <dt>opfs quota</dt>
+        <dd data-testid="diag-opfs-quota">{eyes?.quotaBytes != null ? String(eyes.quotaBytes) : '…'}</dd>
+        <dt>opfs usage</dt>
+        <dd data-testid="diag-opfs-usage">{eyes?.usageBytes != null ? String(eyes.usageBytes) : '…'}</dd>
         <dt>hydrated</dt>
         <dd data-testid="diag-hydrated">{hydrated === null ? '…' : String(hydrated)}</dd>
         <dt>cache hit</dt>
@@ -510,7 +641,7 @@ export function DiagHarness() {
         <dt>backend</dt>
         <dd data-testid="diag-backend">{backend}</dd>
         <dt>crash sentinel</dt>
-        <dd data-testid="diag-crash-sentinel">{caps?.previousBrainCrash ? 'crashed / blocked' : 'ok'}</dd>
+        <dd data-testid="diag-crash-sentinel">{brainCrashBlocked ? 'crashed / blocked' : 'ok'}</dd>
         <dt>download status</dt>
         <dd data-testid="diag-download-status">{brainStatus}</dd>
       </dl>

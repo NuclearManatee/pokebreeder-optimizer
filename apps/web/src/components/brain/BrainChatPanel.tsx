@@ -20,17 +20,19 @@ export function BrainChatPanel({ store = brainStore }: BrainChatPanelProps): Rea
   const brainTurn = turn && turn.trace?.origin === 'brain' ? turn : null;
   const abstain = brainTurn?.kind === 'abstained' ? brainTurn : null;
   const streaming = brain.inferring;
+  // The final prose is rendered by SingleShotTerminal's TurnOutput; the stream
+  // buffer persists until the next inference, so it must never repaint then.
+  const proseOnTurn = brainTurn?.kind === 'solved' && Boolean(brainTurn.prose);
+  const showStream = streaming && !abstain && !proseOnTurn;
 
   return (
     <section data-testid="brain-chat" aria-label="Brain chat" className="mt-2 space-y-2">
       <p className="font-mono text-[10px] tracking-[0.08em] text-crt-muted uppercase">
-        CPU-B {brain.status} · {brain.tier === 'silly' ? 'SILLY BRAIN' : 'BRAIN PLUS'}
+        BRAIN {brain.status} · {brain.tier === 'silly' ? 'SILLY BRAIN' : 'SMART BRAIN'}
         {streaming ? ' · STREAMING' : ''}
       </p>
 
-      {streaming || brain.streamingText.length > 0 ? (
-        <StreamingMessage text={brain.streamingText} streaming={streaming} />
-      ) : null}
+      {showStream ? <StreamingMessage text={brain.streamingText} streaming={streaming} /> : null}
 
       {abstain ? (
         <div

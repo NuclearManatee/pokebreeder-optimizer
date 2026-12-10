@@ -159,17 +159,7 @@ function tripartiteLayout(scene: GraphScene, reference?: Map<string, Point>): Ma
  * Pure, side-effect-free layout of a semantic `GraphScene`. The scene itself is
  * never mutated; coordinates are top-left values ready for React Flow.
  */
-export function layoutGraph(
-  scene: GraphScene,
-  intent: QueryIntent,
-  options: LayoutOptions = {}
-): GraphLayout {
-  const mobile = options.mobile === true;
-  // Every intent gets a deterministic dagre pass with the contract's rankdir.
-  // egg_bridge then snaps that result into fixed A -> bridge -> B columns.
-  const layered = layeredLayout(scene, directionFor(intent, mobile));
-  const positions = intent === 'egg_bridge' ? tripartiteLayout(scene, layered) : layered;
-
+function toLayout(scene: GraphScene, positions: Map<string, Point>): GraphLayout {
   const nodes: LayoutNode[] = scene.nodes.map((vm) => {
     const point = positions.get(vm.id) ?? { x: 0, y: 0 };
     return {
@@ -183,4 +173,26 @@ export function layoutGraph(
   });
 
   return { nodes, edges: mapEdges(scene) };
+}
+
+export function layoutGraph(
+  scene: GraphScene,
+  intent: QueryIntent,
+  options: LayoutOptions = {}
+): GraphLayout {
+  const mobile = options.mobile === true;
+  // Every intent gets a deterministic dagre pass with the contract's rankdir.
+  // egg_bridge then snaps that result into fixed A -> bridge -> B columns.
+  const layered = layeredLayout(scene, directionFor(intent, mobile));
+  const positions = intent === 'egg_bridge' ? tripartiteLayout(scene, layered) : layered;
+  return toLayout(scene, positions);
+}
+
+/**
+ * Layered layout for the merged MEMORY + route drill-down scene. Unlike
+ * `layoutGraph`, it never snaps egg_bridge into fixed columns (the overview
+ * context would be scrambled); the mobile variant is vertical (top-to-bottom).
+ */
+export function layoutFocusedGraph(scene: GraphScene, options: LayoutOptions = {}): GraphLayout {
+  return toLayout(scene, layeredLayout(scene, options.mobile === true ? 'TB' : 'LR'));
 }

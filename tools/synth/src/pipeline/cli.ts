@@ -29,6 +29,7 @@ import {
 import { extractGoldenPairKeys, QueryDeduplicator } from '../sampler/dedup.ts';
 import { getQuotaTarget, sampleScenarioSeeds } from '../sampler/program-first.ts';
 import type { DatasetRow, QuotaTarget, ScenarioSeed, SynthCategory, SynthMode } from '../types.ts';
+import { compareCodeUnit } from '../code-unit-compare.ts';
 import { exportDatasetArtifacts, verifyExistingDatasetDir } from './exporter.ts';
 
 export interface AuditSampleEntry {
@@ -91,6 +92,78 @@ export class AdmissionQueue {
       },
     };
   }
+}
+
+/**
+ * Pure Task B inclusion decision shared by the run loop and its tests (B03-M1).
+ * A seed mints a Task B row only when the sampler stratified it for Task B
+ * (`seed.includeTaskB`), the intent/payload rules hold, and the category still
+ * has Task B quota capacity. Normal runs additionally require Task A demand;
+ * export-only/resume replays are independent of Task A quota.
+ */
+export function deriveNeedB(
+  input: {
+    seed: Pick<ScenarioSeed, 'includeTaskB' | 'intent' | 'solveResponse'>;
+    needA: boolean;
+    taskBCapacity: boolean;
+    exportOnly: boolean;
+  }
+): boolean {
+  const { seed, needA, taskBCapacity, exportOnly } = input;
+  return (
+    (exportOnly || needA) &&
+    seed.includeTaskB &&
+    seed.intent !== 'abstain' &&
+    seed.solveResponse !== null &&
+    taskBCapacity
+  );
+}
+
+export interface ResumeDedupRebuildResult {
+  /** Checkpoint rows re-admitted into the dedup state (full rejection rules applied). */
+  rebuilt: number;
+  /** Fully-passed checkpoint rows that no longer pass dedup admission (regenerate/drop). */
+  rejectedPriorIds: string[];
+}
+
+/**
+ * R2-DELTA-4 · Rebuilds the resumed dedup state deterministically from the
+ * checkpoint rows that would actually be admitted (current contract +
+ * fingerprint, all APIGen stages passed), re-applying the FULL rejection rules
+ * via `checkAndAdd` instead of the rejection-bypassing `seed()`:
+ * exact duplicates, near-duplicates, golden-eval overlap, and the min-length
+ * rule all stay enforced on resume, in deterministic sampled-seed order —
+ * matching the `AdmissionQueue`'s deterministic admission semantics.
+ *
+ * Rows whose Task A passed but that lost the later quota race are still
+ * re-seeded (their admission cannot be inferred from the checkpoint alone);
+ * this keeps over-rejection bounded and documented rather than silently
+ * diverging from the exported set.
+ */
+export function rebuildResumeDedupState(
+  deduplicator: QueryDeduplicator,
+  priorMap: ReadonlyMap<string, CheckpointEntry>,
+  seeds: readonly ScenarioSeed[],
+  contractVersion: string
+): ResumeDedupRebuildResult {
+  const rejectedPriorIds: string[] = [];
+  let rebuilt = 0;
+  for (const seed of seeds) {
+    const prior = priorMap.get(seed.scenarioId);
+    if (!prior) continue;
+    const priorIsCurrent =
+      prior.contractVersion === contractVersion &&
+      prior.goldDslHash === computeSeedFingerprint(seed.goldDsl);
+    if (!priorIsCurrent) continue;
+    if (isRetryableCheckpointFailure(prior)) continue;
+    const admission = deduplicator.checkAndAdd(seed.category, prior.userQuery);
+    if (!admission.ok) {
+      rejectedPriorIds.push(seed.scenarioId);
+      continue;
+    }
+    rebuilt++;
+  }
+  return { rebuilt, rejectedPriorIds: rejectedPriorIds.sort(compareCodeUnit) };
 }
 
 function isRetryableCheckpointFailure(entry: CheckpointEntry): boolean {
@@ -275,9 +348,13 @@ export function parseCliArgs(argv: string[]): CliArgs {
       if (c === '5') cover = 5;
       else if (c === '100') cover = 100;
       else throw new Error(`Invalid --cover "${c}". Expected 5 (pilot) or 100 (full).`);
-    } else if (arg === '--concurrency' && argv[i + 1]) {
-      const parsed = Number(argv[++i]!);
-      if (!Number.isFinite(parsed) || parsed < 1) {
+    } else if (arg === '--concurrency') {
+      const raw = argv[++i];
+      if (raw === undefined) {
+        throw new Error('--concurrency requires a value (1..3).');
+      }
+      const parsed = Number(raw);
+      if (!Number.isFinite(parsed) || parsed < 1 || !/^\d+$/.test(raw)) {
         throw new Error(`Invalid --concurrency value. Expected positive integer <= ${MAX_OLLAMA_CONCURRENCY}.`);
       }
       concurrency = Math.min(Math.floor(parsed), MAX_OLLAMA_CONCURRENCY);
@@ -297,6 +374,10 @@ export function parseCliArgs(argv: string[]): CliArgs {
       exportOnly = true;
     } else if (arg === '--resume') {
       // CheckpointStore automatically resumes from existing checkpoint.jsonl entries.
+    } else if (arg.startsWith('--')) {
+      throw new Error(`Unknown CLI flag "${arg}". See npm run synth:* usage in docs/steps/step-b03a-synth-pilot.md.`);
+    } else {
+      throw new Error(`Unexpected positional argument "${arg}".`);
     }
   }
 
@@ -419,6 +500,22 @@ export async function runSynthCli(argv: string[]): Promise<number> {
   const deduplicator = new QueryDeduplicator({ goldenEval: contracts.goldenEval });
   const judgeTelemetry = new JudgeTelemetryTracker();
   const admissionQueue = new AdmissionQueue();
+  // R2-DELTA-4: rebuild resumed dedup state deterministically from the
+  // actually-admitted checkpoint rows before any processing (full rejection
+  // rules re-applied in sampled-seed order, mirroring AdmissionQueue ordering).
+  // The former in-run `deduplicator.seed()` bypass is removed.
+  const dedupRebuild = rebuildResumeDedupState(
+    deduplicator,
+    priorMap,
+    seeds,
+    contracts.prompts.contract_version
+  );
+  for (const id of dedupRebuild.rejectedPriorIds) {
+    console.warn(
+      `[synth:${args.mode}] checkpoint row ${id} no longer passes dedup admission on resume; it will be re-synthesized (dropped under --export-only).`
+    );
+  }
+  const unusablePriors = new Set(dedupRebuild.rejectedPriorIds);
   const runStartedAt = Date.now();
   const acceptedPairKeys = new Set<string>();
   const goldenPairKeys = extractGoldenPairKeys(contracts.goldenEval, { excludeIconic: true });
@@ -506,7 +603,9 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       ticket.release();
     };
 
-    const rawPrior = priorMap.get(seed.scenarioId);
+    const rawPrior = unusablePriors.has(seed.scenarioId)
+      ? undefined
+      : priorMap.get(seed.scenarioId);
     const seedFingerprint = computeSeedFingerprint(seed.goldDsl);
     const priorIsCurrent =
       rawPrior !== undefined &&
@@ -658,21 +757,16 @@ export async function runSynthCli(argv: string[]): Promise<number> {
       return;
     }
 
-    if (prior) {
-      // Seed already-validated prior rows instead of re-running rejection, so a
-      // resume is idempotent and cannot silently shrink the accepted set.
-      deduplicator.seed(category, userQuery);
-    }
+    // Prior rows were already re-admitted into dedup state deterministically by
+    // rebuildResumeDedupState; no per-seed bypass happens here (R2-DELTA-4).
 
     const needA = cleanTaskACounts[category] < targetA;
-    const needB = args.exportOnly
-      ? seed.intent !== 'abstain' &&
-        seed.solveResponse !== null &&
-        cleanTaskBCounts[category] < targetB
-      : needA &&
-        seed.intent !== 'abstain' &&
-        seed.solveResponse !== null &&
-        cleanTaskBCounts[category] < targetB;
+    const needB = deriveNeedB({
+      seed,
+      needA,
+      taskBCapacity: cleanTaskBCounts[category] < targetB,
+      exportOnly: args.exportOnly,
+    });
 
     let proseText = prior?.proseText;
     let nonce = prior?.nonce;
@@ -931,9 +1025,11 @@ export async function runSynthCli(argv: string[]): Promise<number> {
   }
 
   // Deterministic ordering across parallel categories/waves before split & export
-  collectedRows.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
-  failedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
-  passedAuditPool.sort((a, b) => a.scenario_id.localeCompare(b.scenario_id) || a.task.localeCompare(b.task));
+  // Deterministic ordering across parallel categories/waves before split & export
+  // (code-unit comparator: host-locale independent, B03-M3)
+  collectedRows.sort((a, b) => compareCodeUnit(a.scenario_id, b.scenario_id) || compareCodeUnit(a.task, b.task));
+  failedAuditPool.sort((a, b) => compareCodeUnit(a.scenario_id, b.scenario_id) || compareCodeUnit(a.task, b.task));
+  passedAuditPool.sort((a, b) => compareCodeUnit(a.scenario_id, b.scenario_id) || compareCodeUnit(a.task, b.task));
 
   // Verify quotas met (or an explicitly accepted cut-line / documented human waiver)
   const totalA = collectedRows.filter((r) => r.task === 'dsl').length;

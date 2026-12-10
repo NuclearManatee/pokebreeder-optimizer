@@ -1,16 +1,29 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { EngineTurnResult } from '@pokebreeder/core';
 
+import { resolveDeviceTier } from '../../infra/tiering';
 import { toPlainText } from '../../lib/sanitize';
 import { useBrainStore } from '../../state/brainStore';
 import { useSession } from '../../state/sessionStore';
 import { BrainChatPanel } from '../brain/BrainChatPanel';
 import { Modal } from './Modal';
 
-/** ASK is enabled only once the local Brain worker is online (B09a). */
-const ASK_DISABLED_REASON = 'Boot CPU-B from the Hardware Bay to enable Brain';
-const ASK_READY_REASON = 'Brain online · Ctrl/Cmd+Enter asks once';
+/** Brain notices are shown as the chat input placeholder, never as terminal output. */
 const HELP_TITLE_ID = 'terminal-help-title';
+
+/** Chat-box notices (UX spec item 4). Only one is ever shown. */
+export const SAFE_GUARD_NOTICE =
+  'SAFE_GUARD is active. Brain chat is unavailable on this device. Use the Guided Breeder, Graph, or Cypher Console.';
+export const LOAD_MEMORY_NOTICE = 'Load MEMORY in MODULES before asking.';
+export const ACTIVATE_BRAIN_NOTICE = 'Activate Brain to chat in MODULES.';
+
+/** Brain-turn phase copy (UX spec item 7); `idle` shows nothing. */
+const PHASE_COPY: Record<string, string | null> = {
+  'task-a': 'Interpreting query…',
+  solving: 'Finding breeding routes…',
+  'task-b': 'Preparing explanation…',
+  idle: null,
+};
 
 function openGuidedTab(): void {
   window.dispatchEvent(new CustomEvent('eyes:open-tab', { detail: 'guided' }));
@@ -44,8 +57,7 @@ function TurnOutput({ turn }: { turn: EngineTurnResult | null }): ReactNode {
   if (!turn) {
     return (
       <p className="text-sm text-crt-muted">
-        SYSTEM STANDBY · Type a question and press Ctrl/Cmd+Enter. Boot CPU-B in Active Modules to
-        enable Brain, or open the Guided Breeder tab to solve now.
+        SYSTEM STANDBY · Type a question and press Ctrl/Cmd+Enter, or open the Guided Breeder tab to solve now.
       </p>
     );
   }
@@ -63,10 +75,12 @@ function TurnOutput({ turn }: { turn: EngineTurnResult | null }): ReactNode {
         </div>
       );
     case 'abstained':
+      // A Brain refusal is rendered once by BrainChatPanel's static refusal card.
+      if (turn.trace?.origin === 'brain') return null;
       return <p className="text-sm whitespace-pre-wrap break-words">{toPlainText(turn.staticMessage)}</p>;
     case 'error':
       return (
-        <div role="alert" aria-live="assertive" className="space-y-2">
+        <div className="space-y-2">
           <p className="font-display text-sm font-bold text-status-error">{turn.errorCode}</p>
           <p className="text-sm whitespace-pre-wrap break-words">{toPlainText(turn.message)}</p>
           <button
@@ -83,20 +97,40 @@ function TurnOutput({ turn }: { turn: EngineTurnResult | null }): ReactNode {
   }
 }
 
+export interface SingleShotTerminalProps {
+  /** Controlled prompt (the CLI owns it so Brain examples can fill it). */
+  prompt?: string;
+  onPromptChange?(value: string): void;
+}
+
 /**
- * Left Deck single-shot terminal. Owns only ephemeral input/help/output-dismiss
- * state; every engine interaction flows through `useSession()`.
+ * Left Deck single-shot terminal. Owns only ephemeral help/output-dismiss state
+ * (and the prompt when uncontrolled); every engine interaction flows through
+ * `useSession()`. The CRT output is the one live region for the chat.
  */
-export function SingleShotTerminal() {
+export function SingleShotTerminal({ prompt: controlledPrompt, onPromptChange }: SingleShotTerminalProps = {}) {
   const session = useSession();
   const brain = useBrainStore();
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
-  const [prompt, setPrompt] = useState('');
+  const [localPrompt, setLocalPrompt] = useState('');
+  const prompt = controlledPrompt ?? localPrompt;
+  const setPrompt = onPromptChange ?? setLocalPrompt;
   const [outputCleared, setOutputCleared] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   const { turn } = session;
-  const canAsk = brain.status === 'online';
+  const memReady = session.memAReady;
+  const safeGuard = brain.status === 'safe-guard' || resolveDeviceTier(session.capabilities) === 'SAFE_GUARD';
+  const canAsk = memReady && brain.status === 'online' && !safeGuard;
+
+  let notice: string | null = null;
+  if (safeGuard) notice = SAFE_GUARD_NOTICE;
+  else if (!memReady) notice = LOAD_MEMORY_NOTICE;
+  else if (brain.status === 'ejected') notice = ACTIVATE_BRAIN_NOTICE;
+
+  const promptPlaceholder = canAsk
+    ? 'Ask a Gen 9 breeding question... ( / to focus )'
+    : (notice ?? 'Loading the local core...');
 
   useEffect(() => {
     setOutputCleared(false);
@@ -113,6 +147,7 @@ export function SingleShotTerminal() {
 
   const visibleTurn = outputCleared ? null : turn;
   const isSolving = session.status === 'solving';
+  const phaseCopy = isSolving ? (PHASE_COPY[session.turnPhase] ?? null) : null;
 
   function submitPrompt(): void {
     if (!canAsk || prompt.trim().length === 0) return;
@@ -127,6 +162,8 @@ export function SingleShotTerminal() {
   function handleClear(): void {
     setPrompt('');
     setOutputCleared(true);
+    // CLEAR resets both the CLI and the GUI surface (graph/result).
+    session.clearTurn?.();
   }
 
   function handleStop(): void {
@@ -150,7 +187,23 @@ export function SingleShotTerminal() {
         aria-label="CLI output"
         className="crt-scanlines min-h-40 rounded-sm border-2 border-crt-border bg-crt-bg p-3 text-crt-text"
       >
+        {!outputCleared && session.lastPrompt ? (
+          <p data-testid="cli-echo" className="mb-2 break-words font-mono text-xs text-crt-muted">
+            <span className="font-display font-bold">YOU » </span>
+            {toPlainText(session.lastPrompt)}
+          </p>
+        ) : null}
         <TurnOutput turn={visibleTurn} />
+        {phaseCopy ? (
+          <p data-testid="cli-phase" className="mt-2 font-mono text-xs text-crt-muted">
+            {phaseCopy}
+          </p>
+        ) : null}
+        {!visibleTurn && session.lastError ? (
+          <p data-testid="cli-error" className="mt-2 break-words font-mono text-xs text-status-warn">
+            {toPlainText(session.lastError)}
+          </p>
+        ) : null}
         {brain.status !== 'ejected' || turn?.trace?.origin === 'brain' ? <BrainChatPanel /> : null}
       </section>
 
@@ -168,18 +221,18 @@ export function SingleShotTerminal() {
           data-hotkey-target="terminal"
           rows={2}
           value={prompt}
+          disabled={!canAsk}
           onChange={(event) => setPrompt(event.target.value)}
           onKeyDown={handlePromptKeyDown}
-          placeholder="Ask a Gen 9 breeding question... ( / to focus )"
+          placeholder={promptPlaceholder}
           autoComplete="off"
-          className="min-h-11 max-h-36 w-full resize-none overflow-y-hidden rounded-sm border-2 border-crt-border bg-chassis-bg px-3 py-2 font-mono text-sm text-ink-light placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-scope-text"
+          className="min-h-11 max-h-36 w-full resize-none overflow-y-hidden rounded-sm border-2 border-crt-border bg-chassis-bg px-3 py-2 font-mono text-sm text-ink-light placeholder:text-ink-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-scope-text disabled:cursor-not-allowed disabled:opacity-60"
         />
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="submit"
-            disabled={!canAsk}
-            aria-describedby="ask-unavailable-reason"
-            className="min-h-11 rounded-sm border-2 border-crt-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!canAsk || isSolving}
+            className="min-h-11 rounded-sm border-2 border-crt-border bg-status-warn px-3 font-mono text-xs font-bold text-ink-on-warn disabled:cursor-not-allowed disabled:bg-ink-muted disabled:text-ink-light disabled:opacity-50"
           >
             [ ASK ]
           </button>
@@ -210,10 +263,6 @@ export function SingleShotTerminal() {
         </div>
       </form>
 
-      <p id="ask-unavailable-reason" className="mt-1 font-mono text-[11px] text-ink-muted">
-        {canAsk ? ASK_READY_REASON : ASK_DISABLED_REASON}
-      </p>
-
       <Modal
         open={helpOpen}
         titleId={HELP_TITLE_ID}
@@ -232,7 +281,7 @@ export function SingleShotTerminal() {
           CLI Help
         </h2>
         <div className="mt-2 font-mono text-xs text-ink-muted">
-          <p>/ focuses the prompt. Ctrl/Cmd+Enter asks once CPU-B is online; use the Guided Breeder tab anytime.</p>
+          <p>/ focuses the prompt. Ctrl/Cmd+Enter asks once BRAIN is online; use the Guided Breeder tab anytime.</p>
           <p className="mt-1">[ CLEAR ] resets the prompt and terminal output. [ STOP ] aborts the active turn. Escape closes this dialog.</p>
         </div>
       </Modal>

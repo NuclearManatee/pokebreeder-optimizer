@@ -4,6 +4,7 @@ import { ReadOnlyCypherError } from '@pokebreeder/core';
 
 import { toResultTable } from '../../lib/cypher-result';
 import type { CypherResultView } from '../../lib/cypher-result';
+import { toPlainText } from '../../lib/sanitize';
 import { useSession } from '../../state/sessionStore';
 
 /**
@@ -70,6 +71,9 @@ function describeError(error: unknown): string {
   return String(error);
 }
 
+/** Retry hint shown alongside the sanitized failure detail. */
+const CYPHER_RETRY_HINT = 'Check the query and press RUN or Ctrl/Cmd + Enter to retry.';
+
 function describeRowCount(count: number): string {
   return `${count} ${count === 1 ? 'row' : 'rows'}`;
 }
@@ -126,7 +130,7 @@ function ResultView({ view }: { view: CypherResultView }) {
 }
 
 export function CypherConsole() {
-  const { runCypher, abort, status } = useSession();
+  const { runCypher, abortCypher, status } = useSession();
   const baseId = useId();
   const editorId = `${baseId}-editor`;
   const hintId = `${baseId}-hint`;
@@ -156,9 +160,9 @@ export function CypherConsole() {
       if (isReadOnlyGuardError(error)) {
         setGuardError(describeError(error));
       } else {
-        setGenericError(
-          'Cypher execution failed. Check the query and press RUN or Ctrl/Cmd + Enter to retry.'
-        );
+        // Non-guard failures keep the sanitized underlying message (control
+        // chars stripped, length capped) so operators can diagnose the cause.
+        setGenericError(`Cypher execution failed: ${toPlainText(describeError(error), 300)} — ${CYPHER_RETRY_HINT}`);
       }
     } finally {
       setIsRunning(false);
@@ -247,7 +251,9 @@ export function CypherConsole() {
         <button
           type="button"
           onClick={() => {
-            abort();
+            // Scoped stop: cancels only this Cypher request. An in-flight
+            // structured solve (separate sequence) must never be aborted here.
+            abortCypher();
             setIsRunning(false);
           }}
           className="min-h-[44px] min-w-[44px] border-2 border-ink-border bg-status-error px-4 py-1 font-display text-xs font-bold uppercase tracking-[0.15em] text-ink-light shadow-cel-md focus-visible:outline focus-visible:outline-[3px] focus-visible:outline-offset-2 focus-visible:outline-status-warn"

@@ -5,12 +5,19 @@ import userEvent from '@testing-library/user-event';
 import type { EngineTurnResult } from '@pokebreeder/core';
 
 import type { BootCapabilities } from '../../infra/types';
+import type { BrainState } from '../../state/brainStore';
+import { useBrainStore } from '../../state/brainStore';
 import { useSession } from '../../state/sessionStore';
 import { HardwareBay } from './HardwareBay';
 
 vi.mock('../../state/sessionStore', () => ({ useSession: vi.fn() }));
+vi.mock('../../state/brainStore', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../state/brainStore')>()),
+  useBrainStore: vi.fn(),
+}));
 
 const useSessionMock = vi.mocked(useSession);
+const useBrainStoreMock = vi.mocked(useBrainStore);
 
 function makeCaps(overrides: Partial<BootCapabilities> = {}): BootCapabilities {
   return {
@@ -36,6 +43,20 @@ function makeCaps(overrides: Partial<BootCapabilities> = {}): BootCapabilities {
   };
 }
 
+function makeBrainState(status: BrainState['status']): BrainState {
+  return {
+    tier: 'plus',
+    status,
+    profile: null,
+    progress: null,
+    previousCrash: false,
+    error: null,
+    notice: null,
+    streamingText: '',
+    inferring: false,
+  };
+}
+
 function makeSession(overrides: Record<string, unknown> = {}) {
   return {
     settings: { allowMirrorHerb: false, allowDitto: true, forbidTrade: false, forbidEvoItems: false, maxHops: 3 },
@@ -57,10 +78,14 @@ function makeSession(overrides: Record<string, unknown> = {}) {
     status: 'idle',
     activePathId: null,
     lastError: null,
+    lastPrompt: null,
+    turnPhase: 'idle',
+    memAReady: false,
     capabilities: makeCaps(),
     brainProfile: {},
     engine: {},
     clearAllCache: vi.fn(),
+    bootMemory: vi.fn(),
     ...overrides,
   } as unknown as ReturnType<typeof useSession>;
 }
@@ -73,7 +98,8 @@ function slotButtons(code: string): HTMLButtonElement[] {
 describe('HardwareBay', () => {
   it('renders four larger slots with one button each and no nested buttons', () => {
     useSessionMock.mockReturnValue(makeSession());
-    const { container } = render(<HardwareBay onBootEyes={vi.fn()} />);
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    const { container } = render(<HardwareBay onBootMemory={vi.fn()} />);
 
     expect(container.querySelectorAll('button button').length).toBe(0);
     const groups = container.querySelectorAll('[role="group"]');
@@ -87,60 +113,185 @@ describe('HardwareBay', () => {
     expect(screen.queryByText('OPTIONAL HARDWARE · STANDBY')).toBeNull();
   });
 
-  it('uses the main slot buttons to open their Service Manuals', () => {
+  it('renders a single four-column row from the tablet breakpoint (md), 2x2 below it', () => {
     useSessionMock.mockReturnValue(makeSession());
-    render(<HardwareBay onBootEyes={vi.fn()} />);
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    const { container } = render(<HardwareBay onBootMemory={vi.fn()} />);
 
-    expect(
-      screen.getByRole('button', { name: 'Open Service Manual for MEM-A Breeder ROM' })
-    ).not.toBeNull();
-    expect(
-      screen.getByRole('button', { name: 'Open Service Manual for CPU-B Wise-Core' })
-    ).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out' })).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic' })).not.toBeNull();
+    const grid = container.querySelector('div.grid') as HTMLElement | null;
+    expect(grid).not.toBeNull();
+    // domain-ui-design-system §2.3: tablet (md, 768–1023px) is one grid-cols-4 row;
+    // mobile (< 768px) keeps the compact 2x2 grid.
+    expect(grid?.className).toContain('grid-cols-2');
+    expect(grid?.className).toContain('md:grid-cols-4');
+    expect(grid?.className).not.toContain('sm:grid-cols-4');
+    expect(grid?.className).not.toContain('lg:grid-cols-4');
   });
 
-  it('opens the MEM-A manual from the main slot button and boots from its confirm action', async () => {
-    const user = userEvent.setup();
-    const onBootEyes = vi.fn();
+  it('exposes MEMORY/BRAIN readiness in the accessible names (never color alone)', () => {
     useSessionMock.mockReturnValue(makeSession());
-    render(<HardwareBay onBootEyes={onBootEyes} />);
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEM-A Breeder ROM' }));
-    expect(screen.getByRole('dialog', { name: 'Service Manual · MEM-A Breeder ROM' })).not.toBeNull();
-    await user.click(screen.getByRole('button', { name: '[ INSERT & BOOT MODULE ]' }));
-    expect(onBootEyes).toHaveBeenCalledTimes(1);
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' })
+    ).not.toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for BRAIN Wise-Core · EJECTED' })
+    ).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' })).not.toBeNull();
+  });
+
+  it('marks MEMORY ready and stops the blink once memory is booted', () => {
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('online'));
+    const { container } = render(<HardwareBay onBootMemory={vi.fn()} />);
+
+    const memButton = screen.getByRole('button', {
+      name: 'Open Service Manual for MEMORY Breeder ROM · ONLINE',
+    });
+    expect(memButton.getAttribute('aria-pressed')).toBeNull();
+    expect(container.querySelector('.cel-blink')).toBeNull();
+  });
+
+  it('blinks MEMORY while ejected and BRAIN only when MEMORY is ready, Brain ejected and not SAFE_GUARD', () => {
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    const { container } = render(<HardwareBay onBootMemory={vi.fn()} />);
+
+    const blinking = container.querySelectorAll('.cel-blink');
+    expect(blinking).toHaveLength(1);
+    // The single blinking LED is BRAIN's activation invitation.
+    const cpuGroup = screen.getByRole('group', { name: 'BRAIN' });
+    expect(cpuGroup.querySelector('.cel-blink')).not.toBeNull();
+    const memGroup = screen.getByRole('group', { name: 'MEMORY' });
+    expect(memGroup.querySelector('.cel-blink')).toBeNull();
+  });
+
+  it('never blinks BRAIN in SAFE_GUARD or while the Brain is not ejected', () => {
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true, capabilities: makeCaps({ isIOS: true }) }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('safe-guard'));
+    const { container } = render(<HardwareBay onBootMemory={vi.fn()} />);
+    expect(container.querySelectorAll('.cel-blink')).toHaveLength(0);
+
+    useBrainStoreMock.mockReturnValue(makeBrainState('downloading'));
+    const { container: c2 } = render(<HardwareBay onBootMemory={vi.fn()} />);
+    expect(c2.querySelectorAll('.cel-blink')).toHaveLength(0);
+
+    // MEMORY still blinks while memory is not ready, even under SAFE_GUARD.
+    useSessionMock.mockReturnValue(makeSession({ capabilities: makeCaps({ isIOS: true }) }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('safe-guard'));
+    const { container: c3 } = render(<HardwareBay onBootMemory={vi.fn()} />);
+    expect(c3.querySelectorAll('.cel-blink')).toHaveLength(1);
+  });
+
+  it('uses the main slot buttons to open their Service Manuals', () => {
+    useSessionMock.mockReturnValue(makeSession());
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
+
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' })
+    ).not.toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for BRAIN Wise-Core · EJECTED' })
+    ).not.toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' })
+    ).not.toBeNull();
+    expect(
+      screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' })
+    ).not.toBeNull();
+  });
+
+  it('opens the MEMORY manual from the main slot button and boots memory from its Options action', async () => {
+    const user = userEvent.setup();
+    const onBootMemory = vi.fn();
+    useSessionMock.mockReturnValue(makeSession());
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    render(<HardwareBay onBootMemory={onBootMemory} />);
+
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · EJECTED' }));
+    expect(screen.getByRole('dialog', { name: 'Service Manual · MEMORY Breeder ROM' })).not.toBeNull();
+    await user.click(screen.getByRole('button', { name: '[ LOAD MEMORY ]' }));
+    expect(onBootMemory).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('marks MEM-A pressed once a turn exists', () => {
-    const turn = { kind: 'solved', trace: { activeOverrides: [] } } as unknown as EngineTurnResult;
-    useSessionMock.mockReturnValue(makeSession({ turn }));
-    render(<HardwareBay onBootEyes={vi.fn()} />);
-
-    expect(slotButtons('MEM-A')[0]?.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('shows CPU-B SAFE_GUARD details in its Service Manual', async () => {
+  it('standardizes every manual into exactly three sections with no Tier row', async () => {
     const user = userEvent.setup();
-    useSessionMock.mockReturnValue(makeSession({ capabilities: makeCaps({ isIOS: true }) }));
-    render(<HardwareBay onBootEyes={vi.fn()} />);
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true, bootMs: 12, nodesVisited: 34 }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('online'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Service Manual for CPU-B Wise-Core' }));
-    expect(screen.getByRole('dialog')).not.toBeNull();
-    expect(screen.getByText(/SAFE_GUARD: this device is memory-limited/)).not.toBeNull();
-    expect(screen.getByText(/STAY IN GUIDED EYES MODE/)).not.toBeNull();
+    for (const [slot, name] of [
+      ['MEMORY Breeder ROM', 'Open Service Manual for MEMORY Breeder ROM · ONLINE'],
+      ['BRAIN Wise-Core', 'Open Service Manual for BRAIN Wise-Core · ONLINE'],
+      ['OUT-C Synth-Out', 'Open Service Manual for OUT-C Synth-Out · DISABLED'],
+      ['IN-D Field Mic', 'Open Service Manual for IN-D Field Mic · DISABLED'],
+    ] as const) {
+      await user.click(screen.getByRole('button', { name }));
+      const dialog = screen.getByRole('dialog', { name: `Service Manual · ${slot}` });
+      const headings = within(dialog).getAllByRole('heading', { level: 3 });
+      expect(headings.map((heading) => heading.textContent)).toEqual([
+        'Under the Hood',
+        'Live Preflight Diagnostics',
+        'Options',
+      ]);
+      // Tier was removed; runtime metrics fold into the diagnostics section.
+      expect(within(dialog).queryByText('Tier')).toBeNull();
+      expect(within(dialog).queryByRole('heading', { name: 'Live Runtime Metrics' })).toBeNull();
+      // Footer keeps only the common action.
+      const footer = dialog.lastElementChild as HTMLElement | null;
+      expect(footer?.className).toContain('border-t-2');
+      expect(
+        within(footer as HTMLElement).getAllByRole('button').map((button) => button.textContent)
+      ).toEqual(['[ CLOSE ]']);
+      await user.keyboard('{Escape}');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
   });
 
-  it('opens informative manuals for optional modules instead of showing status subtext', async () => {
+  it('keeps MEMORY runtime metrics inside Live Preflight Diagnostics when online', async () => {
+    const user = userEvent.setup();
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true, bootMs: 12, nodesVisited: 34 }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('online'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for MEMORY Breeder ROM · ONLINE' }));
+    const dialog = screen.getByRole('dialog', { name: 'Service Manual · MEMORY Breeder ROM' });
+    expect(within(dialog).getByText('bootMs')).not.toBeNull();
+    expect(within(dialog).getByText('nodesVisited')).not.toBeNull();
+    expect(within(dialog).getByText('[ CLEAR CACHE ]')).not.toBeNull();
+  });
+
+  it('shows the exact disabled Options copy for OUT-C and IN-D', async () => {
     const user = userEvent.setup();
     useSessionMock.mockReturnValue(makeSession());
-    render(<HardwareBay onBootEyes={vi.fn()} />);
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out' }));
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' }));
+    expect(
+      screen.getByText('OUT-C is disabled in this build. Speech output is not available.')
+    ).not.toBeNull();
+    await user.keyboard('{Escape}');
+
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' }));
+    expect(
+      screen.getByText('IN-D is disabled in this build. Microphone input is not available.')
+    ).not.toBeNull();
+  });
+
+  it('shows BRAIN SAFE_GUARD details in its Service Manual', async () => {
+    const user = userEvent.setup();
+    useSessionMock.mockReturnValue(makeSession({ capabilities: makeCaps({ isIOS: true }) }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('safe-guard'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
+
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for BRAIN Wise-Core · SAFE_GUARD' }));
     expect(screen.getByRole('dialog')).not.toBeNull();
-    expect(screen.getByText(/OUT-C is disabled in this phase-3 build/)).not.toBeNull();
-    expect(screen.queryByText('OPTIONAL HARDWARE · STANDBY')).toBeNull();
+    expect(screen.getByText(/SAFE_GUARD: this device is memory-limited/)).not.toBeNull();
   });
 });

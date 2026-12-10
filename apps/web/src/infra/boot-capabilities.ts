@@ -60,7 +60,7 @@ function readReducedMotion(): boolean {
 }
 
 /** Synchronous (< 50 ms), zero-network capability snapshot for the mock build. */
-export function probeBootCapabilities(options: ProbeBootCapabilitiesOptions = {}): BootCapabilities {
+export function probeMockBootCapabilities(options: ProbeBootCapabilitiesOptions = {}): BootCapabilities {
   const scope = typeof self !== 'undefined' ? self : globalThis;
   const crossOriginIsolated = (scope as { crossOriginIsolated?: boolean }).crossOriginIsolated === true;
   const safeGuard = options.safeGuard ?? readUrlSafeGuardFlag();
@@ -96,3 +96,12 @@ export function probeBootCapabilities(options: ProbeBootCapabilitiesOptions = {}
     ears: { enabled: false, reason: 'Field mic is Phase 3 hardware; disabled in the B08a mock build.' },
   };
 }
+
+/**
+ * R2-B07a2-16: the platform probe lives in `preflight.ts` (async, reads real
+ * browser globals); this synchronous B08a mock probe keeps its old name as a
+ * deprecated alias so the B08a/B09a consumers can migrate without a
+ * cross-session rename.
+ * @deprecated Use `probeMockBootCapabilities`.
+ */
+export const probeBootCapabilities = probeMockBootCapabilities;

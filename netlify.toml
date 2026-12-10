@@ -2,6 +2,14 @@
 # Strict cross-origin isolation is required for SharedArrayBuffer / threaded WASM
 # (domain-infra-wasm-r2 §2.1). The same COOP/COEP pair is duplicated in
 # apps/web/vite.config.ts (dev/preview) and infra/local-test-lab/Caddyfile.
+#
+# SEC-F2: the Content-Security-Policy must stay byte-identical with
+# apps/web/vite.config.ts `productionContentSecurityPolicy` (preview surface)
+# and the lab Caddyfile app.test header. scripts/verify-headers.mjs asserts this.
+# C13d: script-src deliberately omits 'unsafe-eval' — the Ajv manifest
+# validator is precompiled at build/test time (apps/web/src/infra/
+# manifestValidator.generated.js); only 'wasm-unsafe-eval' is needed for the
+# WASM engines. csp.test.ts fails if it is reintroduced.
 
 [build]
   command = "npm run build -w apps/web"
@@ -15,6 +23,7 @@
   [headers.values]
     Cross-Origin-Opener-Policy = "same-origin"
     Cross-Origin-Embedder-Policy = "require-corp"
+    Content-Security-Policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'"
 
 [[headers]]
   for = "/assets/*"

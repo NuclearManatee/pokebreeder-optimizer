@@ -24,6 +24,20 @@ export const BRANDING = {
   dataAttribution:
     'Structured game data is sourced from the community-maintained PokéAPI project.',
 
+  // HACKATHON_GO model disclaimers (domain-eval-and-cli §3.3, amended
+  // 2026-12-10): mandatory on every model-load surface (B09b). The released
+  // Brain Plus checkpoint is undercompliant to the original Go/No-Go gates;
+  // the exact failing thresholds are preserved in
+  // docs/reports/eval-report-final.json (gate_decision.failed_thresholds).
+  modelDisclaimers: {
+    sillyBrain:
+      'SILLY BRAIN runs the unmodified base model. It may hallucinate: ' +
+      'breeding routes or summaries can be incorrect even when they look plausible.',
+    brainPlus:
+      'BRAIN PLUS is measurably better than SILLY BRAIN on the golden eval, ' +
+      'but replies may still be incorrect. Verify critical routes against the graph.',
+  },
+
   localStorageNotice:
     'Local-only storage: your session settings and hardware preferences are saved in this browser ' +
     '(localStorage) and never leave your device. Clearing site data resets them.',

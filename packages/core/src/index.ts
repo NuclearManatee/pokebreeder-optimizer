@@ -143,4 +143,9 @@ export { TERMINAL_FIELDS, TERMINAL_PRESETS } from './schema/terminal-schema.js';
 export { mapSolveToTurnResult } from './ui-mapper/graph-mapper.js';
 export { applyGraphAction } from './ui-mapper/apply-action.js';
 
-export { createProgressBus, MockBreederEngine, type MockEngineOptions } from './mock/mock-engine.js';
+export {
+  createProgressBus,
+  maxHopsAdjustmentNote,
+  MockBreederEngine,
+  type MockEngineOptions,
+} from './mock/mock-engine.js';

@@ -10,7 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { resolveRepoRoot } from '../contracts-loader.ts';
 import { OllamaCloudClient } from '../llm/ollama-client.ts';
 import type { ScenarioSeed } from '../types.ts';
-import { validateTaskAStage1, validateTaskBStage1 } from './stage1-format.ts';
+import {
+  findProtectedAssetViolations,
+  validateTaskAStage1,
+  validateTaskBStage1,
+} from './stage1-format.ts';
 import { applyNaturalTypoPerturbation } from '../llm/teacher-router.ts';
 import { validateTaskAStage2, validateTaskBStage2 } from './stage2-exec.ts';
 import { judgeTaskAWithGemma4, parseAndValidateJudgeResponse } from './stage3-judge.ts';
@@ -547,5 +551,97 @@ describe('D3 · Three-Stage APIGen Verification', () => {
     await expect(
       emptyClient.chat({ model: 'gemma4', messages: [{ role: 'user', content: 'x' }] })
     ).rejects.toThrow(/done_reason=length.*eval_count=256.*thinking=present/);
+  });
+});
+
+describe('C04 · B03-M5 / B03-L2 · Stage 2 depth and Stage 1 protected-asset filtering', () => {
+  it('Stage 2 Task B compares ALL contract-relevant payload fields, not only five', async () => {
+    const runner = createRelateGraphRunner(join(resolveRepoRoot(), 'data', 'pokedex.rl'));
+
+    const dsl = 'intent: breeding_plan\ntarget: Charmander\nmove: Belly Drum';
+    const ir = parseDsl(dsl, DEFAULT_SETTINGS);
+    const solve = await solveBreederQuery(ir, runner);
+    const seed: ScenarioSeed = {
+      scenarioId: 'scn_stage2_depth',
+      category: 'direct',
+      intent: 'breeding_plan',
+      styleRegister: 'direct',
+      splitGroupKey: 'breeding_plan::charmander::belly-drum',
+      entityPairKey: 'bp:charmander:belly-drum',
+      goldDsl: dsl,
+      goldIr: ir,
+      sessionSettings: DEFAULT_SETTINGS,
+      solveResponse: solve,
+      includeTaskB: true,
+    };
+
+    expect((await validateTaskBStage2(seed, solve.brainPayload, runner)).ok).toBe(true);
+
+    // Tampered fields that previously slipped through the 5-field comparison:
+    const top = solve.brainPayload.top_solution!;
+    const tamperedSteps = {
+      ...solve.brainPayload,
+      top_solution: { ...top, steps: [...top.steps, 'STEP 99 (Evolve): Fake Step'] },
+    };
+    const tamperedNotes = { ...solve.brainPayload, notes: [...solve.brainPayload.notes, 'Injected fake note.'] };
+    const tamperedConstraints = {
+      ...solve.brainPayload,
+      active_constraints: [...solve.brainPayload.active_constraints, 'forbid_trade=true'],
+    };
+    const tamperedHeadline = {
+      ...solve.brainPayload,
+      top_solution: { ...top, headline: `${top.headline} TAMPERED` },
+    };
+    for (const [label, payload] of [
+      ['steps', tamperedSteps],
+      ['notes', tamperedNotes],
+      ['active_constraints', tamperedConstraints],
+      ['headline', tamperedHeadline],
+    ] as const) {
+      const res = await validateTaskBStage2(seed, payload, runner);
+      expect(res.ok, `expected tampered ${label} to fail`).toBe(false);
+      expect(res.errors.some((e) => e.includes('diverged from live solver output'))).toBe(true);
+    }
+  }, 30_000);
+
+  it('Stage 1 rejects protected-asset and flavor-text references in Task A queries and Task B prose', () => {
+    // Unit: the filter itself.
+    expect(findProtectedAssetViolations('How do I breed Dragon Dance onto Squirtle?')).toEqual([]);
+    expect(findProtectedAssetViolations('What does the Pokedex flavor text say about Garchomp?').length).toBeGreaterThan(0);
+    expect(findProtectedAssetViolations('Show me the shiny sprite of Pikachu').length).toBeGreaterThan(0);
+    expect(findProtectedAssetViolations('Where can I find official artwork of Miraidon?').length).toBeGreaterThan(0);
+
+    // Task A integration.
+    const flavor = validateTaskAStage1(
+      'intent: breeding_plan\ntarget: Squirtle\nmove: Dragon Dance',
+      'What does the flavor text in the Pokedex entry say about Squirtle?'
+    );
+    expect(flavor.ok).toBe(false);
+    expect(flavor.errors.some((e) => e.includes('protected asset'))).toBe(true);
+
+    // Task B integration.
+    const payload = {
+      intent: 'breeding_plan' as const,
+      status: 'ok' as const,
+      total_solutions: 1,
+      shown: 1 as const,
+      active_constraints: ['none'],
+      top_solution: {
+        headline: 'BEST_OPTION [direct plan]:',
+        summaryTag: 'direct plan',
+        steps: ['STEP 1 (Breed): Pikachu + compatible Pikachu / Egg Group mate -> Egg: Pichu'],
+      },
+      notes: ['Hatch cycles: 10 (~1,280 steps).'],
+      empty_reason: null,
+    };
+    const serialized = serializeBrainPayload(payload, 'ab01cd');
+    const badProse = validateTaskBStage1(
+      'Breed Pikachu with a compatible Egg Group partner to hatch Pichu, just like in the official artwork sprites.',
+      payload,
+      serialized,
+      'How do I breed a Pichu?'
+    );
+    expect(badProse.ok).toBe(false);
+    expect(badProse.errors.some((e) => e.includes('protected asset'))).toBe(true);
   });
 });

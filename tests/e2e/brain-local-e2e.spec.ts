@@ -16,7 +16,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 const REPO_ROOT = process.cwd();
 const PILOT_MANIFEST = join(REPO_ROOT, 'infra', 'local-test-lab', 'fixtures', 'manifest.pilot.json');
 const PILOT_GGUF = join(REPO_ROOT, 'artifacts', 'models', 'pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf');
-const SEED_GZ = join(REPO_ROOT, 'artifacts', 'db', 'pokedex-seed-a736df6cb172.json.gz');
+const SEED_GZ = join(REPO_ROOT, 'artifacts', 'db', 'pokedex-seed-934a990f8078.json.gz');
 const R2_ORIGIN = 'https://r2.test/poke-breeder-test';
 
 const CORS_HEADERS: Record<string, string> = {

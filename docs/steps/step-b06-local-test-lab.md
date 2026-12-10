@@ -42,7 +42,7 @@ elevator_pitch: >
 - **Hard Invariants:**
   - **Zero Python & Zero Cloud Dependency (`domain-infra-wasm-r2` §3.4):** Entire stack runs in Docker + Node/TypeScript using RustFS, Toxiproxy, `netlify serve`, Caddy (`tls internal`), and Playwright—zero cloud R2 credits or external internet access required during test execution.
   - **Exact Production Origin & Header Parity:** Replicate cross-origin split across three local HTTPS domains (`app.test` -> `netlify serve` with `COOP: same-origin` & `COEP: require-corp`; `r2.test` -> Toxiproxy -> RustFS with `CORP: cross-origin`, `Accept-Ranges: bytes`, `ETag`, and CORS; `embedder.test` -> cross-origin framing probe).
-  - **Fast Dummy Assets in `B06` vs. Real Assets in `B12`:** Seed RustFS with deterministic ~10 MB dummy GGUF/seed artifacts (and valid `manifest.json`) for fast CI chaos runs while supporting real `B01`/`B04b` artifacts when mounted.
+  - **Fast Dummy Assets in `B06` vs. Real Assets in `B12`:** Seed RustFS with deterministic ~100 MB dummy GGUF (and small dummy seed) artifacts (and valid `manifest.json`) for fast CI chaos runs while supporting real `B01`/`B04b` artifacts when mounted.
   - **Deterministic Cleanup (`npm run lab:down`):** Every test run tears down containers, ephemeral volumes, and Toxiproxy toxics cleanly (`docker compose -f infra/local-test-lab/docker-compose.test.yml down -v --remove-orphans`).
   - **No Floating Image Tags:** `docker-compose.test.yml` pins explicit version tags or digests (never `:latest`) for RustFS, Toxiproxy, Caddy, and Playwright; versions are re-checked and pinned at execution time.
 
@@ -55,7 +55,7 @@ elevator_pitch: >
 2. **Multi-Origin TLS & Header Routing (`D2` — `infra/local-test-lab/Caddyfile`):**
    - Configures `tls internal` virtual hosts for `https://app.test`, `https://r2.test`, and `https://embedder.test`, injecting `Cross-Origin-Resource-Policy: cross-origin` and CORS headers on `r2.test` so `COEP: require-corp` isolation behaves identically to Cloudflare R2 Custom Domain.
 3. **Deterministic Bucket Seeding (`D3` — `scripts/docker-seed-r2.mjs`):**
-   - Creates the local RustFS bucket, uploads either generated ~10 MB dummy GGUF/seed binaries (with valid `0x47475546` GGUF magic header and exact SHA-256 digests) or real `artifacts/` files, and writes a schema-valid `manifest.json` pointing to `https://r2.test/...`.
+   - Creates the local RustFS bucket, uploads either generated ~100 MB dummy GGUF (and small dummy seed) binaries (with valid `0x47475546` GGUF magic header and exact SHA-256 digests) or real `artifacts/` files, and writes a schema-valid `manifest.json` pointing to `https://r2.test/...`.
 4. **Orchestrated Chaos Runner & E2E Spec (`D4`, `D5`):**
    - `npm run lab:test` launches `docker compose up --build --abort-on-container-exit --exit-code-from playwright`, while `infra/local-test-lab/run-e2e.sh` acts as the Playwright container entrypoint (trusting Caddy CA, configuring Toxiproxy, executing `tests/e2e/infra-chaos.spec.ts` against `https://app.test/?diag=1`).
    - `tests/e2e/infra-chaos.spec.ts` automates verification of `crossOriginIsolated === true`, `SharedArrayBuffer` availability, mid-download Toxiproxy connection drops resuming via HTTP `Range: 206` + `If-Range: ETag`, atomic `.part` -> `.ready` OPFS promotion, 5 s `HEAD` timeout fallback, multi-tab `navigator.locks` (`'pokebreeder-storage'`) degradation, Crash-Sentinel reload loop blocking, WebGPU watchdog recovery, and `embedder.test` COOP/COEP isolation (plus optional P1 WebKit/Firefox smoke checks for `COOP`/`COEP`, `deviceMemory === undefined` tiering, and *Eyes* boot, keeping Chromium as primary Toxiproxy runner per `domain-infra-wasm-r2` §3.4).
@@ -68,7 +68,7 @@ elevator_pitch: >
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `D1` | `infra/local-test-lab/docker-compose.test.yml`, `infra/local-test-lab/fixtures/index.html` | Root (`infra/local-test-lab/`) | `tracked` | Docker Compose definition for RustFS, `r2-seed` (one-shot), Toxiproxy, `netlify serve`, Caddy, and Playwright; static self-test stub served when `apps/web/dist` is absent. | `QG1`, `QG2` |
 | `D2` | `infra/local-test-lab/Caddyfile` | Root (`infra/local-test-lab/`) | `tracked` | `tls internal` multi-origin config (`app.test`, `r2.test`, `embedder.test`) with `CORP` / CORS parity. | `QG1`, `QG2` |
-| `D3` | `scripts/docker-seed-r2.mjs` | Root (`scripts/`) | `tracked` | Seeds local RustFS bucket with deterministic dummy (~10 MB) or real artifacts + `manifest.json`. | `QG1`, `QG2` |
+| `D3` | `scripts/docker-seed-r2.mjs` | Root (`scripts/`) | `tracked` | Seeds local RustFS bucket with deterministic dummy (~100 MB GGUF) or real artifacts + `manifest.json`. | `QG1`, `QG2` |
 | `D4` | `infra/local-test-lab/run-e2e.sh` | Root (`infra/local-test-lab/`) | `tracked` | Playwright container entrypoint (trusts Caddy internal CA, configures Toxiproxy toxics, executes `tests/e2e/infra-chaos.spec.ts`), launched via root `npm run lab:test` (`docker compose up --build --abort-on-container-exit --exit-code-from playwright`) and cleaned up via `npm run lab:down`. | `QG2`, `QG3` |
 | `D5` | `tests/e2e/infra-chaos.spec.ts` | Root (`tests/e2e/`) | `tracked` | Automated Playwright chaos & resilience suite targeting `https://app.test/?diag=1`. | `QG2` |
 

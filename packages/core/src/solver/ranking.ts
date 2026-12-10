@@ -74,17 +74,25 @@ export function findBestEvolutionChain(
 
   let bestPath: EvolutionEdgeInfo[] | null = null;
   let bestTuple: [number, number] | null = null;
+  let bestChainKey: string | null = null;
 
   const dfs = (cur: string, path: EvolutionEdgeInfo[], visited: Set<string>) => {
     if (cur === toSlug) {
       const tuple = aggregateChainFriction(path);
+      // B02-M01: equal (maxEdgeFriction, totalEvoSteps) tuples are broken by a
+      // lexicographic slug-chain key so the winner can never depend on the
+      // runtime's row delivery order.
+      const chainKey = path.map((e) => `${e.from}>${e.to}`).join('|');
       if (
         bestTuple === null ||
         tuple[0] < bestTuple[0] ||
-        (tuple[0] === bestTuple[0] && tuple[1] < bestTuple[1])
+        (tuple[0] === bestTuple[0] &&
+          (tuple[1] < bestTuple[1] ||
+            (tuple[1] === bestTuple[1] && (bestChainKey === null || chainKey < bestChainKey))))
       ) {
         bestTuple = tuple;
         bestPath = [...path];
+        bestChainKey = chainKey;
       }
       return;
     }

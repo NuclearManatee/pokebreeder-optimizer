@@ -310,6 +310,20 @@
       "conditionNote": "Level up at Lv. 25+ (rarely Family of Three)"
     },
     {
+      "from": "tandemaus",
+      "to": "maushold-family-of-three",
+      "trigger": "level-up",
+      "minLevel": 25,
+      "item": null,
+      "requiresTrade": false,
+      "requiresStone": false,
+      "requiresItem": false,
+      "requiresFriendship": false,
+      "timeOfDay": null,
+      "genderRequired": null,
+      "conditionNote": "Level up at Lv. 25+ (rarely Family of Three)"
+    },
+    {
       "from": "sinistea",
       "to": "polteageist",
       "trigger": "use-item",
@@ -340,6 +354,7 @@
   ],
   "formFlags": [
     { "slug": "arcanine-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": true },
+    { "slug": "articuno-galar", "isRegional": true, "region": "galar", "requiresEverstoneForForm": false },
     { "slug": "avalugg-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": false },
     { "slug": "braviary-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": false },
     { "slug": "decidueye-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": false },
@@ -356,6 +371,7 @@
     { "slug": "lilligant-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": false },
     { "slug": "meowth-alola", "isRegional": true, "region": "alola", "requiresEverstoneForForm": true },
     { "slug": "meowth-galar", "isRegional": true, "region": "galar", "requiresEverstoneForForm": true },
+    { "slug": "moltres-galar", "isRegional": true, "region": "galar", "requiresEverstoneForForm": false },
     { "slug": "muk-alola", "isRegional": true, "region": "alola", "requiresEverstoneForForm": true },
     { "slug": "ninetales-alola", "isRegional": true, "region": "alola", "requiresEverstoneForForm": true },
     { "slug": "persian-alola", "isRegional": true, "region": "alola", "requiresEverstoneForForm": true },
@@ -377,6 +393,7 @@
     { "slug": "vulpix-alola", "isRegional": true, "region": "alola", "requiresEverstoneForForm": true },
     { "slug": "weezing-galar", "isRegional": true, "region": "galar", "requiresEverstoneForForm": false },
     { "slug": "wooper-paldea", "isRegional": true, "region": "paldea", "requiresEverstoneForForm": false },
+    { "slug": "zapdos-galar", "isRegional": true, "region": "galar", "requiresEverstoneForForm": false },
     { "slug": "zoroark-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": true },
     { "slug": "zorua-hisui", "isRegional": true, "region": "hisui", "requiresEverstoneForForm": true }
   ]

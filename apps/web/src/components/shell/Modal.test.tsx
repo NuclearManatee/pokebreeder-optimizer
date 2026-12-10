@@ -79,6 +79,22 @@ describe('Modal', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it('leaves Tab navigation untouched while no modal is open', async () => {
+    const user = userEvent.setup();
+    render(<Harness onClose={vi.fn()} />);
+
+    // With every modal closed, a capture-phase trap must not exist at all:
+    // the Tab keydown reaches the page un-prevented and focus moves naturally.
+    const opener = screen.getByRole('button', { name: 'Open dialog' });
+    opener.focus();
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    opener.dispatchEvent(tab);
+
+    expect(tab.defaultPrevented).toBe(false);
+    await user.tab();
+    expect(document.activeElement).not.toBe(opener);
+  });
+
   it('traps Tab and Shift+Tab inside the dialog in both directions', async () => {
     const user = userEvent.setup();
     render(<Harness onClose={vi.fn()} />);

@@ -1,5 +1,6 @@
 import type { JudgeReasonCode, JudgeVerdict, ScenarioSeed, TeacherModel } from '../types.ts';
 import type { OllamaCloudClient } from '../llm/ollama-client.ts';
+import { fenceUntrusted } from '../llm/prompt-safety.ts';
 
 export const JUDGE_OUTPUT_SCHEMA: Record<string, unknown> = {
   type: 'object',
@@ -117,8 +118,8 @@ export async function judgeTaskAWithGemma4(
     seed.intent === 'abstain'
       ? [
           'Audit this out-of-scope abstention pair:',
-          `USER_QUERY: ${userQuery}`,
-          `GOLD_DSL:\n${seed.goldDsl}`,
+          fenceUntrusted('USER_QUERY', userQuery),
+          fenceUntrusted('GOLD_DSL', seed.goldDsl),
           'Criteria:',
           '1. USER_QUERY must clearly belong to the out-of-scope abstain reason (battle_stats, unsupported_gen, multi_move, or off_topic).',
           '2. USER_QUERY must NOT be a valid in-domain single-move Gen 9 breeding/evolution/egg-bridge query.',
@@ -126,9 +127,9 @@ export async function judgeTaskAWithGemma4(
         ].join('\n')
       : [
           'Audit this English query <-> Gold DSL pair for strict equivalence:',
-          `USER_QUERY: ${userQuery}`,
-          `GOLD_DSL:\n${seed.goldDsl}`,
-          'Defaults when omitted in DSL: mirror_herb=forbid, ditto=allow, trade=allow, evo_items=allow (explicit reverse keys like ditto: allow, mirror_herb: forbid, trade: allow, or evo_items: allow are valid when USER_QUERY explicitly states them).',
+          fenceUntrusted('USER_QUERY', userQuery),
+          fenceUntrusted('GOLD_DSL', seed.goldDsl),
+          'Defaults when omitted in GOLD_DSL: mirror_herb=forbid, ditto=allow, trade=allow, evo_items=allow (explicit reverse keys like ditto: allow, mirror_herb: forbid, trade: allow, or evo_items: allow are valid when USER_QUERY explicitly states them).',
           'Criteria (fail immediately on any violation):',
           '1. SLOT_MISMATCH: missing or wrong target/partner/move/ability/nature/from/to/egg_groups. If USER_QUERY mentions ANY target evolution (e.g. "into Victreebel", "evolve X to Y"), move, ability, nature, partner, excluded species, or constraint missing from GOLD_DSL, FAIL immediately with SLOT_MISMATCH. For intent="egg_bridge", USER_QUERY must ask about a dual-Egg-Group bridge species; FAIL with SLOT_MISMATCH if phrased as breeding Ditto directly with an Egg Group or asking whether two Egg Groups can breed.',
           '2. NEGATION_FLIP: inverted mirror_herb/ditto/trade/evo_items/exclude polarity (or donor<->target swap).',
@@ -157,9 +158,9 @@ export async function judgeTaskBWithGemma4(
   const isMultiHop = topSol?.kind === 'breeding_plan' && topSol.hopCount >= 2;
   const prompt = [
     'Audit this Task B assistant prose against the verified SOLVER_RESULT payload:',
-    `USER_QUERY: ${userQuery}`,
-    `SOLVER_RESULT:\n${serializedPayload}`,
-    `ASSISTANT_PROSE:\n${prose}`,
+    fenceUntrusted('USER_QUERY', userQuery),
+    fenceUntrusted('SOLVER_RESULT', serializedPayload),
+    fenceUntrusted('ASSISTANT_PROSE', prose),
     'Criteria (fail immediately on any violation):',
     status === 'empty'
       ? '1. EMPTY_ROLE_CHECK: On status=empty, do NOT falsely flag gender/role errors unless prose invents a breeding route, donor, or female mother not in SOLVER_RESULT.'
