@@ -1,0 +1,204 @@
+{
+  "schema_version": "1.0.0",
+  "run_id": "train-20261210T144619Z-full",
+  "created_at": "2026-12-10T14:46:19Z",
+  "git_sha": "ee3a017de0fb7342f642cb65ba9f2af056677526",
+  "contract_version": "dsl-v1-799c85c7dbf5",
+  "dsl_gbnf_sha256": "799c85c7dbf5ca92ebb45b90886f9005baaca6d95c7fb34e661de835b64e33d6",
+  "run_mode": "full",
+  "base_model": "Qwen/Qwen3.5-0.8B",
+  "dataset": {
+    "train_rows": 9920,
+    "val_rows": 551,
+    "imatrix_calib_samples": 250,
+    "train_sha256": "114b1c05d4e2e21ddf3d077f5d697d7ff02263ddb9c46c16eef93f23b96dfa95",
+    "val_sha256": "09aecdd8b8809eacd82aecf1b848fa09fc4708efbe01ca7abb47fb33565b0c9a",
+    "imatrix_calib_sha256": "e03295e6278c9e3c1c9dcffeb45855e27a0435744786eac4ec56a725e4c3ed5e"
+  },
+  "environment": {
+    "gpu_name": "NVIDIA GeForce RTX 4090",
+    "vram_gb": 23.52,
+    "peak_vram_gb": 10.33,
+    "cuda_version": "12.8",
+    "python_version": "3.11.11",
+    "unsloth_version": "not-used",
+    "torchao_version": "0.13.0",
+    "wall_time_sec": 4209,
+    "llama_cpp_commit": "0a59041a37667478c8dd35f5b37ed264455372ef"
+  },
+  "hyperparameters": {
+    "common": {
+      "precision": "bf16",
+      "lora_r": 32,
+      "lora_alpha": 64,
+      "target_modules": "all-linear",
+      "lora_dropout": 0.05,
+      "weight_decay": 0.01,
+      "max_grad_norm": 1.0,
+      "max_length": 768,
+      "effective_batch_size": 16,
+      "assistant_only_loss": true,
+      "seed": 42
+    },
+    "stage1_lora_bf16": {
+      "epochs": 1.75,
+      "learning_rate": 0.00015,
+      "lr_scheduler": "cosine",
+      "warmup_ratio": 0.05,
+      "eval_interval_epochs": 0.25
+    },
+    "stage2_qat_torchao": {
+      "enabled": false,
+      "quant_scheme": null,
+      "epochs": 0,
+      "learning_rate": 0,
+      "lr_scheduler": "cosine",
+      "warmup_ratio": 0.05,
+      "eval_interval_epochs": 0
+    }
+  },
+  "token_ledger": {
+    "passed": true,
+    "max_length": 768,
+    "truncation_count": 0,
+    "zero_label_rows": 0,
+    "eos_in_loss_mask_all": true,
+    "contract_version_mismatch_count": 0,
+    "task_a_tokens": {
+      "row_count": 7514,
+      "min": 303,
+      "p50": 325.0,
+      "p95": 356.0,
+      "max": 415,
+      "assistant_loss_tokens": 153148,
+      "assistant_loss_share_pct": 6.22
+    },
+    "task_b_tokens": {
+      "row_count": 2957,
+      "min": 337,
+      "p50": 487.0,
+      "p95": 650.0,
+      "max": 767,
+      "assistant_loss_tokens": 221764,
+      "assistant_loss_share_pct": 15.8
+    },
+    "loss_split_warning": false,
+    "chat_template_parity": {
+      "passed": true,
+      "probes_tested": 3,
+      "mismatches": []
+    }
+  },
+  "val_curves": {
+    "stage1": [
+      {
+        "step": 155,
+        "epoch": 0.25,
+        "train_loss": 0.259263,
+        "val_loss_total": 0.171981,
+        "val_loss_task_a": 0.053675,
+        "val_loss_task_b": 0.631384
+      },
+      {
+        "step": 310,
+        "epoch": 0.5,
+        "train_loss": 0.232506,
+        "val_loss_total": 0.126385,
+        "val_loss_task_a": 0.008989,
+        "val_loss_task_b": 0.606214
+      },
+      {
+        "step": 465,
+        "epoch": 0.75,
+        "train_loss": 0.189488,
+        "val_loss_total": 0.118843,
+        "val_loss_task_a": 0.013038,
+        "val_loss_task_b": 0.530304
+      },
+      {
+        "step": 620,
+        "epoch": 1.0,
+        "train_loss": 0.175483,
+        "val_loss_total": 0.104328,
+        "val_loss_task_a": 0.00839,
+        "val_loss_task_b": 0.479823
+      },
+      {
+        "step": 775,
+        "epoch": 1.25,
+        "train_loss": 0.108427,
+        "val_loss_total": 0.09616,
+        "val_loss_task_a": 0.0067,
+        "val_loss_task_b": 0.455822
+      },
+      {
+        "step": 930,
+        "epoch": 1.5,
+        "train_loss": 0.099543,
+        "val_loss_total": 0.093605,
+        "val_loss_task_a": 0.00586,
+        "val_loss_task_b": 0.445173
+      },
+      {
+        "step": 1085,
+        "epoch": 1.75,
+        "train_loss": 0.118751,
+        "val_loss_total": 0.092754,
+        "val_loss_task_a": 0.005965,
+        "val_loss_task_b": 0.441127
+      }
+    ],
+    "stage2": [],
+    "selected_checkpoint": {
+      "stage": "stage1",
+      "step": 1085,
+      "epoch": 1.75,
+      "val_loss_task_a": 0.005965,
+      "val_loss_task_b": 0.441127
+    }
+  },
+  "merge_and_export": {
+    "nan_or_inf_tensors": 0,
+    "tokenizer_restored_from_base": true,
+    "imatrix_used": true,
+    "imatrix_sha256": "56108d71fa0339e8ff7fadda3a4502c9bab7f267ab9274fafd59cb326f6ff33f"
+  },
+  "smoke_test": {
+    "passed": true,
+    "queries_per_artifact": 10,
+    "results_by_quant": [
+      {
+        "quant": "Q4_K_M",
+        "passed": true,
+        "total_queries": 10,
+        "gbnf_rejections": 0,
+        "hangs_or_loops": 0,
+        "think_tag_leaks": 0,
+        "utf8_errors": 0
+      },
+      {
+        "quant": "Q4_K_S",
+        "passed": true,
+        "total_queries": 10,
+        "gbnf_rejections": 0,
+        "hangs_or_loops": 0,
+        "think_tag_leaks": 0,
+        "utf8_errors": 0
+      }
+    ]
+  },
+  "artifacts": [
+    {
+      "quant": "Q4_K_M",
+      "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_m.gguf",
+      "size_bytes": 534701920,
+      "sha256": "0f2b43f9c89270d2fba02613044797b09edbe4fc98b4eb5200d011c81f4ed7fa"
+    },
+    {
+      "quant": "Q4_K_S",
+      "filename": "pokebreeder-qwen3.5-0.8b-dsl-v1-799c85c7dbf5.q4_k_s.gguf",
+      "size_bytes": 506038112,
+      "sha256": "7b951f5759c3f8fa170641cb90967d20566bad611b63ab68e4f49307daa43235"
+    }
+  ]
+}
