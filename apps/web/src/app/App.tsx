@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { ActiveQueryDraft } from '@pokebreeder/core';
 
 import { APP_META } from '../config/app-meta';
+import { createWebEngine } from '../infra/create-web-engine';
+import { WorkerBreederEngine } from '../engine/workerBreederEngine';
 import { BRANDING } from '../config/branding';
 import { resolveDeviceTier } from '../infra/tiering';
 import { SessionProvider, useSession } from '../state/sessionStore';
@@ -317,8 +319,15 @@ function Workbench({ initialDiagOpen }: { initialDiagOpen: boolean }): ReactNode
 
 export function App(): ReactNode {
   const [route] = useState(readLocationRoute);
+  const engine = useMemo(() => {
+    const r2 = (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_R2_PUBLIC_URL;
+    if (r2 && typeof Worker !== 'undefined') {
+      return new WorkerBreederEngine({ r2BaseUrl: r2 });
+    }
+    return createWebEngine();
+  }, []);
   return (
-    <SessionProvider>
+    <SessionProvider engine={engine}>
       <Workbench initialDiagOpen={route.diag} />
     </SessionProvider>
   );

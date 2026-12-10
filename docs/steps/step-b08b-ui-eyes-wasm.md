@@ -3,7 +3,7 @@ id: "step-b08b-ui-eyes-wasm"
 title: "B08b · Eyes WASM Binding & Milestone 1 End-to-End Gate"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
