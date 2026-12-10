@@ -1,0 +1,34 @@
+# PokéBreeder Netlify configuration (B07a1 D1).
+# Strict cross-origin isolation is required for SharedArrayBuffer / threaded WASM
+# (domain-infra-wasm-r2 §2.1). The same COOP/COEP pair is duplicated in
+# apps/web/vite.config.ts (dev/preview) and infra/local-test-lab/Caddyfile.
+
+[build]
+  command = "npm run build -w apps/web"
+  publish = "apps/web/dist"
+  # Netlify skips the build when this exits 0. Only docs/, ml/ or root *.md
+  # changes => no diff in the app sources => skip (saves Free-plan credits).
+  ignore = "git diff --quiet HEAD^ HEAD -- . ':!docs' ':!ml' ':!/*.md'"
+
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Cross-Origin-Opener-Policy = "same-origin"
+    Cross-Origin-Embedder-Policy = "require-corp"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "public, max-age=0, must-revalidate"
+
+# SPA fallback: static /assets/* and .wasm files resolve directly (force = false).
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+  force = false

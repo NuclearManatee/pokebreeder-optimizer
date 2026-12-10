@@ -27,7 +27,7 @@
     "synth:pilot": "npm run synth:pilot -w tools/synth",
     "synth:full": "npm run synth:full -w tools/synth",
     "eval:run": "npm run eval -w tools/eval",
-    "lab:test": "docker compose -f infra/local-test-lab/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from playwright",
+    "lab:test": "docker compose -f infra/local-test-lab/docker-compose.test.yml up --build --force-recreate --abort-on-container-exit --exit-code-from playwright",
     "lab:down": "docker compose -f infra/local-test-lab/docker-compose.test.yml down -v --remove-orphans",
     "r2:publish": "node scripts/r2-publish.mjs",
     "verify:headers": "node scripts/verify-headers.mjs",
@@ -36,7 +36,7 @@
     "check:all": "npm run typecheck && npm run test && npm run contracts:check && npm run check:hygiene && npm run check:licenses"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.52.0",
     "@types/node": "^22.15.0",
     "license-checker-rseidelsohn": "^4.4.2",
     "typescript": "^5.8.3",

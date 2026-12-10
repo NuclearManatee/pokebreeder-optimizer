@@ -171,9 +171,14 @@ try {
 if (!trustOk) process.exit(1);
 EOF
 
-if [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
-  echo "[run-e2e] DiagHarness detected — running full Playwright chaos suite..."
+if [ -f /workspace/apps/web/src/infra/workers/wllama.worker.ts ] && [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
+  echo "[run-e2e] DiagHarness + Brain worker detected — running full Playwright chaos suite..."
   exec node /workspace/node_modules/@playwright/test/cli.js test tests/e2e/infra-chaos.spec.ts
+elif [ -f /workspace/apps/web/src/diag/DiagHarness.tsx ] && [ -f /workspace/apps/web/dist/index.html ]; then
+  # The lab serves the app through Caddy: never let Playwright start a local Vite webServer.
+  export LAB_APP_URL="${LAB_APP_URL:-https://app.test}"
+  echo "[run-e2e] DiagHarness detected (B07a1 Eyes) — running Eyes Playwright chaos suite..."
+  exec node /workspace/node_modules/@playwright/test/cli.js test tests/e2e/infra-chaos.eyes.spec.ts ${E2E_GREP:+--grep "$E2E_GREP"}
 else
   echo "[run-e2e] B06 self-test mode (DiagHarness.tsx / apps/web/dist not yet built) — verifying Playwright spec registration..."
   node /workspace/node_modules/@playwright/test/cli.js test --list tests/e2e/infra-chaos.spec.ts

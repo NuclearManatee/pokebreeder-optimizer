@@ -37,9 +37,14 @@ describe('QG1 web boundary audit', () => {
     const violations: string[] = [];
     for (const file of files) {
       const content = readFileSync(file, 'utf8');
+      // B07a1 D4: the dedicated RelateDB worker is the sanctioned home of the
+      // WASM engine behind BreederEnginePort. Everything else (UI, state,
+      // components) stays engine-free.
+      const isRelateWorker = file.endsWith(join('workers', 'relate.worker.ts'));
       for (const match of content.matchAll(IMPORT_RE)) {
         const specifier = match[1] ?? '';
         for (const banned of BANNED_SPECIFIERS) {
+          if (isRelateWorker && specifier.startsWith('@relate/relate-wasm')) continue;
           if (banned.pattern.test(specifier)) {
             violations.push(`${file}: "${specifier}" (${banned.reason})`);
           }

@@ -5,8 +5,8 @@
 https://app.test {
 	tls internal
 	header {
-		Cross-Origin-Opener-Policy "same-origin"
-		Cross-Origin-Embedder-Policy "require-corp"
+		>Cross-Origin-Opener-Policy "same-origin"
+		>Cross-Origin-Embedder-Policy "require-corp"
 	}
 	reverse_proxy netlify-app:8888
 }
@@ -17,7 +17,7 @@ https://r2.test {
 	@options method OPTIONS
 	handle @options {
 		header {
-			Access-Control-Allow-Origin "https://app.test"
+			>Access-Control-Allow-Origin "https://app.test"
 			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
 			Access-Control-Allow-Headers "Range, If-Range, If-None-Match, Cache-Control"
 			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, Accept-Ranges, Content-Type"
@@ -30,7 +30,7 @@ https://r2.test {
 	@ratelimit path /rate-limited/*
 	handle @ratelimit {
 		header {
-			Access-Control-Allow-Origin "https://app.test"
+			>Access-Control-Allow-Origin "https://app.test"
 			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
 			Access-Control-Expose-Headers "Retry-After, Content-Length"
 			Cross-Origin-Resource-Policy "cross-origin"
@@ -40,7 +40,7 @@ https://r2.test {
 
 	handle {
 		header {
-			Access-Control-Allow-Origin "https://app.test"
+			>Access-Control-Allow-Origin "https://app.test"
 			Access-Control-Allow-Methods "GET, HEAD, OPTIONS"
 			Access-Control-Allow-Headers "Range, If-Range, If-None-Match, Cache-Control"
 			Access-Control-Expose-Headers "Content-Length, Content-Range, ETag, Accept-Ranges, Content-Type"

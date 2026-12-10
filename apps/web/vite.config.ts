@@ -45,7 +45,7 @@ export default defineConfig({
   optimizeDeps: {
     // The WASM engine ships its own .wasm asset loaded through ?url; pre-bundling
     // would rewrite that URL and break same-origin loading under COEP.
-    exclude: ['@relate/relate-wasm'],
+    exclude: ['@relate/relate-wasm', '@wllama/wllama'],
   },
   build: {
     target: 'es2022',

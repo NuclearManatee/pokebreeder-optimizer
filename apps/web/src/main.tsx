@@ -9,15 +9,20 @@ import './styles/tokens.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './app/App';
+import { readLocationRoute } from './app/router';
 import { BRANDING } from './config/branding';
+import { DiagHarness } from './diag/DiagHarness';
 
 document.title = BRANDING.documentTitle;
 
 const rootElement = document.getElementById('root');
 if (!rootElement) throw new Error('Missing #root element');
 
+// ?diag=1 is the B07a1 eyes harness route; the shell owns every other route.
+const route = readLocationRoute();
+
 createRoot(rootElement).render(
   <StrictMode>
-    <App />
+    {route.diag ? <DiagHarness /> : <App />}
   </StrictMode>
 );

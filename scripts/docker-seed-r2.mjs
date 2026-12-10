@@ -1,5 +1,5 @@
 import { createHash, createHmac } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -85,7 +85,7 @@ async function s3Request(method, path, body = Buffer.alloc(0), extraHeaders = {}
   return res;
 }
 
-function makeDummyGguf(sizeBytes = 10 * 1024 * 1024, seedByte = 0x5a) {
+function makeDummyGguf(sizeBytes = 100 * 1024 * 1024, seedByte = 0x5a) {
   const buf = Buffer.alloc(sizeBytes);
   // GGUF magic header: 0x47 0x47 0x55 0x46 ("GGUF")
   buf[0] = 0x47;
@@ -101,28 +101,68 @@ function makeDummyGguf(sizeBytes = 10 * 1024 * 1024, seedByte = 0x5a) {
 }
 
 function makeDummySeedPayload() {
-  const rows = [];
-  for (let i = 1; i <= 400; i += 1) {
-    rows.push({
-      id: i,
-      slug: `test-mon-${String(i).padStart(3, '0')}`,
-      eggGroups: [i % 2 === 0 ? 'field' : 'monster'],
-      generation: 9,
-      flags: { svLegal: true },
+  // Must satisfy PokedexSeedPayload / assertSeedPayload (schema-gen9-relate §2.6):
+  // schemaVersion seed-v1, all 5 node labels and all 4 edge arrays.
+  const pokemon = [];
+  for (let i = 1; i <= 1200; i += 1) {
+    const slug = `test-mon-${String(i).padStart(4, '0')}`;
+    pokemon.push({
+      slug,
+      speciesId: i,
+      speciesSlug: slug,
+      name: `Test Mon ${i}`,
+      introducedInGen: 9,
+      isDefault: true,
+      isRegional: false,
+      region: null,
+      requiresEverstoneForForm: false,
+      genderRate: 4,
+      canBeMale: true,
+      canBeFemale: true,
+      isGenderless: false,
+      isDitto: false,
+      isBaby: false,
+      isLegendary: false,
+      isMythical: false,
+      canBreed: true,
+      hatchCycles: 20,
+      baseStageSlug: slug,
+      firstBreedableStageSlug: slug,
+      aliases: [],
     });
   }
-  const raw = Buffer.from(JSON.stringify({ schema: 'strict-gen9-scarlet-violet', species: rows }), 'utf8');
-  const gz = gzipSync(raw, { level: 1 });
-  // Ensure >= 10 KB compressed seed per manifest spec
-  if (gz.length < 10 * 1024) {
-    const padRows = [];
-    for (let i = 401; i <= 2500; i += 1) {
-      padRows.push({ id: i, slug: `test-mon-${i}`, eggGroups: ['field', 'water1'], generation: 9 });
-    }
-    const expanded = Buffer.from(JSON.stringify({ schema: 'strict-gen9-scarlet-violet', species: [...rows, ...padRows] }), 'utf8');
-    return { raw: expanded, gz: gzipSync(expanded, { level: 1 }) };
-  }
-  return { raw, gz };
+  const payload = {
+    schemaVersion: 'seed-v1',
+    domainPerimeter: 'strict-gen9-scarlet-violet',
+    generatedFromCommit: '0'.repeat(40),
+    nodes: {
+      pokemon,
+      eggGroups: [{ slug: 'field', name: 'Field' }],
+      moves: [{ slug: 'tackle', name: 'Tackle', type: 'normal', category: 'physical', power: 40 }],
+      abilities: [{ slug: 'run-away', name: 'Run Away', isHatchBooster: false }],
+      natures: [{ slug: 'hardy', name: 'Hardy', increasedStat: null, decreasedStat: null, isNeutral: true }],
+    },
+    edges: {
+      inEggGroup: pokemon.map((p) => ({ from: p.slug, to: 'field' })),
+      learnsMove: pokemon.map((p) => ({
+        from: p.slug,
+        to: 'tackle',
+        props: {
+          methods: ['level-up'],
+          isEggMove: false,
+          canBeDirectDonor: true,
+          bestDirectMethod: 'level-up',
+          learnLevel: 1,
+          mirrorHerbTransferable: false,
+          specialItem: null,
+        },
+      })),
+      hasAbility: pokemon.map((p) => ({ from: p.slug, to: 'run-away', props: { slot: 1, isHidden: false } })),
+      evolvesTo: [],
+    },
+  };
+  const raw = Buffer.from(JSON.stringify(payload), 'utf8');
+  return { raw, gz: gzipSync(raw, { level: 1 }) };
 }
 
 async function ensureBucket() {
@@ -190,7 +230,7 @@ function loadModelAsset(rootDir, pattern, fallbackSeedByte, fallbackPrefix) {
       return { filename: match, buf, sha256: sha256Hex(buf), source: 'real' };
     }
   }
-  const buf = makeDummyGguf(10 * 1024 * 1024, fallbackSeedByte);
+  const buf = makeDummyGguf(100 * 1024 * 1024, fallbackSeedByte);
   const sha = sha256Hex(buf);
   return { filename: `${fallbackPrefix}-${sha.slice(0, 12)}.gguf`, buf, sha256: sha, source: 'dummy' };
 }
@@ -212,12 +252,18 @@ function startRateLimitServer(port = 9090) {
     }
     res.writeHead(200, { 'Content-Type': 'application/octet-stream' }).end(Buffer.from('GGUF_OK'));
   });
-  server.listen(port, '0.0.0.0', () => {
-    console.log(`[docker-seed-r2] Rate-limit chaos server listening on :${port}`);
+  return new Promise((resolve) => {
+    server.listen(port, '0.0.0.0', () => {
+      console.log(`[docker-seed-r2] Rate-limit chaos server listening on :${port}`);
+      resolve(server);
+    });
   });
 }
 
 async function main() {
+  // The compose healthcheck gates on /tmp/seeded; a restarted container keeps
+  // its /tmp, so clear the stale marker before doing any work.
+  rmSync('/tmp/seeded', { force: true });
   await ensureBucket();
 
   const rootDir = process.cwd();
@@ -294,8 +340,8 @@ async function main() {
       brain_plus: {
         display_name: 'Brain Plus (Fine-Tuned)',
         base_model: 'Qwen/Qwen3.5-0.8B',
-        training_run_id: 'local-test-lab-seed',
-        eval_id: 'local-test-lab-eval',
+        training_run_id: 'train-20261208T100000Z-local-lab',
+        eval_id: 'eval-20261208T100000Z-local-lab',
         variants: {
           q4_k_m: {
             url: `${R2_PUBLIC_BASE_URL}/models/${plus.filename}`,
@@ -325,8 +371,10 @@ async function main() {
   );
 
   if (process.argv.includes('--serve-ratelimit')) {
+    // Signal readiness only after the chaos server is actually listening: the
+    // compose healthcheck gates the Playwright probe on /tmp/seeded.
+    await startRateLimitServer(9090);
     writeFileSync('/tmp/seeded', 'ok\n');
-    startRateLimitServer(9090);
   }
 }
 

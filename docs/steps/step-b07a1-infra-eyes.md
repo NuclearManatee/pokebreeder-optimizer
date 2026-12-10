@@ -3,7 +3,7 @@ id: "step-b07a1-infra-eyes"
 title: "B07a1 · Browser Eyes Runtime, OPFS Seed Streaming & ?diag=1 Harness"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:

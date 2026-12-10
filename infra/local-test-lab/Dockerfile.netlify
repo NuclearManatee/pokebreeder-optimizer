@@ -4,4 +4,4 @@ RUN npm install -g netlify-cli@19.1.4 && npm cache clean --force
 
 WORKDIR /workspace
 
-CMD ["sh", "-c", "mkdir -p /srv && if [ -f /workspace/apps/web/dist/index.html ]; then cp -r /workspace/apps/web/dist/* /srv/; else cp -r /workspace/infra/local-test-lab/fixtures/* /srv/; fi && if [ -f /workspace/netlify.toml ]; then cp /workspace/netlify.toml /srv/; else printf '[build]\\n  publish = \".\"\\n' > /srv/netlify.toml; fi && cd /srv && exec netlify serve --port 8888 --offline"]
+CMD ["sh", "-c", "mkdir -p /srv && if [ -f /workspace/apps/web/dist/index.html ]; then cp -r /workspace/apps/web/dist/* /srv/; else cp -r /workspace/infra/local-test-lab/fixtures/* /srv/; fi && if [ -f /workspace/netlify.toml ]; then cp /workspace/netlify.toml /srv/; sed -i -e '/^[[:space:]]*command = /d' -e 's|^[[:space:]]*publish = .*|  publish = \".\"|' /srv/netlify.toml; else printf '[build]\\n  publish = \".\"\\n' > /srv/netlify.toml; fi && cd /srv && exec netlify serve --port 8888 --offline"]
