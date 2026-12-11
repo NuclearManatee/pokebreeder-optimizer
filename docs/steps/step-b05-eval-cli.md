@@ -3,7 +3,7 @@ id: "step-b05-eval-cli"
 title: "B05 · Model Eval Harness, Go/No-Go Gates & Headless CLI"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -128,8 +128,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D6` created at their exact paths and workspace owners respecting `Git Policy` (`contracts/golden-eval.jsonl`, `tools/eval`, `apps/cli`, and `docs/reports/*-final*` tracked; `artifacts/eval/*` gitignored).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (zero logic drift over `packages/core` + `data/pokedex.rl`, stateless `cache_prompt: false` / `enable_thinking: false` parity, strict Golden Eval disjointness, independent `Q3_K_M` iOS gate, and Plateau Stop Rule respected).
-- [ ] Handover ready (`docs/reports/eval-report-final.json` with `promotable_to_r2: true` and `apps/cli`) to unblock `step-b07b-r2-publish`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.
+- [x] All deliverables `D1..D6` created at their exact paths and workspace owners respecting `Git Policy` (`contracts/golden-eval.jsonl`, `tools/eval`, `apps/cli`, and `docs/reports/*-final*` tracked; `artifacts/eval/*` gitignored).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (zero logic drift over `packages/core` + `data/pokedex.rl`, stateless `cache_prompt: false` / `enable_thinking: false` parity, strict Golden Eval disjointness, independent `Q3_K_M` iOS gate, and Plateau Stop Rule respected).
+- [x] Handover ready (`docs/reports/eval-report-final.json` with `promotable_to_r2: true` and `apps/cli`) to unblock `step-b07b-r2-publish`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.

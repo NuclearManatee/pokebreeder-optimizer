@@ -3,7 +3,7 @@ id: "step-b09b-ui-brain-promotion"
 title: "B09b · BRAIN Production Promotion & Chrome Budget Gate"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -103,9 +103,9 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D4` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
-- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`, certifying Milestone 2 (*BRAIN*) playable end-to-end with the promoted *Silly Brain* <-> *Smart Brain* GGUFs.
-- [ ] The Chrome Desktop budget is measured and recorded; no threshold was edited or waived.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (no local substitute in production, lazy download, immutable `SessionSettings`, fixed budget, contract parity).
-- [ ] Handover ready to unblock `step-b10-voice-tts`, `step-b11-ears-stt`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.
+- [x] All deliverables `D1..D4` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
+- [x] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`, certifying Milestone 2 (*BRAIN*) playable end-to-end with the promoted *Silly Brain* <-> *Smart Brain* GGUFs.
+- [x] The Chrome Desktop budget is measured and recorded; no threshold was edited or waived.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (no local substitute in production, lazy download, immutable `SessionSettings`, fixed budget, contract parity).
+- [x] Handover ready to unblock `step-b10-voice-tts`, `step-b11-ears-stt`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.

@@ -3,7 +3,7 @@ id: "step-b07b-r2-publish"
 title: "B07b · Atomic Cloudflare R2 Promotion & Production Header Audit"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -113,8 +113,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] Both deliverables `D1..D2` created at their exact paths and owners respecting `Git Policy` (script `tracked`; manifest, seed, GGUFs and legal copies on `R2`).
-- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
-- [ ] Root R2 `manifest.json` is live, schema-valid, archived, and rollback-tested.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (no promotion without a promotable eval report, immutable archive before overwrite, R2 Custom Domain as sole binary origin).
-- [ ] Handover ready to unblock `step-b09b-ui-brain-promotion`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.
+- [x] Both deliverables `D1..D2` created at their exact paths and owners respecting `Git Policy` (script `tracked`; manifest, seed, GGUFs and legal copies on `R2`).
+- [x] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`.
+- [x] Root R2 `manifest.json` is live, schema-valid, archived, and rollback-tested.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (no promotion without a promotable eval report, immutable archive before overwrite, R2 Custom Domain as sole binary origin).
+- [x] Handover ready to unblock `step-b09b-ui-brain-promotion`, `step-b12-qa-cross-device`, and `step-b13-submission-release`.

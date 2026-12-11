@@ -3,7 +3,7 @@ id: "step-b09a-ui-brain-local"
 title: "B09a · BRAIN UI & Orchestrator on Local Pilot GGUF"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -117,9 +117,9 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git; pilot GGUF stays gitignored).
-- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`, certifying Milestone 2a (BRAIN playable end-to-end on the authorized pilot substitute).
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (lazy download, stateless `disablePromptCache`/`enable_thinking=False`, `abstain` short-circuit, `K = 1`, immutable `SessionSettings`, `SAFE_GUARD`, pilot containment).
-- [ ] `step-b09b-ui-brain-promotion` remains explicitly open for production GGUFs and the Chrome budget gate.
-- [ ] Handover ready to unblock `step-b09b-ui-brain-promotion`, `step-b10-voice-tts`, `step-b11-ears-stt`, and `step-b12-qa-cross-device`.
+- [x] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git; pilot GGUF stays gitignored).
+- [x] All Section 4.1 checks and blocking gates `QG1`–`QG3` pass with exit code `0`, certifying Milestone 2a (BRAIN playable end-to-end on the authorized pilot substitute).
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (lazy download, stateless `disablePromptCache`/`enable_thinking=False`, `abstain` short-circuit, `K = 1`, immutable `SessionSettings`, `SAFE_GUARD`, pilot containment).
+- [x] `step-b09b-ui-brain-promotion` remains explicitly open for production GGUFs and the Chrome budget gate.
+- [x] Handover ready to unblock `step-b09b-ui-brain-promotion`, `step-b10-voice-tts`, `step-b11-ears-stt`, and `step-b12-qa-cross-device`.

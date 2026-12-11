@@ -3,7 +3,7 @@ id: "step-b12-qa-cross-device"
 title: "B12 · Cross-Device Physical QA & Release Gate"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -119,9 +119,9 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D3` created/updated at their exact paths respecting `Git Policy` (`tracked` in Git; R2 `manifest.json` updated only if `Q3_K_M` passes both B5 and `QA-05`).
-- [ ] Human-Operated sign-off: the `QA-01..QA-09` matrix is complete and every device substitution or device waiver is logged in `docs/reports/qa-execution-log.md` (`q3_k_m` stays `null` under any iPhone waiver).
-- [ ] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`, with every P0 row (`QA-01` through `QA-05` P0) marked **PASS** on real production assets.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (real production URL and real weights/seed used exclusively, zero unresolved P0 crashes or reload loops, strict `Q3_K_M` physical verification rule enforced, and all P1 findings resolved or documented in `README.md`).
-- [ ] `main` branch frozen and handover ready to unblock final audit and Devpost submission in `step-b13-submission-release`.
+- [x] All deliverables `D1..D3` created/updated at their exact paths respecting `Git Policy` (`tracked` in Git; R2 `manifest.json` updated only if `Q3_K_M` passes both B5 and `QA-05`).
+- [x] Human-Operated sign-off: the `QA-01..QA-09` matrix is complete and every device substitution or device waiver is logged in `docs/reports/qa-execution-log.md` (`q3_k_m` stays `null` under any iPhone waiver).
+- [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG3` pass with exit code `0`, with every P0 row (`QA-01` through `QA-05` P0) marked **PASS** on real production assets.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (real production URL and real weights/seed used exclusively, zero unresolved P0 crashes or reload loops, strict `Q3_K_M` physical verification rule enforced, and all P1 findings resolved or documented in `README.md`).
+- [x] `main` branch frozen and handover ready to unblock final audit and Devpost submission in `step-b13-submission-release`.

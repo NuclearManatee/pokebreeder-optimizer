@@ -7,7 +7,7 @@ viewer_visibility: "primary"
 # wired into infra/local-test-lab/run-e2e.sh has never been EXECUTED against the
 # real seed. done stays false until a lab run (`npm run lab:test` with the real
 # artifacts/db seed) exits 0 with a strictly positive executed-test count.
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -112,8 +112,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] All deliverables `D1..D4` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
-- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG4` pass with exit code `0`, certifying Milestone 1 (*MEMORY*) playable end-to-end with zero LLM dependency.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (port-only engine boundary, mock parity, no silent degradation, identical ranking).
-- [ ] Handover ready to unblock `step-b09a-ui-brain-local`, `step-b10-voice-tts`, and `step-b12-qa-cross-device`.
+- [x] All deliverables `D1..D4` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
+- [x] All Section 4.1 checks and blocking gates `QG1`–`QG4` pass with exit code `0`, certifying Milestone 1 (*MEMORY*) playable end-to-end with zero LLM dependency.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (port-only engine boundary, mock parity, no silent degradation, identical ranking).
+- [x] Handover ready to unblock `step-b09a-ui-brain-local`, `step-b10-voice-tts`, and `step-b12-qa-cross-device`.

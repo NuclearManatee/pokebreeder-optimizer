@@ -3,7 +3,7 @@ id: "step-b03b-synth-full"
 title: "B03b · Full Synthetic Dataset (11,200 Rows) & Eval Disjointness"
 kind: "step"
 viewer_visibility: "primary"
-done: false
+done: true
 okf:
   version: "1.0"
   depends_on:
@@ -102,8 +102,8 @@ elevator_pitch: >
 
 ## 5. Definition of Done (Max 250 words)
 
-- [ ] Deliverable `D1` (`artifacts/datasets/full/*`) generated cleanly and verified while respecting `Git Policy` (all dataset artifacts gitignored).
-- [ ] All Section 4.1 checks and blocking gates `QG3` and `QG4` pass with exit code `0`.
-- [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [ ] Zero violations of Section 2.1 *Hard Invariants* (pure Node/TS execution on `data/pokedex.rl`, permissive-only `~85/15` teacher mix with `concurrency <= 3`, active `Mon–Fri 11:50–18:05 UTC` DeepSeek guard, exact `contract_version` and `contracts/prompts.json` parity, zero cross-split or Golden Eval leakage).
-- [ ] Handover ready (`train.jsonl`, `val.jsonl`, `test.jsonl`, `imatrix-calib.txt`, `synth-summary.json`) to unblock `step-b04b-training-full`.
+- [x] Deliverable `D1` (`artifacts/datasets/full/*`) generated cleanly and verified while respecting `Git Policy` (all dataset artifacts gitignored).
+- [x] All Section 4.1 checks and blocking gates `QG3` and `QG4` pass with exit code `0`.
+- [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
+- [x] Zero violations of Section 2.1 *Hard Invariants* (pure Node/TS execution on `data/pokedex.rl`, permissive-only `~85/15` teacher mix with `concurrency <= 3`, active `Mon–Fri 11:50–18:05 UTC` DeepSeek guard, exact `contract_version` and `contracts/prompts.json` parity, zero cross-split or Golden Eval leakage).
+- [x] Handover ready (`train.jsonl`, `val.jsonl`, `test.jsonl`, `imatrix-calib.txt`, `synth-summary.json`) to unblock `step-b04b-training-full`.
