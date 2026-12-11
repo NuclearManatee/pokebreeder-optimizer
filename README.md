@@ -1,7 +1,7 @@
 # PokéBreeder — An Unofficial Offline Breeding-Graph Terminal for Pokémon
 
 ## Use case
-PokéBreeder is a 100% client-side, offline-first Pokémon Scarlet & Violet (Generation 9 + DLC) breeding optimizer powered by RelateDB and a fine-tuned `Qwen/Qwen3.5-0.8B` model. Users can explore multi-hop Egg Group chains, evolution paths, Mirror Herb transfers, and breeding constraints immediately through *Give me eyes* (Graph Viewer, Guided Terminal, Cypher Console) and optionally activate *Give me brain* for local natural-language planning.
+PokéBreeder is a 100% client-side, offline-first Pokémon Scarlet & Violet (Generation 9 + DLC) breeding optimizer powered by RelateDB and a fine-tuned `Qwen/Qwen3.5-0.8B` model. Users can explore multi-hop Egg Group chains, evolution paths, Mirror Herb transfers, and breeding constraints immediately through *MEMORY* (Graph Viewer, Guided Terminal, Cypher Console) and optionally activate *BRAIN* for local natural-language planning.
 
 ## How it uses Relate
 - **Mode:** Dual-store parity architecture using standard Cypher 25 / openCypher (zero APOC/GDS plugins).
@@ -19,9 +19,11 @@ npm run check:all
 Direct RelateDB inspection needs no model at all:
 ```bash
 npm run cli -- cypher "MATCH (n:Pokemon) RETURN n.slug LIMIT 5"
-npm run cli -- solve "intent: evolution_path\nfrom: Scyther\nto: Kleavor"
+printf 'intent: evolution_path\nfrom: Scyther\nto: Kleavor\n' > plan.dsl
+npm run start -w apps/cli -- solve --file plan.dsl
 ```
-Full natural-language Brain loop (Task A + solver + Task B) needs a local `llama-server` (< 2 min setup):
+(Multi-line DSL must be passed via `--file` — shell escaping and `npm run` drop embedded newlines; write `plan.dsl` with `printf` in Git Bash or any text editor.)
+Full natural-language BRAIN loop (Task A + solver + Task B) needs a local `llama-server` (< 2 min setup):
 - **Windows:** `winget install ggml.llamacpp` (or a prebuilt `llama.cpp` release)
 - **macOS:** `brew install llama.cpp`
 - **Linux:** a prebuilt `llama.cpp` release, or Docker (`ghcr.io/ggml-org/llama.cpp`)
@@ -29,7 +31,7 @@ Full natural-language Brain loop (Task A + solver + Task B) needs a local `llama
 Then `npm run cli -- ask "Which Pokemon can bridge Monster and Field?"` auto-spawns `llama-server` from `artifacts/models/*.q4_k_m.gguf` (override with `POKEBREEDER_GGUF`), or pass `--llama-url http://127.0.0.1:8080` to reuse a running server. `repl` is the interactive mode; a line starting with `intent:` runs direct mode. Every call is stateless (`temperature=0`, `cache_prompt=false`, `enable_thinking=false`, GBNF on Task A only).
 
 ## Where the data lives
-- `data/pokedex.rl` — Persistent RelateDB graph database (built by `tools/etl` in `B01`).
+- `data/pokedex.rl` — Persistent RelateDB graph database, **committed to this repo** as the sole tracked binary (built by `tools/etl` in `B01`). Judges can inspect it immediately with the `cypher` command above — no model download or submodule init required.
 - `vendor/pokeapi-api-data/` — Commit-pinned `PokeAPI/api-data` submodule (`update = none`).
 
 ## Where to find what
