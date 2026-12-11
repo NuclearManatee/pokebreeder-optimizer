@@ -12,7 +12,7 @@
   "dependencies": {
     "@pokebreeder/core": "0.1.0",
     "@pokebreeder/relate-node": "0.1.0",
-    "@relate/relate-wasm": "^1.5.0",
-    "ajv": "^8.17.1"
+    "@relate/relate-wasm": "1.6.0",
+    "ajv": "8.20.0"
   }
 }

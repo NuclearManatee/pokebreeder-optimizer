@@ -11,6 +11,6 @@
   },
   "dependencies": {
     "@pokebreeder/core": "0.1.0",
-    "@relate/relate": "^1.5.0"
+    "@relate/relate": "1.5.0"
   }
 }
