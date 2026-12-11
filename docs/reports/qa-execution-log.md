@@ -310,7 +310,7 @@ future edit to `dsl.gbnf` or `prompts.json` still requires the full
 
 Executed 2026-12-11 (human-operated, agent-assisted audit).
 - Production URL: `https://pokebreeder-optimizer.cremaschi.dev/`
-- R2 Custom Domain: `https://pokerbreeder.r2.cremaschi.dev`
+- R2 Custom Domain: `https://pokerbreeder.r2.cremaschi.dev` (misspelled alias in service at QA time; the human lead adopted the correct spelling `https://pokebreeder.r2.cremaschi.dev` on 2026-12-11 via a Cloudflare domain alias — `.env.local` publish config updated accordingly. Until the alias is live, the published manifest's attribution URLs continue to use the misspelled alias and remain functional.)
 - Live manifest: `rel-20261211T074050Z-57e9cec` (`contract_version dsl-v1-799c85c7dbf5`)
 - Author's reference machine (timings baseline): i7-13620H / 63.7 GB RAM / RTX 4050 (Vulkan) / Windows 11 Pro — same hardware as §1 above.
 
