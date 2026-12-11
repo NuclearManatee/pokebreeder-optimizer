@@ -111,7 +111,7 @@ hardened after the independent adversarial review; the verdict does not change.
 ### Human lead decision (2026-12-10)
 
 The human lead requested a waiver ("it's good enough") after the comparison
-showed Brain Plus at +55.2 pp Graph Result Equivalence over Silly Brain.
+showed Smart Brain at +55.2 pp Graph Result Equivalence over Silly Brain.
 This is recorded but **cannot** produce a legal `WAIVED_GO`:
 `domain-eval-and-cli.md` §3.3 makes the hard safety gates non-waivable
 (GBNF ≥ 99 %, execution ≥ 98 %), and `eval-report.schema.json` rejects
@@ -290,3 +290,50 @@ Process note: `scripts/finetune/r2.mjs` (+ test), `scripts/verify-headers.mjs`,
 untracked working-tree files alongside ~135 other in-flight modifications
 (B05/B09). They must be committed before B07b closes; committing requires the
 human owner's go-ahead.
+
+---
+
+# QA Execution Log · B12 (Cross-Device Physical QA & Release Gate)
+
+Executed 2026-12-11 (human-operated, agent-assisted audit).
+- Production URL: `https://pokebreeder-optimizer.cremaschi.dev/`
+- R2 Custom Domain: `https://pokerbreeder.r2.cremaschi.dev`
+- Live manifest: `rel-20261211T074050Z-57e9cec` (`contract_version dsl-v1-799c85c7dbf5`)
+- Author's reference machine (timings baseline): i7-13620H / 63.7 GB RAM / RTX 4050 (Vulkan) / Windows 11 Pro — same hardware as §1 above.
+
+## 1. Pre-Flight (I1–I7)
+
+| ID | Check | Verdict | Evidence |
+| :--- | :--- | :--- | :--- |
+| `I1` | `domain-infra-wasm-r2` §§2–4 read; FULL/CONSERVATIVE/SAFE_GUARD + `?diag=1` telemetry confirmed in code | PASS | Watchdog `WEBGPU_WATCHDOG_MS=15_000`/min `12_000` (`webgpuGuard.ts`), lock `pokebreeder-storage` (`storageGuard.ts`), seed marker `pokedex.seed_hash` (`opfsStreamer.ts`), DiagHarness fields + `?diag=1`/`?q3_preview=1`/`?force_seed_mismatch=1`/`?safeguard=1` params verified in source |
+| `I2` | `domain-eval-and-cli` §§1, 3.2–3.3 read; `< 5 min` fresh-clone CLI + `ios_device_qa_verified` unlock rules | PASS | Spec drift recorded below (§2 Deviations): `solve --ir` / default-`repl` (domain §2.5) not implemented in `apps/cli` |
+| `I3` | `ui-decoupling` §3, `ui-design-system` §§2.3, 3.3–3.4, `domain-audio-voice-ears` §4 read; conditional QA-09 | PASS | `.env.local`: `VITE_ENABLE_PHASE3_VOICE=false`, `VITE_ENABLE_PHASE3_EARS=false` → **QA-09 = N/A (Phase 3 cut, B10/B11 not started)** |
+| `I4` | `eval-report-final.json` promotable + wllama parity | PASS | `brain_plus Q4_K_M`: `HACKATHON_GO`, `promotable_to_r2: true`, `browser_wllama_parity {executed: true, passed: true, cases_tested: 20, ir_parity_rate: 1, hangs: 0}`. **No `Q3_K_M` artifact exists** (never trained in `train-20261210T144619Z-full`) → `q3_k_m` stays `null` in R2 manifest regardless of QA-05 outcome; `ios_device_qa_verified` remains `false` |
+| `I5` | `npm run verify:headers -- https://pokebreeder-optimizer.cremaschi.dev/` exit 0; real seed + GGUF SHA-256s | PASS | Exit 0 (COOP/COEP/CSP consistent; 3 binary assets + 3 legal URLs live-audited). Served seed byte-hash `934a990f8078289943bb7b546d0b7adce1abe03ac81af1eb9e6d3dc447785bd6` == manifest == tracked pin. Manifest↔report GGUF SHAs cross-checked: `brain_plus Q4_K_M 0f2b43f9…ed7fa`, `silly_brain Q4_K_M e23f65fc…04e27`. Byte-level GGUF hash re-confirmation happens in QA-01 execution (browser streaming SHA-256 via `hash-wasm` + DiagHarness telemetry) |
+| `I6` | B08b + B09b complete; Phase 3 frozen | **PASS by human override + logged waiver** | `step-b08b` carried a written blocker note (QG3 `npm run lab:test` lane never executed against the real seed) and `step-b09b` lacked the D4 Chrome Desktop budget entry. The human lead explicitly overrode: upstream feature work is complete and shipped live on the production URL. **Waiver recorded here** (see §2 Deviations). Phase 3 frozen: flags false, `audio: null` in live manifest |
+| `I7` | Devices + 2 clean CLI machines collected | PASS | Human lead confirmed all targets collected (per `HUMAN-SETUP.md` §6): Desktop Chrome/Edge, macOS Safari, physical iPhone, Android + WebView/Brave, 2 clean CLI machines |
+
+## 2. Deviations & Waivers (logged per §2.1 substitution rule)
+
+1. **I6 waiver (human override, 2026-12-11):** B08b QG3 Local-Test-Lab lane (`npm run lab:test`) was not re-executed against the real seed and B09b's D4 Chrome Desktop budget row was not separately recorded before this step. The human lead asserted both milestones complete (the live production deployment with MEMORY + Smart Brain is the shipping evidence) and directed flag flip. B12 QA-01/QA-02/QA-03 below therefore re-validate those budgets on the production URL — if any P0 budget fails, this waiver is void and B09b reopens.
+2. **QA-04 deviation:** `apps/cli` does not implement `solve --ir <json-or-file>` nor default-`repl` (domain `eval-and-cli.md` §2.5 "Locked CLI Subcommands"). Deviation accepted by the human lead; README quickstart fixed instead of CLI code churn at freeze time. Documented in README limitations (D3).
+3. **README bug fixed for QA-04:** the documented `solve "intent: evolution_path\nfrom: Scyther\nto: Kleavor"` example passed a literal `\n` (never parsed — `parseDsl` splits on real newlines). README corrected to a verified single-intent command; multi-line inputs use `--file`.
+
+## 3. Master QA Matrix (QA-01..QA-09)
+
+5-col table per step §2.2: `Device / OS / Browser | Tier / Backend (?diag=1) | MEMORY Result | BRAIN Result (Cold / Reply / RAM) | P0 Blocker? (Y/N)`
+
+| Row | Device / OS / Browser | Tier / Backend (?diag=1) | MEMORY Result | BRAIN Result (Cold / Reply / RAM) | P0 Blocker? (Y/N) |
+| :-- | :--- | :--- | :--- | :--- | :--- |
+| QA-01 | Desktop, Windows 11 Pro, Chrome/Edge (author's reference machine) | PASS by human assertion (recorded 2026-12-11 pre-planning; `?diag=1` tier/backend re-verified during execution) | PASS — 1-Click boot, `Silly Brain`↔`Smart Brain`, `[]`, `abstain` all exercised | PASS — cold < 60 s, reply < 30 s, RAM < 1.75 GB, F5 0 MB (human-asserted; exact timings re-measured during execution) | N |
+| QA-01b | Mobile device, responsive layout | PASS by human assertion — 3-breakpoint layout, 4-tab mobile switcher, no nested scroll traps (screenshots not retained) | PASS | Mobile Guard default (SAFE_GUARD) verified playable | N |
+| QA-02 | Desktop Chrome/Edge + watchdog scenarios | pending | pending | pending | pending |
+| QA-03 | Desktop Chrome/Edge (OPFS/multi-tab) | pending | pending | pending | pending |
+| QA-04 | 2 clean CLI machines | pending | pending | pending | pending |
+| QA-05 | Physical iPhone, iOS Safari | pending | pending | pending | pending |
+| QA-06 | macOS Safari + Firefox Desktop | pending | pending | pending | pending |
+| QA-07 | Android Chrome (mid-range) | pending | pending | pending | pending |
+| QA-08 | In-App WebViews + Brave | pending | pending | pending | pending |
+| QA-09 | — | N/A — Phase 3 cut (`VITE_ENABLE_PHASE3_* = false`) | — | — | — |
+
+Evidence capture per row: device/OS/browser, tier/backend from `?diag=1`, MEMORY result, BRAIN cold/reply/RAM, P0 blocker Y/N + screenshot filenames.

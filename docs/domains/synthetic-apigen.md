@@ -122,7 +122,7 @@ The **5% Pilot Run** (`400` Task A + `160` Task B) runs **`100% deepseek-v4.1-fl
    * Deterministically sample valid `BreederQueryIR` + gold DSL strings directly from `data/pokedex.rl` (including deliberately impossible constraint bundles for Category 4).
    * Execute them in-process via `packages/core` + `@relate/relate` to produce verified `SolveResponse` and `BrainTop1Payload` at zero API cost.
    * Prompt the routed teacher (`deepseek-v4.1-flash` on pilot; §2.2 weighted `85/15` split on full run) to synthesize a natural English `user_query` using a rotated **style register matrix** (`direct`, `gamer_slang`, `terse_terminal`, `uncertain_indirect`, `mild_typo`).
-   * For rows selected into Task B, prompt the routed teacher to synthesize concise English prose (**target 45–85 tokens**) grounded strictly in `BrainTop1Payload` (including a natural cue to open *Eyes* whenever `total_solutions > 1`).
+   * For rows selected into Task B, prompt the routed teacher to synthesize concise English prose (**target 45–85 tokens**) grounded strictly in `BrainTop1Payload` (including a natural cue to open *MEMORY* whenever `total_solutions > 1`).
 2. **Query-First (`abstain` — Category 5):**
    * Prompt the routed teacher (`100%` DeepSeek on pilot; `75/25` split with `gpt-oss:120b` on full run) to synthesize diverse *near-boundary* and *hard out-of-scope* English user prompts paired with gold `intent = abstain`.
 3. **Deduplication & Dynamic Nonces:**
@@ -146,7 +146,7 @@ Deterministic TypeScript gates run first so `gemma4` API budget is spent strictl
 | :--- | :--- | :--- | :--- |
 | **Stage 1 · Format & Entity Checker** | Deterministic TS (`$0`) | Parses under `contracts/dsl.gbnf` and `parseDsl()`; all entities resolve in `catalog.ts`; zero out-of-schema flags or duplicate keys. | Non-empty text within soft word/char bounds; every catalog entity (Pokémon, Move, Ability, Nature, Egg Group) in prose exists in `BrainTop1Payload` or `user_query`; zero donor species/pairings introduced on `status == "empty"`. |
 | **Stage 2 · Real Execution Checker** | Deterministic TS + `data/pokedex.rl` (`$0`) | Compiles gold DSL to read-only Cypher and runs `packages/core` solver; asserts `status == "ok"` for positive categories, `status == "empty"` for Category 4, and valid multi-hop/Baby/regional metadata for Category 6. | Confirms bound `BrainTop1Payload` matches deterministic solver output for the linked `scenario_id`. |
-| **Stage 3 · Hostile Judge** | `gemma4` via Ollama Cloud (`PASS \| FAIL + reason_code`) | **Paraphrase ↔ Gold DSL Equivalence:** confirms `user_query` implies all and only the slots/constraints of the gold DSL (including negations and Mirror Herb/Ditto overrides) without ambiguity. | **Prose ↔ `BrainTop1Payload` Faithfulness:** confirms `donor -> bridge -> target` direction, accurate active constraints and `NOTES`, honest `[]` reporting with zero workaround inventions, concise tone, and *Eyes* cue when `total_solutions > 1`. |
+| **Stage 3 · Hostile Judge** | `gemma4` via Ollama Cloud (`PASS \| FAIL + reason_code`) | **Paraphrase ↔ Gold DSL Equivalence:** confirms `user_query` implies all and only the slots/constraints of the gold DSL (including negations and Mirror Herb/Ditto overrides) without ambiguity. | **Prose ↔ `BrainTop1Payload` Faithfulness:** confirms `donor -> bridge -> target` direction, accurate active constraints and `NOTES`, honest `[]` reporting with zero workaround inventions, concise tone, and *MEMORY* cue when `total_solutions > 1`. |
 
 #### Ollama Cloud API & Stage 3 `gemma4` Judge Contract
 

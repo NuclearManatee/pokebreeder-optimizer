@@ -25,8 +25,8 @@ elevator_pitch: >
   powered by RelateDB and a fine-tuned Qwen3.5-0.8B model. It pairs a persistent RelateDB graph
   (data/pokedex.rl for CLI inspection and @relate/relate-wasm in browser OPFS) with a
   deterministic TypeScript solver and GBNF-constrained flat DSL. Judges and players can explore
-  multi-hop Egg Group chains, evolution paths, and constraints immediately via Give me eyes (Graph
-  Viewer, Guided Terminal, Cypher Console) before activating Give me brain for natural-language
+  multi-hop Egg Group chains, evolution paths, and constraints immediately via MEMORY (Graph
+  Viewer, Guided Terminal, Cypher Console) before activating BRAIN for natural-language
   planning—backed by reproducible offline ETL, automated 13-metric evaluation, and strict IP
   compliance.
 ---
@@ -39,15 +39,15 @@ Optimizing Pokémon breeding in **Generation 9 (*Pokémon Scarlet & Violet* plus
 
 PokéBreeder solves this 100% offline with zero cloud LLM API keys through a **progressive-disclosure retro terminal** (*An Unofficial Offline Breeding-Graph Terminal for Pokémon*):
 
-1. **Give me eyes (Milestone 1 — Zero-LLM Graph Engine):** Hydrates `@relate/relate-wasm` in a dedicated Web Worker from a compressed OPFS seed and unlocks three immediate inspection surfaces:
+1. **MEMORY (Milestone 1 — Zero-LLM Graph Engine):** Hydrates `@relate/relate-wasm` in a dedicated Web Worker from a compressed OPFS seed and unlocks three immediate inspection surfaces:
    * **Graph Viewer:** Interactive typographic/geometric subgraph rendering multi-hop breeding chains and evolution routes.
    * **Guided Terminal:** Declarative form widgets + presets synced to canonical `BreederQueryIR` state, serving both desktop users and mobile devices in `SAFE_GUARD` mode.
    * **Cypher Console:** Direct read-only Cypher 25 execution against the in-browser RelateDB store.
-2. **Give me brain (Milestone 2 — Local 0.8B Natural-Language Orchestrator):** Lazy-loads `Qwen/Qwen3.5-0.8B` (`wllama v4.0`, WebGPU-first with WASM SIMD fallback) into a second Web Worker on user click, featuring a live **Silly Brain (base) <-> Brain Plus (fine-tuned)** switch and transparent `DSL -> Cypher -> Subgraph` traces.
-3. **Give me voice & Give me ears (Optional Phase 3 Stretch):** Tier-gated browser speech synthesis (`SpeechSynthesis` + procedural Web Audio earcons) and push-to-talk speech recognition (`SpeechRecognition`), governed by strict memory and deadline cut-lines.
+2. **BRAIN (Milestone 2 — Local 0.8B Natural-Language Orchestrator):** Lazy-loads `Qwen/Qwen3.5-0.8B` (`wllama v4.0`, WebGPU-first with WASM SIMD fallback) into a second Web Worker on user click, featuring a live **Silly Brain (base) <-> Smart Brain (fine-tuned)** switch and transparent `DSL -> Cypher -> Subgraph` traces.
+3. **VOICE & SPEECH (Optional Phase 3 Stretch):** Tier-gated browser speech synthesis (`SpeechSynthesis` + procedural Web Audio earcons) and push-to-talk speech recognition (`SpeechRecognition`), governed by strict memory and deadline cut-lines.
 
-### Core Design Principle: "Full in Eyes, Top-1 in Brain"
-* The deterministic TypeScript solver deduplicates evolutionary families and sorts **100%** of valid solutions via 4 intent-specific lexicographic comparators (5/4/5/3 keys), exposing the entire ranked set to *Eyes*.
+### Core Design Principle: "Full in MEMORY, Top-1 in BRAIN"
+* The deterministic TypeScript solver deduplicates evolutionary families and sorts **100%** of valid solutions via 4 intent-specific lexicographic comparators (5/4/5/3 keys), exposing the entire ranked set to *MEMORY*.
 * Task B prose generation receives **at most 1 action-oriented solution (`shown: 0 | 1`)** inside a nonce-delimited `<SOLVER_RESULT>` block (`CORE.3-R`), eliminating cross-option entity mixing on a 0.8B model and keeping WASM prefill latency predictable.
 * Impossible constraint bundles return `status: "empty"` (`[]`) with zero silent constraint relaxation; out-of-scope queries (`intent: "abstain"`) short-circuit to a deterministic static refusal pool with zero database or Task B LLM calls.
 
@@ -71,7 +71,7 @@ PokéBreeder uses **RelateDB** in a **dual-store parity architecture** backed by
 The repository uses **native `npm` (Node >= 22) and `npm workspaces`** with strict unidirectional dependencies (`TS` everywhere; **Python isolated exclusively inside `ml/`**):
 
 ```text
-User Query (Chat / Voice) ──► [wllama Worker: Task A + dsl.gbnf] ──► Flat DSL
+User Query (Chat / Speech) ──► [wllama Worker: Task A + dsl.gbnf] ──► Flat DSL
                                                                         │
 Guided Terminal / Presets ──────────────────────► BreederQueryIR (direct, optional formatDsl() trace)
                                                                         │
@@ -89,7 +89,7 @@ Guided Terminal / Presets ──────────────────
                                               │                        CORE.3-R Dedup & Rank (5/4/5/3)
                                               │                             │                               │
                                               │                             ▼ (100% solutions)              ▼ (K = 1 Top-1)
-                                              │                      Eyes (Graph + Cards)      [wllama Worker: Task B]
+                                              │                      MEMORY (Graph + Cards)     [wllama Worker: Task B]
                                               │                                                             │
                                               └─────────────────────────────┬───────────────────────────────┘
                                                                             ▼
@@ -108,7 +108,7 @@ Guided Terminal / Presets ──────────────────
 | `apps/cli` | Node/TS CLI (`B05`) | Headless CLI (`@relate/relate` + local `llama-server`) delivering `< 5 min` reproducible parity with the Web App. |
 | `tools/etl`, `tools/synth`, `tools/eval` | Node/TS offline pipelines (`B01`, `B03a`/`B03b`, `B05`) | Offline PokéAPI submodule ETL (`update = none`), Program-First + 3-stage APIGen synthetic pipeline (`deepseek-v4.1-flash` + `gpt-oss:120b` + `gemma4`), and 13-metric Golden Eval harness. |
 | `infra/local-test-lab` & `scripts/` | Docker + Node ops (`B00`, `B06`, `B07a1`, `B07a2`, `B07b`, `B13`) | RustFS + Toxiproxy + Caddy TLS + Playwright chaos lab, R2 atomic publisher, deploy header auditor, and repo hygiene/license gates. |
-| `tests/e2e/` | Playwright suites (`B06`–`B09`) | Chaos (`infra-chaos.spec.ts`) and Eyes/Brain end-to-end verification. |
+| `tests/e2e/` | Playwright suites (`B06`–`B09`) | Chaos (`infra-chaos.spec.ts`) and MEMORY/BRAIN end-to-end verification. |
 | `ml/` | Ephemeral Python on RunPod (`B04a`/`B04b`) | Sole Python zone (`01_token_ledger.py`, `02_train_lora_qat.py`, `03_export_gguf.sh`); zero domain logic, zero vendored `unsloth*` code, zero tracked weights. |
 
 ---
@@ -128,7 +128,7 @@ All technical specifications are normalized into 11 single-source-of-truth domai
 | `domain-eval-and-cli` | `docs/domains/eval-and-cli.md` | 250-case Golden Eval Set, 13 Go/No-Go metrics, `wllama` parity gate, headless CLI (`apps/cli`). |
 | `domain-infra-wasm-r2` | `docs/domains/domain-infra-wasm-r2.md` | `COOP`/`COEP`, R2 atomic `manifest.json`, OPFS `Range: 206`, Crash-Sentinel, `LOCAL-TEST-LAB`. |
 | `domain-ui-decoupling` | `docs/domains/ui-decoupling.md` | `BreederQueryIR`, `TerminalSchema`, geometric `GraphScene`, `BreederEnginePort`, `MockBreederEngine`. |
-| `domain-ui-design-system` | `docs/domains/ui-design-system.md` | Visual design tokens (Tailwind CSS v4 `@theme` cyan/cobalt workbench), COEP-safe self-hosted typography, 3-breakpoint responsive grid, non-WebGL Graph Viewer (`M1.3`), ARIA 1.2 Guided Breeder UX, runtime error/recovery UI states, WCAG 2.2 AA accessibility, and Phase 3 *Voice*/*Ears* controls (paired with `docs/asset/ui-mock.html`). |
+| `domain-ui-design-system` | `docs/domains/ui-design-system.md` | Visual design tokens (Tailwind CSS v4 `@theme` cyan/cobalt workbench), COEP-safe self-hosted typography, 3-breakpoint responsive grid, non-WebGL Graph Viewer (`M1.3`), ARIA 1.2 Guided Breeder UX, runtime error/recovery UI states, WCAG 2.2 AA accessibility, and Phase 3 *VOICE*/*SPEECH* controls (paired with `docs/asset/ui-mock.html`). |
 | `domain-audio-voice-ears` | `docs/domains/domain-audio-voice-ears.md` | Optional Phase 3 TTS/STT adapters, procedural Web Audio earcons, `AudioCoordinator`, cut-line. |
 
 * **Recommended Reading Path for Hackathon Judges:** `docs/OVERVIEW.md` -> `docs/steps/GRAPH.md` -> `docs/domains/schema-gen9-relate.md` -> `docs/domains/solver-ranking.md` -> `docs/domains/eval-and-cli.md`.

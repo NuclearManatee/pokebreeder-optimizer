@@ -26,7 +26,7 @@ elevator_pitch: >
   (tools/eval), 20-case Playwright wllama browser parity gate, and headless Node/TypeScript CLI
   (apps/cli). Executing packages/core directly against the persistent data/pokedex.rl store via
   stateless llama-server and a cross-family gemma4 judge, B05 benchmarks Silly Brain against
-  fine-tuned Brain Plus builds (Q4_K_M, optional Q4_K_S, conditional iOS Q3_K_M) and emits
+  fine-tuned Smart Brain builds (Q4_K_M, optional Q4_K_S, conditional iOS Q3_K_M) and emits
   schema-validated Go/No-Go reports blocking Cloudflare R2 promotion. The same headless CLI lets
   hackathon judges inspect RelateDB and verify web-app parity from a fresh clone in under five
   minutes.
@@ -54,7 +54,7 @@ elevator_pitch: >
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
-- **In Scope:** Authoring the fixed 250-case `contracts/golden-eval.jsonl`, implementing `tools/eval` (native `llama-server` stateless runner, deterministic `catalog.ts` & solver equivalence scorers, `gemma4` hostile judge, 20-case Playwright `wllama v4.0` parity test, report generator), implementing `apps/cli` (headless RelateDB + `llama-server` runner), executing `Silly Brain` vs. `Brain Plus` (`Q4_K_M`, optional `Q4_K_S`, conditional `Q3_K_M`) benchmarks, and promoting `docs/reports/eval-report-final.json` + `docs/reports/comparison-summary.md`.
+- **In Scope:** Authoring the fixed 250-case `contracts/golden-eval.jsonl`, implementing `tools/eval` (native `llama-server` stateless runner, deterministic `catalog.ts` & solver equivalence scorers, `gemma4` hostile judge, 20-case Playwright `wllama v4.0` parity test, report generator), implementing `apps/cli` (headless RelateDB + `llama-server` runner), executing `Silly Brain` vs. `Smart Brain` (`Q4_K_M`, optional `Q4_K_S`, conditional `Q3_K_M`) benchmarks, and promoting `docs/reports/eval-report-final.json` + `docs/reports/comparison-summary.md`.
 - **Out of Scope (Non-Goals):** Modifying `contracts/dsl.gbnf` or `packages/core` solver rules (`B02`), modifying synthetic training splits (`B03a`/`B03b`), running RunPod training (`B04a`/`B04b`), or uploading production weights to R2 (`B07b`).
 - **Hard Invariants:**
   - **Zero Logic Drift (`domain-eval-and-cli` §1):** Both `tools/eval` and `apps/cli` run in Node/TypeScript (`npm` native, Node >= 22) importing `packages/core` and `packages/relate-node` directly over `data/pokedex.rl`.
@@ -76,7 +76,7 @@ elevator_pitch: >
 3. **Headless Judge CLI (`D4` — `apps/cli`):**
    - Exposes both direct RelateDB inspection (read-only Cypher or structured `BreederQueryIR` plans on `data/pokedex.rl` with zero LLM required) and full end-to-end NL inference via local/Docker `llama-server` (`--llama-url`), with cross-platform `< 2 min` `llama-server` setup (`Windows`/`macOS`/`Linux`) so judges reach a verified result from `git clone` in `< 5 minutes` (`QA-04`).
 4. **Report Promotion & Failure Trace Audit (`D5`, `D6`):**
-   - Iterative runs write to gitignored `artifacts/eval/`; the promoted run writes tracked `docs/reports/eval-report-final.json`, `docs/reports/comparison-summary.md` (*Silly Brain* vs. *Brain Plus* across all 13 metrics), and `docs/reports/failures-<role>-<quant>.jsonl` (`D6`), unlocking `scripts/r2-publish.mjs` in `B07b`.
+   - Iterative runs write to gitignored `artifacts/eval/`; the promoted run writes tracked `docs/reports/eval-report-final.json`, `docs/reports/comparison-summary.md` (*Silly Brain* vs. *Smart Brain* across all 13 metrics), and `docs/reports/failures-<role>-<quant>.jsonl` (`D6`), unlocking `scripts/r2-publish.mjs` in `B07b`.
 
 ---
 
@@ -89,7 +89,7 @@ elevator_pitch: >
 | `D3` | `tools/eval/wllama-parity.spec.ts` | `tools/eval` | `tracked` | 20-case Playwright + `wllama v4.0` + `@relate/relate-wasm` OPFS parity & zero-hang gate (Metric #13). | `QG3` |
 | `D4` | `apps/cli/src/*` (`index.ts`, `direct-query.ts`, `brain-loop.ts`, `cli.test.ts`) | `apps/cli` | `tracked` | Headless Node/TS CLI (`npm run cli`) over `data/pokedex.rl` + optional `llama-server` (`< 5 min` judge setup). | `QG1` |
 | `D5` | `artifacts/eval/eval-report-<model>-<quant>.json` | `tools/eval` (`artifacts/`) | `gitignored` | Iterative local evaluation outputs prior to final freeze. | `QG2` |
-| `D6` | `docs/reports/eval-report-final.json`, `docs/reports/comparison-summary.md`, `docs/reports/failures-<role>-<quant>.jsonl` | Root (`docs/reports/`) | `tracked` | Promoted Go/No-Go report, *Silly Brain* vs. *Brain Plus* comparison table, and failure traces for R2 & Devpost. | `QG2`, `QG4` |
+| `D6` | `docs/reports/eval-report-final.json`, `docs/reports/comparison-summary.md`, `docs/reports/failures-<role>-<quant>.jsonl` | Root (`docs/reports/`) | `tracked` | Promoted Go/No-Go report, *Silly Brain* vs. *Smart Brain* comparison table, and failure traces for R2 & Devpost. | `QG2`, `QG4` |
 
 ---
 

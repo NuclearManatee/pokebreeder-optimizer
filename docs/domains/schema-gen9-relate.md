@@ -57,7 +57,7 @@ This document is the frozen domain and graph-schema specification (`F0.1`) for *
 1. **Cypher 25 / openCypher Portability:** All queries and schema definitions must run on both `@relate/relate` (Node) and `@relate/relate-wasm` (browser OPFS) using standard Cypher 25 without APOC or GDS plugins.
 2. **English-Only Offline Determinism:** ETL reads exclusively from the commit-pinned `vendor/pokeapi-api-data` submodule (`update = none`) using English (`en`) names only, with zero network calls during build.
 3. **Dual-Store Parity:** `data/pokedex.rl` (`@relate/relate`) and the compressed browser seed (`artifacts/db/pokedex-seed-<hash>.json.gz` loaded into `@relate/relate-wasm`) must produce identical results across the full Golden Cypher suite.
-4. **Strict Closed Boundary to Solver & UI:** Ranking, deduplication, and `K = 1` Brain payload serialization are governed by `domain-solver-ranking` (`CORE.3-R`, superseding the earlier `K = 5` draft); DSL syntax and `BreederQueryIR` contracts live in `domain-dsl-and-contracts`.
+4. **Strict Closed Boundary to Solver & UI:** Ranking, deduplication, and `K = 1` BRAIN payload serialization are governed by `domain-solver-ranking` (`CORE.3-R`, superseding the earlier `K = 5` draft); DSL syntax and `BreederQueryIR` contracts live in `domain-dsl-and-contracts`.
 
 ---
 

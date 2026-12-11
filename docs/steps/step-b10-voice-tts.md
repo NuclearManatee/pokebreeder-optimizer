@@ -1,6 +1,6 @@
 ---
 id: "step-b10-voice-tts"
-title: "B10 · Give Me Voice — Optional TTS & Procedural Earcons (Stretch L1)"
+title: "B10 · VOICE — Optional TTS & Procedural Earcons (Stretch L1)"
 kind: "step"
 viewer_visibility: "primary"
 done: false
@@ -18,34 +18,34 @@ okf:
     - "step-b11-ears-stt"
     - "step-b12-qa-cross-device"
 elevator_pitch: >
-  Implements PokéBreeder's optional Give me voice module (Phase 3 Level 1) inside
+  Implements PokéBreeder's optional VOICE module (Phase 3 Level 1) inside
   apps/web/src/infra/audio/, pairing zero-RAM localService-first SpeechSynthesis with procedural
   Web Audio API terminal earcons. Gated behind a mandatory hackathon entry check and feature
   flags (VITE_ENABLE_PHASE3_VOICE), it strips Markdown and Cypher syntax, chunks speech under
   180 characters to prevent Chromium hangs, unlocks Safari/iOS playback synchronously from user
   gestures, and coordinates mutual exclusion with microphone input. Strict timebox and memory
-  cutoffs ensure core Eyes and Brain Plus stability is never compromised.
+  cutoffs ensure core MEMORY and Smart Brain stability is never compromised.
 ---
 
-# B10 · Give Me Voice — Optional TTS & Procedural Earcons (Stretch L1)
+# B10 · VOICE — Optional TTS & Procedural Earcons (Stretch L1)
 
 ## 1. Inputs & Preconditions
 
 | ID | Input / Specification | Type | Source (`okf` / Path) | Pre-Flight Check |
 | :--- | :--- | :--- | :--- | :--- |
 | `I1` | Optional audio architecture, tier gating, sanitizer, earcons & cut-line spec | `Domain Spec` | `domain-audio-voice-ears` (`docs/domains/domain-audio-voice-ears.md` §§1–4) | Read §§1–4; confirm `VoiceAdapter`, `EarconSynth`, `<= 180` char chunking, and cut-line rules. |
-| `I1b` | `OUT-C` Hardware Bay slot, Service Manual & iOS `[ Read aloud ]` UI | `Domain Spec` | `domain-ui-design-system` (`docs/domains/ui-design-system.md` §§2.4, 3.5) | Confirm `OUT-C` sibling button/`[i]` pattern, `STANDBY` cut-line, and `SAFE_GUARD` `[ Read aloud ]`. |
+| `I1b` | `VOICE` Hardware Bay slot, Service Manual & iOS `[ Read aloud ]` UI | `Domain Spec` | `domain-ui-design-system` (`docs/domains/ui-design-system.md` §§2.4, 3.5) | Confirm `VOICE` sibling button/`[i]` pattern, `STANDBY` cut-line, and `SAFE_GUARD` `[ Read aloud ]`. |
 | `I2` | Hardware device tiers (`FULL`, `CONSERVATIVE`, `SAFE_GUARD`) | `Domain Spec` | `domain-infra-wasm-r2` (`docs/domains/domain-infra-wasm-r2.md` §3.1) | Confirm tier outputs exposed by `probeBootCapabilities()` / `preflightBrain()`. |
 | `I3` | Audio IP & asset licensing exclusions | `Domain Spec` | `domain-licensing-and-ip` (`docs/domains/licensing-and-ip.md` §§1, 3.3) | Confirm zero Pokémon cries/rips and permissive-only licenses for any optional Level 3 WASM voice. |
-| `I4` | Milestone 1b (*Eyes*) live on Netlify under `COOP`/`COEP` | `Artifact` | `step-b08b-ui-eyes-wasm` (`apps/web`) | **Mandatory Entry Gate:** verify *Eyes* + *Guided Terminal* + *Graph Viewer* live with `crossOriginIsolated === true`. |
-| `I5` | Milestone 2b (*Brain Plus* promoted & within Chrome Desktop budget) | `Artifact` | `step-b09b-ui-brain-promotion` (`apps/web`) | **Mandatory Entry Gate:** verify *Brain Plus* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM) before **Dec 10, 14:00 CET**. |
+| `I4` | Milestone 1b (*MEMORY*) live on Netlify under `COOP`/`COEP` | `Artifact` | `step-b08b-ui-eyes-wasm` (`apps/web`) | **Mandatory Entry Gate:** verify *MEMORY* + *Guided Terminal* + *Graph Viewer* live with `crossOriginIsolated === true`. |
+| `I5` | Milestone 2b (*Smart Brain* promoted & within Chrome Desktop budget) | `Artifact` | `step-b09b-ui-brain-promotion` (`apps/web`) | **Mandatory Entry Gate:** verify *Smart Brain* (`Q4_K_M`) live on R2 and Chrome E2E passes (`< 60 s` load, `< 30 s` reply, `< 1.75 GB` RAM) before **Dec 10, 14:00 CET**. |
 
 ---
 
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
-- **In Scope:** Implementing `apps/web/src/infra/audio/` (`types.ts`, `gating.ts`, `text-sanitizer.ts`, `earcons.ts`, `native-voice.adapter.ts`, voice/earcon paths of `coordinator.ts`, optional Level 3 `wasm/piper-voice.adapter.ts` only if core + Levels 1–2 close by Dec 9 evening), wiring the *Give me voice* activation placard, Stop button, and manual *"Read aloud"* button (`SAFE_GUARD` / iOS), and adding unit tests.
+- **In Scope:** Implementing `apps/web/src/infra/audio/` (`types.ts`, `gating.ts`, `text-sanitizer.ts`, `earcons.ts`, `native-voice.adapter.ts`, voice/earcon paths of `coordinator.ts`, optional Level 3 `wasm/piper-voice.adapter.ts` only if core + Levels 1–2 close by Dec 9 evening), wiring the *VOICE* activation placard, Stop button, and manual *"Read aloud"* button (`SAFE_GUARD` / iOS), and adding unit tests.
 - **Out of Scope (Non-Goals):** Implementing microphone STT (`B11`), importing audio code into `packages/core`, extracting Pokémon cries/jingles (`PokeAPI/cries`), or using `Kokoro-82M` (`kokoro-js`).
 - **Hard Invariants:**
   - **Strict Entry Gate & Cut-Line (`domain-audio-voice-ears` §3.5):** Do not write Phase 3 code until `I4` and `I5` are green. Keep `VITE_ENABLE_PHASE3_VOICE=false` by default; cut immediately at **Dec 10, 14:00 CET** if core milestones slip or if Level 3 exceeds `1.75 GB` total tab RAM / `10 s` cold audio load.
@@ -66,8 +66,8 @@ elevator_pitch: >
    - `EarconSynth` unlocks `AudioContext` synchronously inside user gesture handlers and synthesizes the 7 procedural *Field Unit* cues (`domain-audio-voice-ears` §3.4) with mute toggle support.
 3. **Native Voice Adapter, Coordinator & UI Controls (`D3`, `D4`):**
    - `NativeVoiceAdapter` primes WebKit synchronously on click/tap (`speechSynthesis.cancel()` + silent `" "` utterance at `volume = 0`), queues `<= 180`-char chunks sequentially, and supports immediate `stop()` / `AbortSignal` cancellation.
-   - `AudioCoordinator` enforces mutual exclusion (canceling active *Ears* capture before speaking) and auto-speaks `EngineTurnResult.prose` or `staticMessage` (`abstain`) only when `allowAutoSpeakAfterInference === true`.
-   - `OUT-C` (`Synth-Out`) uses the sibling button + `[i]` Service Manual pattern (`STANDBY` / `MUTED` / `ONLINE` / `SPEAKING` / `UNAVAILABLE`), rendering **`OPTIONAL HARDWARE · STANDBY`** when `VITE_ENABLE_PHASE3_VOICE=false` and an explicit **`[ Read aloud ]`** priming button on completed responses under iOS `SAFE_GUARD` (`domain-ui-design-system` §§2.4, 3.5).
+   - `AudioCoordinator` enforces mutual exclusion (canceling active *SPEECH* capture before speaking) and auto-speaks `EngineTurnResult.prose` or `staticMessage` (`abstain`) only when `allowAutoSpeakAfterInference === true`.
+   - `VOICE` (`Synth-Out`) uses the sibling button + `[i]` Service Manual pattern (`STANDBY` / `MUTED` / `ONLINE` / `SPEAKING` / `UNAVAILABLE`), rendering **`OPTIONAL HARDWARE · STANDBY`** when `VITE_ENABLE_PHASE3_VOICE=false` and an explicit **`[ Read aloud ]`** priming button on completed responses under iOS `SAFE_GUARD` (`domain-ui-design-system` §§2.4, 3.5).
 
 ---
 
@@ -78,7 +78,7 @@ elevator_pitch: >
 | `D1` | `apps/web/src/infra/audio/{types.ts,gating.ts}` | `apps/web` | `tracked` | Audio TypeScript interfaces, `probeBrowserSpeech(700)`, and 3-tier `AudioCapabilityMatrix` resolver. | `QG1`, `QG2` |
 | `D2` | `apps/web/src/infra/audio/{text-sanitizer.ts,earcons.ts}` | `apps/web` | `tracked` | Markdown/Cypher sanitizer, `<= 180`-char anti-stall chunker, and 7 procedural Web Audio API earcons. | `QG1` |
 | `D3` | `apps/web/src/infra/audio/{native-voice.adapter.ts,coordinator.ts}` (+ optional `wasm/piper-voice.adapter.ts`) | `apps/web` | `tracked` | `localService`-first `SpeechSynthesis` queue, Safari gesture priming, `AudioCoordinator` mutual exclusion, optional Level 3 Piper. | `QG1`, `QG2` |
-| `D4` | `apps/web/src/components/audio/VoiceModuleControls.tsx` (wired in `TerminalShell.tsx`) | `apps/web` | `tracked` | *Give me voice* placard, `LOCAL OS VOICE` / `SYSTEM VOICE (NON-LOCAL)` badge, Stop button, tap-triggered *"Read aloud"* on `SAFE_GUARD`, feature-flag standby state. | `QG2`, `QG3` |
+| `D4` | `apps/web/src/components/audio/VoiceModuleControls.tsx` (wired in `TerminalShell.tsx`) | `apps/web` | `tracked` | *VOICE* placard, `LOCAL OS VOICE` / `SYSTEM VOICE (NON-LOCAL)` badge, Stop button, tap-triggered *"Read aloud"* on `SAFE_GUARD`, feature-flag standby state. | `QG2`, `QG3` |
 | `D5` | `apps/web/src/infra/audio/__tests__/{text-sanitizer,gating,coordinator}.test.ts` | `apps/web` | `tracked` | Unit test suite covering chunking (`<= 180` chars), tier gating, Safari/WebView rules, and coordinator locks. | `QG1` |
 
 ---

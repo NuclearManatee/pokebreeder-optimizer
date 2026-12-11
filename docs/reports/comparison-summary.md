@@ -1,4 +1,4 @@
-# Silly Brain vs Brain Plus — 13-metric Go/No-Go comparison
+# Silly Brain vs Smart Brain — 13-metric Go/No-Go comparison
 
 Gate decisions: **silly_brain (Q4_K_M)**: BASELINE_ONLY (promotable_to_r2=false) · **brain_plus (Q4_K_M)**: HACKATHON_GO (promotable_to_r2=true)
 

@@ -51,10 +51,10 @@ This document is the single source of truth for the domain-agnostic browser runt
 
 ### Non-Negotiable Invariants
 1. **Strict Cross-Origin Isolation (`COOP` / `COEP`):** Production (`netlify.toml`), local preview (`apps/web/vite.config.ts`), and `LOCAL-TEST-LAB` (`Caddyfile`) must serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` so `crossOriginIsolated === true` and `SharedArrayBuffer` unlocks multi-threaded WASM. Zero third-party scripts, external CDN fonts, or unisolated media URLs may break `require-corp`.
-2. **Cloudflare R2 + Custom Domain as Primary Binary Origin:** Both merged GGUF weights (*Silly Brain* and *Brain Plus*) and the compressed RelateDB WASM seed (`pokedex-seed-<hash>.json.gz`) are served from Cloudflare R2 behind a Custom Domain (preferably a sibling subdomain of the app to minimize corporate firewall splits). Never serve the WASM DB seed or GGUF binaries as primary assets from Netlify Free (300 credits/month, 20 credits/GB) or Hugging Face Hub (CORS/redirect/rate-limit risks; HF Hub is an optional public mirror/model card only).
+2. **Cloudflare R2 + Custom Domain as Primary Binary Origin:** Both merged GGUF weights (*Silly Brain* and *Smart Brain*) and the compressed RelateDB WASM seed (`pokedex-seed-<hash>.json.gz`) are served from Cloudflare R2 behind a Custom Domain (preferably a sibling subdomain of the app to minimize corporate firewall splits). Never serve the WASM DB seed or GGUF binaries as primary assets from Netlify Free (300 credits/month, 20 credits/GB) or Hugging Face Hub (CORS/redirect/rate-limit risks; HF Hub is an optional public mirror/model card only).
 3. **Zero Unverified Asset Promotion:** `scripts/r2-publish.mjs` uploads content-addressed binaries first and updates `manifest.json` atomically last—only after validating `contracts/schemas/manifest.schema.json`, verifying matching `contract_version` / `dsl_gbnf_sha256`, confirming live Apache-2.0 legal notice URLs, and verifying a passing `eval-report.json` (`promotable_to_r2 === true`).
 4. **Domain-Agnostic Runtime Platform:** `apps/web/src/infra/` contains zero Pokémon domain logic, zero dual-model routing (no 350M/270M split), and zero Pokédex UI components. Verification runs in isolation through `apps/web/src/diag/DiagHarness.tsx` (`?diag=1`).
-5. **Dual Dedicated Web Workers & Non-Blocking Main Thread:** `@relate/relate-wasm` (*Eyes*) and `wllama v4.0` (*Brain*, lazy-loaded strictly on user action) run in separate ES module Web Workers communicating with the UI via a unified `ProgressBus` with `< 250 ms` anti-stall heartbeats.
+5. **Dual Dedicated Web Workers & Non-Blocking Main Thread:** `@relate/relate-wasm` (*MEMORY*) and `wllama v4.0` (*BRAIN*, lazy-loaded strictly on user action) run in separate ES module Web Workers communicating with the UI via a unified `ProgressBus` with `< 250 ms` anti-stall heartbeats.
 6. **Least-Privilege Cloud Operations:** Coding agents never receive a Netlify PAT (deploys flow through the repo-scoped Netlify GitHub App; optional Build Hook URL only) and receive strictly an R2 Object Read/Write S3 token scoped to a single bucket inside gitignored `.env.local`.
 
 ---
@@ -196,11 +196,11 @@ export interface BrainExecutionProfile {
 
 ### 3.1 Capability Detection, Device Tiering & Execution Profiles
 
-| Tier | Typical Hardware / Environment | Default *Eyes* Behavior | Default *Brain* Behavior |
+| Tier | Typical Hardware / Environment | Default *MEMORY* Behavior | Default *BRAIN* Behavior |
 | :--- | :--- | :--- | :--- |
 | **`FULL`** | Desktop (`>= 8 GB` RAM, `crossOriginIsolated === true`) | OPFS persistent store (fallback `in-memory` if restricted) | Allows `Q4_K_M` (~533 MB) or optional `Q4_K_S` (~508 MB); hardware WebGPU preferred, automatic `wasm-simd` / `wasm-compat` fallback. |
-| **`CONSERVATIVE`** | High-end mobile (`6+ GB` Android) or memory-constrained desktop | OPFS persistent store | Tighter memory/context profile; purges prior GGUF from OPFS before switching models (*Silly Brain* <-> *Brain Plus*). |
-| **`SAFE_GUARD`** | Physical iOS Safari (all models by default) & mid/low-range Android (`<= 4 GB` RAM) | Full *Eyes* + *Guided Terminal* + *Cypher Console* unlocked as primary path | Displays **Mobile Guard** diagnostic panel instead of auto-downloading weights. Optional explicit experimental opt-in loads `Q3_K_M` (~465–476 MB if non-null in manifest) with `kvCacheType: 'q8_0'`, `n_threads: 2`, `n_ctx: 768` (`768–1024`). |
+| **`CONSERVATIVE`** | High-end mobile (`6+ GB` Android) or memory-constrained desktop | OPFS persistent store | Tighter memory/context profile; purges prior GGUF from OPFS before switching models (*Silly Brain* <-> *Smart Brain*). |
+| **`SAFE_GUARD`** | Physical iOS Safari (all models by default) & mid/low-range Android (`<= 4 GB` RAM) | Full *MEMORY* + *Guided Terminal* + *Cypher Console* unlocked as primary path | Displays **Mobile Guard** diagnostic panel instead of auto-downloading weights. Optional explicit experimental opt-in loads `Q3_K_M` (~465–476 MB if non-null in manifest) with `kvCacheType: 'q8_0'`, `n_threads: 2`, `n_ctx: 768` (`768–1024`). |
 
 * **`navigator.deviceMemory === undefined | null` Fallback Rule (`tiering.ts`):** Because macOS Safari, iOS Safari, and Firefox omit `navigator.deviceMemory`, never fail closed to `SAFE_GUARD` on Desktop solely due to `deviceMemory == null`:
   * **Desktop OS (`macOS` / `Windows` / `Linux`, `!isIOS`, `!isAndroid`, `!isInAppWebView`):** Resolve to **`FULL`** when `crossOriginIsolated === true` and `hardwareConcurrency >= 4` (otherwise `CONSERVATIVE`).
@@ -209,16 +209,16 @@ export interface BrainExecutionProfile {
 
 * **Hardware vs. Software WebGPU Filter:** Automatically reject software/fallback adapters (`isFallbackAdapter === true`, SwiftShader, Microsoft Basic Render Driver) and route to `wasm-simd` (or `wasm-compat`) without failing initialization.
 * **WebGPU Stall Watchdog:** If hardware WebGPU stalls or loses device context during init/inference for **12–15 s**, abort the GPU path, persist `localStorage['pokebreeder_gpu_blacklisted'] = '1'`, and recover automatically on CPU WASM.
-* **R2 Reachability Preflight:** Execute a **5-second `HEAD` probe** against the R2 Custom Domain before starting downloads. If blocked (corporate `.gguf` proxy filter or offline state), surface a clear warning and guide the user to *Eyes* / *Guided Terminal*.
-* **In-App WebView Guard:** Detect embedded mobile WebViews (Discord, WhatsApp, Slack) and display an *"Open in system browser"* banner while keeping *Eyes* accessible.
+* **R2 Reachability Preflight:** Execute a **5-second `HEAD` probe** against the R2 Custom Domain before starting downloads. If blocked (corporate `.gguf` proxy filter or offline state), surface a clear warning and guide the user to *MEMORY* / *Guided Terminal*.
+* **In-App WebView Guard:** Detect embedded mobile WebViews (Discord, WhatsApp, Slack) and display an *"Open in system browser"* banner while keeping *MEMORY* accessible.
 
 ### 3.2 Atomic OPFS Resumable Streaming & Storage Lifecycle
 
-**Scope:** `opfsStreamer.ts` executes explicit `Range: 206` + `If-Range: ETag` `.part -> .ready` streaming (with `sizeBytes` + streaming SHA-256 via `hash-wasm`) for `pokedex-seed-<12-hex>.json.gz`, while `wllama.worker.ts` uses `wllama v4.0`'s native OPFS `CacheManager` (`useCache: true`, `parallelDownloads: 1` on low-RAM) guarded by pre-download quota checks (`(quota - usage) >= missingBytes * 1.3`), stale-hash GC on `Silly Brain` <-> `Brain Plus` switch, GGUF magic/integrity verification, and `clearAllCache()`. The lifecycle below applies to both paths.
+**Scope:** `opfsStreamer.ts` executes explicit `Range: 206` + `If-Range: ETag` `.part -> .ready` streaming (with `sizeBytes` + streaming SHA-256 via `hash-wasm`) for `pokedex-seed-<12-hex>.json.gz`, while `wllama.worker.ts` uses `wllama v4.0`'s native OPFS `CacheManager` (`useCache: true`, `parallelDownloads: 1` on low-RAM) guarded by pre-download quota checks (`(quota - usage) >= missingBytes * 1.3`), stale-hash GC on *Silly Brain* <-> *Smart Brain* switch, GGUF magic/integrity verification, and `clearAllCache()`. The lifecycle below applies to both paths.
 
 **Resumable GGUF Decision Gate (`B07a2`):** before wiring the 533 MB GGUF path, run a 15-minute spike on `wllama v4.0`'s `CacheManager`. If it does not expose `.part` byte offsets or HTTP `If-Range` resume, fall back to streaming GGUFs through `opfsStreamer.ts` (same `Range: 206` + `.part -> .ready` + SHA-256) and pass the verified OPFS `File`/`Blob` to `wllama.loadModel([file])`. Record the chosen mechanism in `B07a2 QG2-B` and align `B09a`/`B09b` / `ui-design-system.md` §3.3 assertions to it.
 
-1. **Pre-Download Quota & Switch GC:** Before streaming any GGUF, check `navigator.storage.estimate()` for sufficient residual quota (switching between *Silly Brain* and *Brain Plus* can otherwise approach ~1.06 GB). On `CONSERVATIVE` / `SAFE_GUARD`—and during model switching—purge stale `.gguf` and `.part` files whose hash does not match the active target before streaming.
+1. **Pre-Download Quota & Switch GC:** Before streaming any GGUF, check `navigator.storage.estimate()` for sufficient residual quota (switching between *Silly Brain* and *Smart Brain* can otherwise approach ~1.06 GB). On `CONSERVATIVE` / `SAFE_GUARD`—and during model switching—purge stale `.gguf` and `.part` files whose hash does not match the active target before streaming.
 2. **Resumable Chunked Fetch (`Range: 206` + `If-Range: ETag`):** Stream downloads directly into an OPFS temporary file (`<filename>.part`). On mid-download network drop, resume from the persisted byte offset sending `Range: bytes=<offset>-` and `If-Range: <ETag>` so ETag changes restart cleanly while valid drops resume without re-fetching from `0 MB`.
 3. **Atomic Verification & Promotion (`.part` -> `.ready`):** Before promoting `.part` to `.ready`, verify:
    * Exact byte length matching `manifest.json` (`sizeBytes`).
@@ -226,19 +226,19 @@ export interface BrainExecutionProfile {
    * Streaming SHA-256 digest (`hash-wasm`) matching `manifest.json` (`sha256`).
    * Incomplete or corrupted `.part` files are never promoted.
 4. **RelateDB Seed Cache Invalidation (`seed_hash` Marker) & Reload Reset:**
-   * Persist the hydrated seed's `<12-hex>` hash in an OPFS metadata marker (e.g., `pokedex.seed_hash`) inside `relate.worker.ts`. On every *Eyes* boot, compare `manifest.database.seed` hash against OPFS `seed_hash`: if equal, open the cached OPFS store (`0 MB` fetched); if mismatched, wipe the stale OPFS DB directory and stream/re-hydrate the new seed automatically without requiring manual cache reset.
+   * Persist the hydrated seed's `<12-hex>` hash in an OPFS metadata marker (e.g., `pokedex.seed_hash`) inside `relate.worker.ts`. On every *MEMORY* boot, compare `manifest.database.seed` hash against OPFS `seed_hash`: if equal, open the cached OPFS store (`0 MB` fetched); if mismatched, wipe the stale OPFS DB directory and stream/re-hydrate the new seed automatically without requiring manual cache reset.
    * Subsequent reloads (`F5`) hydrate directly from OPFS (`0 MB` fetched from R2). A user-accessible *"Clear local cache / OPFS"* control wipes stored DB + GGUF artifacts cleanly for fresh re-initialization.
 
 ### 3.3 Multi-Tab Locking & Crash-Sentinel State Machine
 
 * **Multi-Tab Storage Guard (`navigator.locks` `'pokebreeder-storage'`):**
   * Tab A acquires an exclusive Web Lock named `'pokebreeder-storage'` before opening writable OPFS sync access handles (`@relate/relate-wasm` / downloader).
-  * If Tab B fails to acquire `'pokebreeder-storage'`, it never touches OPFS sync handles (preventing `NoModificationAllowedError`); instead it boots *Eyes* in `in-memory` mode (*EPHEMERAL RAM STORE*) and displays the banner *"TERMINAL ALREADY ACTIVE IN ANOTHER TAB"*.
-* **Incognito / Restricted OPFS Fallback:** If OPFS APIs or writable handles are unavailable (e.g., private browsing), *Eyes* automatically falls back to `in-memory` storage without crashing.
+  * If Tab B fails to acquire `'pokebreeder-storage'`, it never touches OPFS sync handles (preventing `NoModificationAllowedError`); instead it boots *MEMORY* in `in-memory` mode (*EPHEMERAL RAM STORE*) and displays the banner *"TERMINAL ALREADY ACTIVE IN ANOTHER TAB"*.
+* **Incognito / Restricted OPFS Fallback:** If OPFS APIs or writable handles are unavailable (e.g., private browsing), *MEMORY* automatically falls back to `in-memory` storage without crashing.
 * **Crash-Sentinel (Anti-Jetsam / Anti-LMK Reload Loop):**
   * Before initializing `wllama`, persist `brain_boot_state = 'loading'` in `sessionStorage` (`sessionStorage.setItem('brain_boot_state', 'loading')`), matching §3.1 and `ui-design-system.md` §3.3.
   * On clean worker ready, transition `brain_boot_state = 'ready'`.
-  * If iOS Jetsam or Android LMK terminates the tab mid-load, the next boot detects `brain_boot_state === 'loading'`, sets `previousBrainCrash = true`, transitions state to `'crashed'`, and blocks automatic model reload—keeping *Eyes* fully operational and requiring explicit user confirmation to retry.
+  * If iOS Jetsam or Android LMK terminates the tab mid-load, the next boot detects `brain_boot_state === 'loading'`, sets `previousBrainCrash = true`, transitions state to `'crashed'`, and blocks automatic model reload—keeping *MEMORY* fully operational and requiring explicit user confirmation to retry.
 * **Runtime UX Surfacing (`domain-ui-design-system` §3.3):** All runtime preflight warnings (`In-App WebView`, `Crash-Sentinel`, `!crossOriginIsolated`, `Multi-Tab OPFS Lock`, `QuotaExceededError`), 533 MB resumable download telemetry (`MB/s`, `ETA`, `Abort`/`Resume`), and typed error/recovery cards (`CONTRACT_VERSION_MISMATCH`, `R2_UNREACHABLE`, `OOM_GUARD`/`WASM_TRAP`) are visually specified in `domain-ui-design-system` §3.3.
 
 ### 3.4 Local Test Lab Architecture (`infra/local-test-lab/`, `B06`)
@@ -267,7 +267,7 @@ Mirrors production topology locally with zero cloud dependency and zero Python:
     * Slow 3G/tethering + Abort: `type: "bandwidth", attributes: { rate: 128 }` (KB/s) + `latency: 300` ms -> `< 250ms` progress heartbeat + `STOP / ABORT` leaves zero orphan OPFS files.
     * Rate limit `429`: Caddy route `https://r2.test/rate-limited/*` returns `429` with `Retry-After: 1` for the first 2 requests -> automatic backoff.
   * **Additional Chaos Scenarios in `infra-chaos.spec.ts`:** R2 `HEAD` `200` + `Accept-Ranges: bytes` + `ETag` & `Range: 0-1023` (`206`), `crossOriginIsolated === true` & `SharedArrayBuffer` with zero COEP console errors, `embedder.test` unisolated `<iframe>` (`crossOriginIsolated === false`, `n_threads: 1`, `"OPEN IN FULL TAB"`), multi-tab `navigator.locks` (`'pokebreeder-storage'`) + Incognito OPFS denial (`new RelateDb()` `EPHEMERAL_RAM_STORE`), iOS UA + pre-set `sessionStorage.brain_boot_state = 'loading'` (`SAFE_GUARD` + auto-boot blocked), Discord WebView UA banner, and headless Chromium SwiftShader rejection (`wasm-simd` fallback).
-  * **Optional P1 Cross-Engine Smoke Check:** Lightweight WebKit + Firefox Playwright smoke against `app.test/?diag=1` verifying `COOP`/`COEP`, `deviceMemory === undefined` tiering, and *Eyes* boot, while keeping Chromium as the primary Toxiproxy chaos engine (Linux WebKit does not emulate iOS Jetsam).
+  * **Optional P1 Cross-Engine Smoke Check:** Lightweight WebKit + Firefox Playwright smoke against `app.test/?diag=1` verifying `COOP`/`COEP`, `deviceMemory === undefined` tiering, and *MEMORY* boot, while keeping Chromium as the primary Toxiproxy chaos engine (Linux WebKit does not emulate iOS Jetsam).
 
 ---
 
@@ -277,19 +277,19 @@ Mirrors production topology locally with zero cloud dependency and zero Python:
 * **iOS Safari Infinite Reload Loop After Jetsam Kill:** Unprotected auto-resume of a 470–533 MB GGUF after an OS memory kill traps mobile users in a continuous crash loop. Guardrail: default iOS to `SAFE_GUARD` (Mobile Guard) and enforce Crash-Sentinel (`'loading'` -> `'crashed'`) so any tab kill halts auto-retry permanently until user override.
 * **Silent Software WebGPU Slowdowns:** Chrome/Edge on headless VMs or outdated GPU drivers expose SwiftShader/Basic Render Driver as WebGPU adapters that crawl slower than WASM SIMD or hang shaders. Guardrail: explicitly reject software adapters during preflight and enforce the 12–15 s WebGPU watchdog with persistent `localStorage['pokebreeder_gpu_blacklisted'] = '1'`.
 * **Stale ETag Mid-Resume Corruption:** If an asset is overwritten mid-download without `If-Range`, concatenating bytes from two different object versions corrupts the GGUF. Guardrail: content-addressed immutable filenames (`<name>-<hash>`), `If-Range: <ETag>` on every `Range` request, and mandatory size + `0x47475546` magic + SHA-256 verification before promoting `.part` to `.ready`.
-* **Quota Exhaustion During *Silly Brain* <-> *Brain Plus* Toggle:** Keeping both 533 MB checkpoints simultaneously in OPFS can exceed browser quota on mid-tier laptops and mobile devices. Guardrail: `preflightBrain()` checks remaining quota and purges unreferenced `.gguf`/`.part` hashes before streaming the newly selected checkpoint.
-* **Corporate Firewall Blocking `.gguf` Downloads:** Proxies that allow `index.html` while dropping `.gguf` requests can leave users staring at an indefinite spinner. Guardrail: 5 s `HEAD` preflight detects unreachable R2 assets immediately and routes the user cleanly to *Eyes* / *Guided Terminal*.
+* **Quota Exhaustion During *Silly Brain* <-> *Smart Brain* Toggle:** Keeping both 533 MB checkpoints simultaneously in OPFS can exceed browser quota on mid-tier laptops and mobile devices. Guardrail: `preflightBrain()` checks remaining quota and purges unreferenced `.gguf`/`.part` hashes before streaming the newly selected checkpoint.
+* **Corporate Firewall Blocking `.gguf` Downloads:** Proxies that allow `index.html` while dropping `.gguf` requests can leave users staring at an indefinite spinner. Guardrail: 5 s `HEAD` preflight detects unreachable R2 assets immediately and routes the user cleanly to *MEMORY* / *Guided Terminal*.
 
 ---
 
 ## 5. Consuming Steps (`okf` Cross-Reference)
 
 * **`step-b06-local-test-lab` (B06):** Builds `infra/local-test-lab/` (`docker-compose.test.yml`, `Caddyfile`, `run-e2e.sh`), `scripts/docker-seed-r2.mjs`, and the Playwright chaos harness (`tests/e2e/infra-chaos.spec.ts`).
-* **`step-b07a1-infra-eyes` (B07a1):** Implements `netlify.toml`, `apps/web/vite.config.ts`, the Eyes half of `apps/web/src/infra/*` (`manifest`, preflight stages 1–2, tiering, storage guard, `ProgressBus`, seed streamer, `relate.worker`), and the Eyes controls of `apps/web/src/diag/DiagHarness.tsx`.
-* **`step-b07a2-infra-brain` (B07a2):** Implements `wllama.worker.ts`, Stage-3 `preflightBrain`, GGUF streaming/GC, Crash-Sentinel, WebGPU watchdog, Mobile Guard, and the Brain controls of `DiagHarness.tsx`.
+* **`step-b07a1-infra-eyes` (B07a1):** Implements `netlify.toml`, `apps/web/vite.config.ts`, the MEMORY half of `apps/web/src/infra/*` (`manifest`, preflight stages 1–2, tiering, storage guard, `ProgressBus`, seed streamer, `relate.worker`), and the MEMORY controls of `apps/web/src/diag/DiagHarness.tsx`.
+* **`step-b07a2-infra-brain` (B07a2):** Implements `wllama.worker.ts`, Stage-3 `preflightBrain`, GGUF streaming/GC, Crash-Sentinel, WebGPU watchdog, Mobile Guard, and the BRAIN controls of `DiagHarness.tsx`.
 * **`step-b07b-r2-publish` (B07b):** Implements `scripts/r2-publish.mjs` and `scripts/verify-deploy-headers.mjs`, and publishes/audits the production R2 `manifest.json`.
 * **`step-b08a-ui-eyes-mock` / `step-b08b-ui-eyes-wasm` (B08a / B08b):** Render the OPFS/`in-memory` status indicators and *"Clear local cache / OPFS"* control in the shell, then consume the RelateDB WASM Worker and `ProgressBus` once bound.
-* **`step-b09a-ui-brain-local` / `step-b09b-ui-brain-promotion` (B09a / B09b):** Consume the `wllama` Worker, `manifest.ts` model switch (*Silly Brain* <-> *Brain Plus*), Mobile Guard (`SAFE_GUARD`), Crash-Sentinel, and `Abort` controls, first on the pilot substitute and then on the live manifest.
+* **`step-b09a-ui-brain-local` / `step-b09b-ui-brain-promotion` (B09a / B09b):** Consume the `wllama` Worker, `manifest.ts` model switch (*Silly Brain* <-> *Smart Brain*), Mobile Guard (`SAFE_GUARD`), Crash-Sentinel, and `Abort` controls, first on the pilot substitute and then on the live manifest.
 * **`step-b10-voice-tts` (B10):** Consumes `DeviceTier` / `BootCapabilities` outputs from `probeBootCapabilities()` and `preflightBrain()` for tier-aware audio gating.
 * **`step-b12-qa-cross-device` (B12):** Validates `?diag=1`, WebGPU/WASM fallback (`QA-02`), Range 206 + OPFS + multi-tab (`QA-03`), physical iPhone `SAFE_GUARD` / `Q3_K_M` / Crash-Sentinel (`QA-05`), macOS Safari (`QA-06`), Android (`QA-07`), and WebViews/Brave (`QA-08`).
 * **`step-b13-submission-release` (B13):** Runs final `scripts/verify-deploy-headers.mjs <production-netlify-url>` audit and verifies atomic R2 `manifest.json` integrity during `B13-PRE`.

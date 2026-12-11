@@ -61,7 +61,7 @@ elevator_pitch: >
 - **Hard Invariants:**
   - **Pure Isomorphic `packages/core`:** Zero Node built-ins (`fs`, `path`, `crypto`), zero DOM/React imports, and zero `@relate/*` or `wllama` imports inside `packages/core`. All database access runs strictly through the injected `GraphRunner` interface.
   - **Strictly Read-Only Cypher 25 (`domain-dsl-and-contracts` §3.3):** Compiler emits parameterized read-only openCypher (`MATCH`/`OPTIONAL MATCH`/`WHERE`/`WITH`/`RETURN`/`ORDER BY`/`LIMIT`) and throws immediately on any write/schema clause (`CREATE`, `MERGE`, `SET`, `DELETE`, `DETACH`, `DROP`, `REMOVE`).
-  - **`CORE.3-R` Top-1 Brain & No-Relaxation (`domain-solver-ranking` §1):** Solver returns 100% deduplicated options in `SolveResponse.solutions` for *Eyes*, caps `BrainTop1Payload.shown` at `0 | 1` with fresh 6-hex nonces, and never relaxes constraints or computes dynamic `pruned` edges on `status === "empty"`.
+  - **`CORE.3-R` Top-1 BRAIN & No-Relaxation (`domain-solver-ranking` §1):** Solver returns 100% deduplicated options in `SolveResponse.solutions` for *MEMORY*, caps `BrainTop1Payload.shown` at `0 | 1` with fresh 6-hex nonces, and never relaxes constraints or computes dynamic `pruned` edges on `status === "empty"`.
   - **Deterministic `abstain` Short-Circuit:** `intent === "abstain"` bypasses Cypher compilation, RelateDB execution, and Task B prose generation, resolving directly to the static ~12-template refusal pool.
 
 ### 2.2 Architecture, Data Flow & Integration Notes
@@ -80,7 +80,7 @@ elevator_pitch: >
    - `solveAndRank(ir, runner)` executes parameterized Cypher via `GraphRunner`, performs evolutionary family deduplication (`domain-solver-ranking` §3.1), applies 4 intent-specific ascending lexicographic comparators (5/4/5/3 keys) with unique tie-breakers (§3.2–§3.3), and serializes `BrainTop1Payload` with action-oriented steps, domain `NOTES` (HA 60% rule, Everstone/Mints, non-Paldea regional Everstone, hatch steps), and a random 6-hex `<SOLVER_RESULT nonce="...">` wrapper.
 4. **UI Contracts, View-Model Mapper & `MockBreederEngine` (`D6`, `D7`):**
    - Exports `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`), declarative `TerminalFieldDescriptor[]` + `TerminalPreset[]` (`src/schema/`), and `mapSolveToTurnResult()` (`src/ui-mapper/`) producing purely typographic/geometric `GraphScene` + `ResultCard[]` (`domain-ui-decoupling` §2).
-   - Implements `MockBreederEngine` (`src/mock/`, ~15–20 Gen 9 fixtures) simulating *Silly Brain* vs. *Brain Plus*, `ProgressBus` heartbeats, `abstain` static templates, `[]` empty states, and iOS `SAFE_GUARD` profiles so `B08a` can execute immediately in parallel.
+   - Implements `MockBreederEngine` (`src/mock/`, ~15–20 Gen 9 fixtures) simulating *Silly Brain* vs. *Smart Brain*, `ProgressBus` heartbeats, `abstain` static templates, `[]` empty states, and iOS `SAFE_GUARD` profiles so `B08a` can execute immediately in parallel.
 
 ---
 
@@ -94,7 +94,7 @@ elevator_pitch: >
 | `D4` | `packages/core/src/compiler/*` (`cypher-compiler.ts`, `read-only-guard.ts`, `compiler.test.ts`) | `packages/core` | `tracked` | Parameterized read-only Cypher 25 compiler across all 3 solver intents & sub-modes + write-clause rejection tests. | `QG2`, `QG3` |
 | `D5` | `packages/core/src/solver/*` (`dedup.ts`, `ranking.ts`, `brain-payload.ts`, `solver.ts`, `ranking.test.ts`) | `packages/core` | `tracked` | `CORE.3-R` family deduplication, 4 intent-specific lexicographic comparators (5/4/5/3 keys), `[]` no-relaxation, `BrainTop1Payload` (`K = 1`) + 5 mandatory ranking invariants. | `QG2`, `QG3` |
 | `D6` | `packages/core/src/contracts/*` (`query-ir.ts`, `graph-vm.ts`, `terminal-schema.ts`, `engine-port.ts`; consumes `seed.ts` read-only), `src/schema/*`, `src/ui-mapper/*` | `packages/core` | `tracked` | Isomorphic TS interfaces (`BreederQueryIR`, `BreederEnginePort`, `EngineTurnResult`, `ProgressBus` interface), `TerminalFieldDescriptor[]`, `GraphScene` mapper, and Gate 2 probes for `B04a`/`B04b`. | `QG1`, `QG2` |
-| `D7` | `packages/core/src/mock/*` (`fixtures.ts`, `mock-engine.ts`, `mock-engine.test.ts`) | `packages/core` | `tracked` | Deterministic `MockBreederEngine` (~15–20 Gen 9 species, `ProgressBus`, *Silly*/*Plus*, `SAFE_GUARD`, `[]`, `abstain`) unblocking `B08a`. | `QG2` |
+| `D7` | `packages/core/src/mock/*` (`fixtures.ts`, `mock-engine.ts`, `mock-engine.test.ts`) | `packages/core` | `tracked` | Deterministic `MockBreederEngine` (~15–20 Gen 9 species, `ProgressBus`, *Silly Brain*/*Smart Brain*, `SAFE_GUARD`, `[]`, `abstain`) unblocking `B08a`. | `QG2` |
 
 ---
 
@@ -137,5 +137,5 @@ elevator_pitch: >
 - [x] All deliverables `D1..D7` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
 - [x] All Section 4.1 deliverable checks and blocking gates `QG1`–`QG4` pass with exit code `0`.
 - [x] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
-- [x] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` Brain payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
+- [x] Zero violations of Section 2.1 *Hard Invariants* (pure isomorphic `packages/core`, strictly read-only Cypher 25, `CORE.3-R` `K = 1` BRAIN payload, zero constraint relaxation or dynamic `pruned` edges on `[]`, deterministic `abstain` short-circuit).
 - [x] Handover ready to unblock `step-b03a-synth-pilot`, `step-b03b-synth-full`, `step-b04a-training-pilot`, `step-b04b-training-full`, `step-b05-eval-cli`, `step-b07a1-infra-eyes`, `step-b07a2-infra-brain`, `step-b07b-r2-publish`, `step-b08a-ui-eyes-mock`, `step-b08b-ui-eyes-wasm`, `step-b09a-ui-brain-local`, and `step-b09b-ui-brain-promotion`.

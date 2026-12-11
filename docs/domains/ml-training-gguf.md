@@ -64,7 +64,7 @@ This document is the frozen specification (`B4`) governing model fine-tuning, To
 
 | Artifact | Approx. Size | Target Role | Release Status |
 | :--- | :---: | :--- | :--- |
-| `pokebreeder-qwen3.5-0.8b-<contract_version>.q4_k_m.gguf` | ~533 MB | Primary Desktop (*Brain Plus*) & reference model | **Mandatory** |
+| `pokebreeder-qwen3.5-0.8b-<contract_version>.q4_k_m.gguf` | ~533 MB | Primary Desktop (*Smart Brain*) & reference model | **Mandatory** |
 | `pokebreeder-qwen3.5-0.8b-<contract_version>.q4_k_s.gguf` | ~508 MB | Optional compact 4-bit candidate (~25 MB savings, avoids 3-bit drop) | **Optional (<30s extra)** |
 | `pokebreeder-qwen3.5-0.8b-<contract_version>.q3_k_m.gguf` | ~465–476 MB | Experimental iOS candidate (~11–12% smaller; vocab embeddings cap 3-bit savings) | **Conditional (gated by B5 + physical iPhone QA)** |
 | `artifacts/models/training-report.json` | JSON | Validated against `contracts/schemas/training-report.schema.json`; records `run_id` (`^train-[0-9]{8}T[0-9]{6}Z-[a-z0-9-]+$`), `git_sha`, `contract_version`, hyperparameters, Token Ledger stats, Stage 1/2 val loss curves, Gate 3 smoke status, and GGUF SHA-256 + exact byte sizes (full Draft 2020-12 property breakdown below). | **Mandatory** |

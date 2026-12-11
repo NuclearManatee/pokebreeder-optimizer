@@ -1,6 +1,6 @@
 ---
 id: "domain-solver-ranking"
-title: "Domain · Deterministic Solver Ranking, Deduplication & Top-1 Brain Payload"
+title: "Domain · Deterministic Solver Ranking, Deduplication & Top-1 BRAIN Payload"
 kind: "domain"
 viewer_visibility: "primary"
 okf:
@@ -25,32 +25,32 @@ okf:
     - "step-b09b-ui-brain-promotion"
 elevator_pitch: >
   Defines PokéBreeder's deterministic deduplication, five-key lexicographic ranking, and Top-1
-  Brain payload architecture ("Full in Eyes, Top-1 in Brain"). Running identically across RelateDB
+  BRAIN payload architecture ("Full in MEMORY, Top-1 in BRAIN"). Running identically across RelateDB
   Node and browser WASM runtimes, the TypeScript solver collapses redundant evolutionary lineages,
   ranks all valid breeding chains, evolution paths, and egg bridges without ever relaxing user
-  constraints, and exposes the complete sorted set to the Eyes UI. Simultaneously, it serializes
+  constraints, and exposes the complete sorted set to the MEMORY UI. Simultaneously, it serializes
   at most one action-oriented solution inside a nonce-delimited payload for the 0.8B local LLM,
   preventing entity-mixing hallucinations and keeping WASM prefill latency predictable on
   constrained devices.
 ---
 
-# Domain · Deterministic Solver Ranking, Deduplication & Top-1 Brain Payload
+# Domain · Deterministic Solver Ranking, Deduplication & Top-1 BRAIN Payload
 
 ## 1. Scope & Normative Invariants
 
-This document is the frozen specification (`CORE.3-R`) governing evolutionary family deduplication, deterministic lexicographic ranking, empty-result handling, and the **Top-1 (`K = 1`) Brain payload contract** inside `packages/core` (isomorphic TypeScript shared across the Browser Worker, Node CLI, Synthetic Execution Checker, and Eval Harness). It permanently supersedes the earlier the frozen domain spec draft (`K = 5`).
+This document is the frozen specification (`CORE.3-R`) governing evolutionary family deduplication, deterministic lexicographic ranking, empty-result handling, and the **Top-1 (`K = 1`) BRAIN payload contract** inside `packages/core` (isomorphic TypeScript shared across the Browser Worker, Node CLI, Synthetic Execution Checker, and Eval Harness). It permanently supersedes the earlier the frozen domain spec draft (`K = 5`).
 
-### Core Architectural Principle: "Full in Eyes, Top-1 in Brain"
+### Core Architectural Principle: "Full in MEMORY, Top-1 in BRAIN"
 Passing multiple ranked options into a quantized sub-billion model (`Qwen3.5-0.8B` in `Q4_K_M` / `Q3_K_M` via `wllama`) induces cross-option entity mixing, inconsistent prose length during fine-tuning, and context/latency pressure under tight WASM budgets (notably iOS `n_ctx = 768–1024`). Decoupling UI completeness from LLM input resolves all three issues:
 1. **RelateDB + TS Solver (`packages/core`)** computes, deduplicates, and deterministically sorts **100%** of valid solutions.
-2. **Eyes (Graph Viewer + Result Cards)** receives the **full ranked list** (`solutions`) and highlights the Top-1 route by default while exposing all valid alternatives.
-3. **Brain (Task B · `Qwen3.5-0.8B`)** receives **strictly 1 solution (`shown = 1`)** when solutions exist, **`0` solutions (`shown = 0`)** when the result is empty, and is **never invoked** on `intent = "abstain"` (short-circuited by the deterministic static refusal pool).
+2. **MEMORY (Graph Viewer + Result Cards)** receives the **full ranked list** (`solutions`) and highlights the Top-1 route by default while exposing all valid alternatives.
+3. **BRAIN (Task B · `Qwen3.5-0.8B`)** receives **strictly 1 solution (`shown = 1`)** when solutions exist, **`0` solutions (`shown = 0`)** when the result is empty, and is **never invoked** on `intent = "abstain"` (short-circuited by the deterministic static refusal pool).
 
 ### Non-Negotiable Invariants
 1. **Zero Randomness / Cross-Runtime Determinism:** Identical `(BreederQueryIR, .rl state)` inputs must produce byte-identical ranked arrays and `BrainTop1Payload` outputs across Node (`@relate/relate`), Browser WASM (`@relate/relate-wasm`), Synthetic Pipeline, and Eval Harness. Zero use of `Math.random()`, JS object key iteration order, or unsorted Cypher return order.
 2. **No Constraint Relaxation & No Dynamic `pruned` Edges (v1):** If zero solutions satisfy all active constraints (`forbid_trade`, `forbid_evo_items`, `allow_mirror_herb`, `allow_ditto`, `excludedFamilies`, `maxHops`), the solver returns `status: "empty"` (`solutions: []`, `total_solutions: 0`, `shown: 0`) with an explicit `emptyReason`. It never silently drops constraints to fabricate a fallback and does not compute dynamic `pruned` graph edges in v1.
 3. **Total Order Guarantee:** Every ranking comparator ends with a strict unique-key tie-breaker (`speciesId`, `slug`, full chain slug tuple) so no two distinct solutions can ever tie.
-4. **Honest Deduplicated `total_solutions` Count:** `total_solutions` always equals `solutions.length` (the count of **deduplicated** ranked entries shown in *Eyes*), never the raw pre-deduplication count of evolutionary stages.
+4. **Honest Deduplicated `total_solutions` Count:** `total_solutions` always equals `solutions.length` (the count of **deduplicated** ranked entries shown in *MEMORY*), never the raw pre-deduplication count of evolutionary stages.
 
 ---
 
@@ -63,7 +63,7 @@ export interface SolveResponse {
   intent: "breeding_plan" | "evolution_path" | "egg_bridge";
   status: "ok" | "empty";
   total_solutions: number;          // deduplicated count (= solutions.length)
-  solutions: RankedSolution[];      // FULL ranked list -> Eyes (Graph + Cards)
+  solutions: RankedSolution[];      // FULL ranked list -> MEMORY (Graph + Cards)
   brainPayload: BrainTop1Payload;   // STRICTLY 0 or 1 solution -> Task B LLM
   emptyReason?: string;             // populated iff status === "empty"
 }
@@ -71,7 +71,7 @@ export interface SolveResponse {
 export interface BrainTop1Payload {
   intent: "breeding_plan" | "evolution_path" | "egg_bridge";
   status: "ok" | "empty";
-  total_solutions: number;          // count of deduplicated options in Eyes
+  total_solutions: number;          // count of deduplicated options in MEMORY
   shown: 0 | 1;                     // ALWAYS 1 when status === "ok", 0 when "empty"
   active_constraints: string[];     // e.g. ["forbid_trade=true", "allow_mirror_herb=false"]
   top_solution: ActionSolution | null;
@@ -201,7 +201,7 @@ NOTES:
 
 ### 2.3 Task B Prose Contract
 * **`status == "ok"` and `total_solutions == 1`:** Explain `BEST_OPTION` and relevant `NOTES` concisely (target ~45–80 tokens).
-* **`status == "ok"` and `total_solutions > 1`:** Present `BEST_OPTION` as the recommended route and append a brief closing cue referencing `total_solutions` (e.g., *"This is the top option out of 14 valid routes—open the Eyes panel to inspect the rest."*).
+* **`status == "ok"` and `total_solutions > 1`:** Present `BEST_OPTION` as the recommended route and append a brief closing cue referencing `total_solutions` (e.g., *"This is the top option out of 14 valid routes—open the MEMORY panel to inspect the rest."*).
 * **`status == "empty"`:** State clearly that no valid route satisfies all active constraints, cite `EMPTY_REASON`, and **never** invent unverified donors or silently relax constraints.
 * **`intent == "abstain"`:** Bypass solver and Task B entirely; return a deterministic entry from the static refusal pool (~12 pre-written templates).
 
@@ -211,7 +211,7 @@ NOTES:
 
 ### 3.1 Evolutionary Family Deduplication
 
-Before building *Eyes* cards or extracting `top_solution`, redundant evolutionary stages from the same lineage are collapsed using the pre-computed `baseStageSlug` property from `domain-schema-gen9-relate`. Because regional forms carry distinct `baseStageSlug` values (e.g., `vulpix` vs. `vulpix-alola`, `wooper` vs. `wooper-paldea`), regional lineages remain independent candidate families.
+Before building *MEMORY* cards or extracting `top_solution`, redundant evolutionary stages from the same lineage are collapsed using the pre-computed `baseStageSlug` property from `domain-schema-gen9-relate`. Because regional forms carry distinct `baseStageSlug` values (e.g., `vulpix` vs. `vulpix-alola`, `wooper` vs. `wooper-paldea`), regional lineages remain independent candidate families.
 
 | Intent / Query Subtype | Deduplication Key | Retention Rule |
 | :--- | :--- | :--- |
@@ -288,7 +288,7 @@ Evaluated on Pokémon with `flame-body`, `magma-armor`, or `steam-engine` (dedup
 
 ## 4. Edge Cases, Failure Modes & Guardrails
 
-* **Plural / List Queries (`egg_bridge`, Hatch Boosters) under Strict `K = 1`:** Uniform `K = 1` applies across **all** solver intents so Task B maintains a single predictable output shape. On plural questions (e.g., *"Which Pokémon bridge Monster and Field?"*), `BrainTop1Payload` passes the single best bridge plus `total_solutions`, instructing Task B to name the top bridge and cue the user to open *Eyes* for the remaining `total_solutions - 1` lines.
+* **Plural / List Queries (`egg_bridge`, Hatch Boosters) under Strict `K = 1`:** Uniform `K = 1` applies across **all** solver intents so Task B maintains a single predictable output shape. On plural questions (e.g., *"Which Pokémon bridge Monster and Field?"*), `BrainTop1Payload` passes the single best bridge plus `total_solutions`, instructing Task B to name the top bridge and cue the user to open *MEMORY* for the remaining `total_solutions - 1` lines.
 * **Whole-Chain Friction & Baby Pokémon Targets:** Ranking must never inspect only the source donor. When targeting a Baby Pokémon (`pichu`, `riolu`, `munchlax`) or traversing a 2–3 hop chain, evolutionary friction and gender skew must incorporate all intermediate bridges and the unlock edge to `firstBreedableStageSlug(target)`.
 * **Special Non-Mirror-Herb Moves & Evolved-Stage Mirror Herb:** Moves gated by `specialItem != null` (notably `pichu -> volt-tackle` with `specialItem: "light-ball"`, `mirrorHerbTransferable: false`) cannot take the `hopCount = 0` Mirror Herb shortcut and sort into `donorMethodRank = 3`. Conversely, when `allow_mirror_herb === true` and the user queries an evolved stage (`Raichu`, `Blastoise`, `Lucario`), `isEggMove` and `mirrorHerbTransferable` are resolved via `baseStageSlug(target)` (keeping `pichu -> volt-tackle` excluded via `mirrorHerbTransferable === false`).
 * **`Ditto + Ditto` / `target: ditto` & `Manaphy / Phione` Rules:**
@@ -297,7 +297,7 @@ Evaluated on Pokémon with `flame-body`, `magma-armor`, or `steam-engine` (dedup
 * **Species Without Hidden Ability & Regular Ability Slot 1/2 Mechanics:**
   * When `ability === "hidden"` is requested on a species with zero `:HAS_ABILITY {isHidden: true}` edges (e.g., `Gengar`, `Hydreigon`, `Mimikyu`), return `status: "empty"` with dedicated `emptyReason`: `"<Species> has no Hidden Ability in Scarlet & Violet."`
   * When a regular (non-hidden) ability is requested, include a concise deterministic rule in `NOTES`: the mother (or non-Ditto parent paired with Ditto) passes its regular ability slot at **~80%** (with ~20% chance for the species' alternate regular slot, if one exists).
-* **Empty Result (`[]`) UI & Brain Alignment:** On `status == "empty"`, the solver emits `solutions: []`, `shown: 0`, and a specific `emptyReason`. The *Eyes* Graph Viewer renders the target node, active constraint chips (clickable to re-run manually from *Guided Terminal*), and `emptyReason` without computing discarded `pruned` paths.
+* **Empty Result (`[]`) UI & BRAIN Alignment:** On `status == "empty"`, the solver emits `solutions: []`, `shown: 0`, and a specific `emptyReason`. The *MEMORY* Graph Viewer renders the target node, active constraint chips (clickable to re-run manually from *Guided Terminal*), and `emptyReason` without computing discarded `pruned` paths.
 * **Dynamic Nonce Delimiter Hygiene:** Both runtime orchestration and synthetic dataset generation (`tools/synth`) must emit a fresh random 6-hex `nonce` per `<SOLVER_RESULT nonce="...">` block so the fine-tuned 0.8B model never overfits to a static delimiter and remains resistant to prompt injection inside user queries.
 * **Mandatory Verification Suite (`packages/core/src/solver/ranking.test.ts`):** Every modification to solver ranking or deduplication must pass five deterministic Vitest assertions:
   1. **Order Invariance:** Shuffling raw Cypher rows before `rankAndDeduplicate()` yields deep-equal `solutions` and identical `brainPayload`.

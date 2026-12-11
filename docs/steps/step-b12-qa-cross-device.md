@@ -40,7 +40,7 @@ elevator_pitch: >
 | `I3` | UI state sync, responsive layout, a11y & optional audio `QA-09` spec | `Domain Spec` | `domain-ui-decoupling` (§3), `domain-ui-design-system` (§§2.3, 3.3–3.4) & `domain-audio-voice-ears` (§4) | Confirm 3-breakpoint layout, WCAG 2.2 AA, recovery banners, and conditional `QA-09` checklist. |
 | `I4` | Promoted `eval-report-final.json` & headless CLI (`apps/cli`) | `Artifact` | `step-b05-eval-cli` (`docs/reports/eval-report-final.json`, `apps/cli`) | Verify `brain_plus` (`Q4_K_M`) has `promotable_to_r2 === true` and `wllama` parity gate passed. |
 | `I5` | Live Netlify production URL, `?diag=1` & R2 Custom Domain assets | `Artifact` | `step-b07b-r2-publish` (`netlify.toml`/`DiagHarness.tsx` via `step-b07a1-infra-eyes` + `step-b07a2-infra-brain`, R2 `manifest.json`) | Run `npm run verify:headers -- <prod-url>` (exit `0`) and confirm real seed + GGUF SHA-256s. |
-| `I6` | Complete Milestone 1b (*Eyes*), Milestone 2b (*Brain*), & optional Phase 3 builds | `Artifact` | `step-b08b-ui-eyes-wasm`, `step-b09b-ui-brain-promotion` (optional `step-b10-voice-tts`, `step-b11-ears-stt`) | Confirm all upstream feature work is complete and Phase 3 is frozen as of Dec 10 evening. |
+| `I6` | Complete Milestone 1b (*MEMORY*), Milestone 2b (*BRAIN*), & optional Phase 3 builds | `Artifact` | `step-b08b-ui-eyes-wasm`, `step-b09b-ui-brain-promotion` (optional `step-b10-voice-tts`, `step-b11-ears-stt`) | Confirm all upstream feature work is complete and Phase 3 is frozen as of Dec 10 evening. |
 | `I7` | Real physical test devices & clean secondary CLI machine | `Env/Tool` | Desktop Chrome/Edge + macOS Safari + physical iPhone(s) + Android/WebView + friend's clean machine (`docs/asset/HUMAN-SETUP.md` §6) | Collect devices for the ~5 min/device rapid QA protocol (`QA-01`..`QA-09`). |
 
 ---
@@ -54,7 +54,7 @@ elevator_pitch: >
   - **Real Production Assets Only:** All `B12` tests run exclusively against the live Netlify URL, real R2 Custom Domain `pokedex-seed-<hash>.json.gz`, real merged GGUFs (`Q4_K_M` ~533 MB; conditional `Q3_K_M` ~465–476 MB), and tracked `data/pokedex.rl`.
   - **Zero Unresolved P0 Blockers:** `main` cannot freeze for `B13` until every P0 item in `QA-01`–`QA-05` passes with zero unhandled crashes, reload loops, or data parity divergences.
   - **Human-Operated:** `B12` is **Human-Operated (Agent-assisted audit)**; the agent prepares commands, logs and diffs, while the human executes physical-device checks and signs off.
-  - **Physical Device Waiver / Substitute Rule:** If a friend's clean second machine (`QA-04`) is unavailable, the human lead may substitute a clean OS user profile, a fresh Docker container, or a fresh temp directory with cleared npm cache following only `README.md`, logging the substitution in `docs/reports/qa-execution-log.md`. If a physical iPhone (`QA-05`) is unavailable before freeze, the human lead may log a **Device Waiver** using Playwright WebKit mobile emulation (`SAFE_GUARD` + Mobile Guard UI verification) for P0 Eyes/Mobile Guard checks, under the non-negotiable condition that `manifest.models.brain_plus.variants.q3_k_m` remains `null` (`ios_device_qa_verified: false` cannot be waived).
+  - **Physical Device Waiver / Substitute Rule:** If a friend's clean second machine (`QA-04`) is unavailable, the human lead may substitute a clean OS user profile, a fresh Docker container, or a fresh temp directory with cleared npm cache following only `README.md`, logging the substitution in `docs/reports/qa-execution-log.md`. If a physical iPhone (`QA-05`) is unavailable before freeze, the human lead may log a **Device Waiver** using Playwright WebKit mobile emulation (`SAFE_GUARD` + Mobile Guard UI verification) for P0 MEMORY/Mobile Guard checks, under the non-negotiable condition that `manifest.models.brain_plus.variants.q3_k_m` remains `null` (`ios_device_qa_verified: false` cannot be waived).
   - **Strict `Q3_K_M` Physical Gate (`domain-eval-and-cli` §3.3):** `Q3_K_M` may be promoted in R2 `manifest.json` (`ios_device_qa_verified: true`) **only** if it already passed B5 `Q3_K_M` thresholds **and** passes `QA-05` on physical iPhone (`0` Jetsam kills over 5 consecutive queries, Crash-Sentinel verified); otherwise `manifest.models.brain_plus.variants.q3_k_m` remains `null`.
 
 ### 2.2 Architecture, Data Flow & Integration Notes
@@ -65,18 +65,18 @@ elevator_pitch: >
 
 | ID | Priority | Target / Surface | Blocking pass criterion & domain ref |
 | :-- | :--: | :-- | :-- |
-| `QA-01` | P0 | Chrome / Edge Desktop (Prod URL) | 1-Click Eyes boot; Brain cold load `< 60 s`, reply `< 30 s`, RAM `< 1.75 GB`; `Silly` <-> `Plus`, `[]`, `abstain`, F5 `0 MB` (`domain-infra-wasm-r2`, `domain-ui-design-system`). |
+| `QA-01` | P0 | Chrome / Edge Desktop (Prod URL) | 1-Click MEMORY boot; BRAIN cold load `< 60 s`, reply `< 30 s`, RAM `< 1.75 GB`; `Silly Brain` <-> `Smart Brain`, `[]`, `abstain`, F5 `0 MB` (`domain-infra-wasm-r2`, `domain-ui-design-system`). |
 | `QA-02` | P0 | WebGPU & WASM SIMD fallback | Hardware WebGPU succeeds or 12–15 s watchdog blacklists GPU and degrades cleanly (`domain-infra-wasm-r2` §3.3). |
 | `QA-03` | P0 | Range 206, OPFS, multi-tab & seed GC | Resume via `.part`, `seed_hash` invalidates on bump, Tab B → RAM store banner, stale-hash purge (`domain-infra-wasm-r2` §3.2). |
 | `QA-04` | P0 | Fresh-clone headless CLI (2 clean machines) | Following `README.md` alone, verified query in `< 5 min`, 100% Web App parity (`domain-eval-and-cli` §2.5). |
-| `QA-05` | P0/P1 | Physical iPhone (iOS Safari) | P0: Eyes playable, `SAFE_GUARD` blocks auto-download, Crash-Sentinel stops loops. P1 (`Q3_K_M`): `?diag=1&q3_preview=1`, 5 queries at `n_ctx = 768`, 0 Jetsam kills → `ios_device_qa_verified: true`. |
-| `QA-06` | P1 | macOS Safari & Firefox Desktop | `deviceMemory === undefined` resolves to `FULL` (isolated, cores `>= 4`); Eyes + Brain without unhandled crash (`domain-infra-wasm-r2` §3.1). |
+| `QA-05` | P0/P1 | Physical iPhone (iOS Safari) | P0: MEMORY playable, `SAFE_GUARD` blocks auto-download, Crash-Sentinel stops loops. P1 (`Q3_K_M`): `?diag=1&q3_preview=1`, 5 queries at `n_ctx = 768`, 0 Jetsam kills → `ios_device_qa_verified: true`. |
+| `QA-06` | P1 | macOS Safari & Firefox Desktop | `deviceMemory === undefined` resolves to `FULL` (isolated, cores `>= 4`); MEMORY + BRAIN without unhandled crash (`domain-infra-wasm-r2` §3.1). |
 | `QA-07` | P1 | Android Chrome (mid-range) | Responsive `< 768px` 4-tab layout, zero nested scroll traps, `>= 44×44px` targets, `SAFE_GUARD` on `<= 4 GB` (`domain-ui-design-system` §2.3). |
-| `QA-08` | P1 | In-App WebViews (Discord/Slack) & Brave | Banner warning, `SAFE_GUARD` blocks auto-download, Eyes usable; WCAG 2.2 AA keyboard + `prefers-reduced-motion` (`domain-ui-design-system` §§3.3–3.4). |
+| `QA-08` | P1 | In-App WebViews (Discord/Slack) & Brave | Banner warning, `SAFE_GUARD` blocks auto-download, MEMORY usable; WCAG 2.2 AA keyboard + `prefers-reduced-motion` (`domain-ui-design-system` §§3.3–3.4). |
 | `QA-09` | P1 (Cond.) | Optional Phase 3 audio (`B10`/`B11`) | Only if `VITE_ENABLE_PHASE3_*=true`: Chrome long-utterance chunking + push-to-talk, iOS `[ Read aloud ]` priming, Firefox/WebView `UNAVAILABLE` (`domain-audio-voice-ears` §4). |
 
 1. **Log Consolidation & Release Freeze (`D1`, `D2`, `D3`):**
-   - Records all `?diag=1` screenshots and per-device metrics in `docs/reports/qa-execution-log.md` (`D1`, 5-col table: `Device / OS / Browser | Tier / Backend (?diag=1) | Eyes Result | Brain Result (Cold / Reply / RAM) | P0 Blocker? (Y/N)`, following the 4-step ~5 min rapid friend-device protocol), updates R2 `manifest.json` (`D2`, unlocking `q3_k_m` only if `QA-05` P1 passes alongside B5), documents any P1 browser caveats in `README.md` (`D3`), and freezes `main`.
+   - Records all `?diag=1` screenshots and per-device metrics in `docs/reports/qa-execution-log.md` (`D1`, 5-col table: `Device / OS / Browser | Tier / Backend (?diag=1) | MEMORY Result | BRAIN Result (Cold / Reply / RAM) | P0 Blocker? (Y/N)`, following the 4-step ~5 min rapid friend-device protocol), updates R2 `manifest.json` (`D2`, unlocking `q3_k_m` only if `QA-05` P1 passes alongside B5), documents any P1 browser caveats in `README.md` (`D3`), and freezes `main`.
 
 ---
 
@@ -105,11 +105,11 @@ elevator_pitch: >
 - **`QG1` · P0 Desktop, Network Chaos & Fresh-Clone CLI Gate (`QA-01`–`QA-04`):**
   - **Covers:** `D1`, `D3`
   - **Command / Procedure:** Execute `QA-01` (Chrome/Edge Desktop), `QA-02` (WebGPU + WASM SIMD fallback), `QA-03` (Range 206 resume, OPFS commit, multi-tab lock, switch GC), and `QA-04` (2 clean machines fresh-clone CLI) against production URL & real assets.
-  - **Blocking Threshold (Pass/Fail):** `100%` P0 pass; cold *Brain* load `< 60 s`, reply latency `< 30 s`, tab RAM `< 1.75 GB`, `F5` reload `0 MB` re-downloaded, fresh-clone CLI `< 5 min` with exact Web App parity. Timings are measured on the author's primary Desktop reference machine (`>= 8 GB RAM`, broadband/fiber) with hardware specs recorded in `docs/reports/qa-execution-log.md`.
+  - **Blocking Threshold (Pass/Fail):** `100%` P0 pass; cold *BRAIN* load `< 60 s`, reply latency `< 30 s`, tab RAM `< 1.75 GB`, `F5` reload `0 MB` re-downloaded, fresh-clone CLI `< 5 min` with exact Web App parity. Timings are measured on the author's primary Desktop reference machine (`>= 8 GB RAM`, broadband/fiber) with hardware specs recorded in `docs/reports/qa-execution-log.md`.
 - **`QG2` · Physical Mobile, UI/A11y & Conditional `Q3_K_M` Safety Gate (`QA-05`–`QA-09`):**
   - **Covers:** `D1`, `D2`
-  - **Command / Procedure:** Execute rapid friend-device protocol (`?diag=1` -> *Eyes* -> *Brain* Mobile Guard / optional `Q3_K_M` -> Crash-Sentinel check) on physical iPhone (`QA-05`), plus Desktop/Tablet/Mobile layout, 1-Click Cold Landing, WCAG 2.2 AA keyboard/`prefers-reduced-motion`, and runtime recovery banners (`QA-06`–`QA-09`).
-  - **Blocking Threshold (Pass/Fail):** All `QA-05` P0 checks pass (`Eyes` playable, `SAFE_GUARD` Mobile Guard shown by default, Crash-Sentinel prevents reload loops); `Q3_K_M` promoted to R2 **only** if `0` Jetsam kills occur across 5 consecutive queries; zero nested scroll traps, `>= 44×44px` touch targets, and zero unhandled crashes in P1 browsers.
+  - **Command / Procedure:** Execute rapid friend-device protocol (`?diag=1` -> *MEMORY* -> *BRAIN* Mobile Guard / optional `Q3_K_M` -> Crash-Sentinel check) on physical iPhone (`QA-05`), plus Desktop/Tablet/Mobile layout, 1-Click Cold Landing, WCAG 2.2 AA keyboard/`prefers-reduced-motion`, and runtime recovery banners (`QA-06`–`QA-09`).
+  - **Blocking Threshold (Pass/Fail):** All `QA-05` P0 checks pass (`MEMORY` playable, `SAFE_GUARD` Mobile Guard shown by default, Crash-Sentinel prevents reload loops); `Q3_K_M` promoted to R2 **only** if `0` Jetsam kills occur across 5 consecutive queries; zero nested scroll traps, `>= 44×44px` touch targets, and zero unhandled crashes in P1 browsers.
 - **`QG3` · Code Freeze & Umbrella Hygiene Gate:**
   - **Covers:** `D1`, `D2`, `D3`
   - **Command / Procedure:** `npm run check:all` on frozen `main` branch.

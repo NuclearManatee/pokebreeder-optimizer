@@ -28,7 +28,7 @@ elevator_pitch: >
   Defines PokéBreeder's visual design system, Tailwind CSS v4 @theme tokens, self-hosted
   COEP-safe typography, 3-breakpoint responsive workbench layout, non-WebGL Graph Viewer (M1.3)
   specification, ARIA 1.2 Guided Breeder combobox, runtime loading/recovery UX, WCAG 2.2 AA
-  accessibility rules, and optional Phase 3 Voice/Ears controls. Anchored on the canonical
+  accessibility rules, and optional Phase 3 VOICE/SPEECH controls. Anchored on the canonical
   interactive reference mockup at docs/asset/ui-mock.html, it resolves all visual
   and interaction ambiguities for B08–B12 coding agents while strictly forbidding classic red
   Pokédex trade dress and protected franchise media.
@@ -50,7 +50,7 @@ This document is the single source of truth for **visual design, layout geometry
 2. **Zero External CDN Assets (`COEP: require-corp`):** All fonts (`.woff2` via `@fontsource`, SIL OFL 1.1) and vector icons (inline SVG) are bundled locally in Vite. Zero external font stylesheets, zero Pokémon sprites/artwork, zero Pokémon cries, and zero Pokédex *flavor text*.
 3. **Zero WebGL in the Graph Viewer (`M1.3`):** Graph rendering uses DOM/SVG (`@xyflow/react` + `@dagrejs/dagre`) and never allocates a WebGL context, avoiding VRAM and GPU-driver contention with `wllama v4.0` WebGPU inference.
 4. **Zero Nested Interactive Controls & WCAG 2.2 AA Contrast:** Every text/background pair meets `>= 4.5:1` (`>= 3:1` for large text and UI boundaries); every hardware slot separates its activation button and `[i]` Service Manual trigger as sibling `<button>` elements inside `role="group"`.
-5. **1-Click Cold Onboarding & Lazy Brain Download:** Cold landing renders `MEM-A` (*Eyes*) in an `EJECTED` state with a single prominent Hero CTA (`[ BOOT EYES + RUN SAMPLE CHAIN ]`) so first-time visitors see a live breeding graph in one click, while `CPU-B` (*Brain*, ~533 MB) never downloads until explicitly activated by the user.
+5. **1-Click Cold Onboarding & Lazy BRAIN Download:** Cold landing renders `MEM-A` (*MEMORY*) in an `EJECTED` state with a single prominent Hero CTA (`[ BOOT MEMORY + RUN SAMPLE CHAIN ]`) so first-time visitors see a live breeding graph in one click, while `CPU-B` (*BRAIN*, ~533 MB) never downloads until explicitly activated by the user.
 
 ---
 
@@ -114,7 +114,7 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 | --- | --- | --- | --- |
 | **Hardware Deck Headers & Module Codes** | `--font-display` | `13px–16px` / `700` uppercase | `BREEDER UNIT MK-I`, `MEM-A`, `CPU-B`, modal headers, tab labels. |
 | **App Title & Hero CTA** | `--font-display` | `18px–22px` / `700` | Header nameplate and 1-Click Cold Landing CTA. |
-| **CRT Terminal & Brain Prose** | `--font-mono` | `13px–14px` / `400–500` (`lh: 1.55`) | User prompt, streaming prose, static `abstain` messages. |
+| **CRT Terminal & BRAIN Prose** | `--font-mono` | `13px–14px` / `400–500` (`lh: 1.55`) | User prompt, streaming prose, static `abstain` messages. |
 | **Graph Labels, Cypher, `ResultCard[]`, Forms** | `--font-mono` | `12px–13px` / `400–700` | Node labels, Cypher table rows, combobox options, constraint chips. |
 | **Telemetry & Legal Footer Disclaimer** | `--font-mono` | `11px–12px` / `400` (`lh: 1.45`) | Non-affiliation disclaimer, `OPFS` metrics, `manifest_version`. |
 
@@ -132,7 +132,7 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 * **Rich Header Bar:** App title + mandatory subtitle (*"An Unofficial Offline Breeding-Graph Terminal for Pokémon"* from `branding.ts`), clickable `LOCAL-ONLY · OPFS` / `EPHEMERAL RAM STORE` storage badge, `Reduced Motion` toggle, and `[ Diag ]` link (opening `?diag=1` snapshot or diagnostic modal).
 * **Left Deck — Single-Shot Terminal:**
 * Operates in **single-shot mode** (`[ ASK ]`, `[ CLEAR ]`, `[ STOP ]`, `[ ? ]`) without decorative Power/Dial/Battery controls.
-* When `MEM-A` is `EJECTED`, displays the **Cold Landing Hero Card** with 1-click CTA **`[ BOOT EYES + RUN SAMPLE CHAIN ]`** plus 3–4 quick sample prompt chips (*Multi-Hop Chain*, *Mirror Herb 0-Hop*, *Empty `[]`*, *Abstain*).
+* When `MEM-A` is `EJECTED`, displays the **Cold Landing Hero Card** with 1-click CTA **`[ BOOT MEMORY + RUN SAMPLE CHAIN ]`** plus 3–4 quick sample prompt chips (*Multi-Hop Chain*, *Mirror Herb 0-Hop*, *Empty `[]`*, *Abstain*).
 * Displays collapsible read-only **`DSL -> Cypher`** trace strip (`QueryExecutionTrace`) with `activeOverrides` badges and per-stage `timingsMs`.
 
 
@@ -141,12 +141,12 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 | Slot ID | Diegetic Label | Underlying Subsystem | States |
 | --- | --- | --- | --- |
 | **`MEM-A`** | `Breeder ROM` | `@relate/relate-wasm` worker + OPFS / RAM fallback | `EJECTED` · `SEEDING` · `ONLINE (OPFS)` · `ONLINE (RAM)` · `ERROR` |
-| **`CPU-B`** | `Wise-Core` (`Silly Brain` / `Brain Plus`) | `wllama v4.0` worker + `Qwen3.5-0.8B` GGUF + GBNF | `EJECTED` · `DOWNLOADING` · `RESUMABLE` · `WARMING` · `ONLINE` · `SAFE_GUARD` · `ERROR` |
-| **`OUT-C`** | `Synth-Out` *(Optional Phase 3)* | `SpeechSynthesis` + procedural Web Audio earcons | `STANDBY` · `MUTED` · `ONLINE` · `SPEAKING` · `UNAVAILABLE` |
-| **`IN-D`** | `Field Mic` *(Optional Phase 3)* | Push-to-talk `SpeechRecognition` | `STANDBY` · `UNPLUGGED` · `CONSENT_REQUIRED` · `LISTENING` · `LOCKED (BUSY)` · `UNAVAILABLE` |
+| **`CPU-B`** | `Wise-Core` (`Silly Brain` / `Smart Brain`) | `wllama v4.0` worker + `Qwen3.5-0.8B` GGUF + GBNF | `EJECTED` · `DOWNLOADING` · `RESUMABLE` · `WARMING` · `ONLINE` · `SAFE_GUARD` · `ERROR` |
+| **`VOICE`** | `Synth-Out` *(Optional Phase 3)* | `SpeechSynthesis` + procedural Web Audio earcons | `STANDBY` · `MUTED` · `ONLINE` · `SPEAKING` · `UNAVAILABLE` |
+| **`SPEECH`** | `Field Mic` *(Optional Phase 3)* | Push-to-talk `SpeechRecognition` | `STANDBY` · `UNPLUGGED` · `CONSENT_REQUIRED` · `LISTENING` · `LOCKED (BUSY)` · `UNAVAILABLE` |
 
 * **Unified "Service Manual" Modal (`Inspect & Engage` / `Live Inspector`):** Every hardware slot `[i]` trigger, header badge, and secondary control opens a standardized technical modal:
-* **When `EJECTED` (*Inspect & Engage*):** (1) *Under the Hood* architecture note, (2) *Live Preflight Diagnostics* (`tier`, OPFS quota, WebGPU/WASM backend, download size or `CACHED IN OPFS (0 MB)`), (3) Primary action (`[ INSERT & BOOT MODULE ]`, or on `SAFE_GUARD` / `Crash-Sentinel`: primary `[ STAY IN GUIDED EYES MODE ]` + secondary explicit `[ BOOT ANYWAY (EXPERIMENTAL) ]`).
+* **When `EJECTED` (*Inspect & Engage*):** (1) *Under the Hood* architecture note, (2) *Live Preflight Diagnostics* (`tier`, OPFS quota, WebGPU/WASM backend, download size or `CACHED IN OPFS (0 MB)`), (3) Primary action (`[ INSERT & BOOT MODULE ]`, or on `SAFE_GUARD` / `Crash-Sentinel`: primary `[ STAY IN GUIDED MEMORY MODE ]` + secondary explicit `[ BOOT ANYWAY (EXPERIMENTAL) ]`).
 * **When `ONLINE` (*Live Inspector*):** Live runtime metrics (`bootMs`, `tok/s`, `nodesVisited`, `contract_version`), active artifact hash, and `[ EJECT / UNLOAD ]` or `[ CLEAR CACHE ]`.
 
 
@@ -209,18 +209,18 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 
 | Condition / State | Trigger Source | Visual Surface | User Copy & Required Actions |
 | --- | --- | --- | --- |
-| **In-App WebView** | `probeBootCapabilities().isInAppWebView` | Top Banner Rail (Priority 1, amber) | `"IN-APP BROWSER DETECTED — OPEN IN SYSTEM BROWSER FOR LOCAL AI"` + `[ Copy URL ]`. *Eyes* stays playable. |
-| **Post-Jetsam / LMK (`Crash-Sentinel`)** | `sessionStorage.brain_boot_state === "loading"` on boot | Top Banner Rail (Priority 2, amber) + `CPU-B` Modal | `"PREVIOUS SESSION INTERRUPTED BY BROWSER MEMORY LIMIT — SAFE MODE ACTIVE"`; blocks auto-load; modal offers primary `[ STAY IN GUIDED EYES MODE ]` + secondary `[ BOOT ANYWAY (EXPERIMENTAL) ]`. |
+| **In-App WebView** | `probeBootCapabilities().isInAppWebView` | Top Banner Rail (Priority 1, amber) | `"IN-APP BROWSER DETECTED — OPEN IN SYSTEM BROWSER FOR LOCAL AI"` + `[ Copy URL ]`. *MEMORY* stays playable. |
+| **Post-Jetsam / LMK (`Crash-Sentinel`)** | `sessionStorage.brain_boot_state === "loading"` on boot | Top Banner Rail (Priority 2, amber) + `CPU-B` Modal | `"PREVIOUS SESSION INTERRUPTED BY BROWSER MEMORY LIMIT — SAFE MODE ACTIVE"`; blocks auto-load; modal offers primary `[ STAY IN GUIDED MEMORY MODE ]` + secondary `[ BOOT ANYWAY (EXPERIMENTAL) ]`. |
 | **Iframe / No `crossOriginIsolated`** | `!self.crossOriginIsolated` | Top Banner Rail (Priority 3, amber) | `"SINGLE-THREAD MODE (SLOWER)"` + `[ Open in Full Tab ]`. |
-| **Multi-Tab OPFS Lock** | `navigator.locks` (`'pokebreeder-storage'`) busy | Top Banner Rail (Priority 4, cyan/amber) + Header Badge | `"TERMINAL ALREADY ACTIVE IN ANOTHER TAB — EPHEMERAL RAM STORE"`; *Eyes* boots cleanly in RAM. |
+| **Multi-Tab OPFS Lock** | `navigator.locks` (`'pokebreeder-storage'`) busy | Top Banner Rail (Priority 4, cyan/amber) + Header Badge | `"TERMINAL ALREADY ACTIVE IN ANOTHER TAB — EPHEMERAL RAM STORE"`; *MEMORY* boots cleanly in RAM. |
 | **533 MB Cold Download (`CPU-B`)** | `ProgressBus` (`< 250 ms` heartbeat) | `CPU-B` Slot Bar + Service Manual Modal | Segmented progress bar showing `MB / 533 MB`, `MB/s`, `ETA`, phase (`Streaming to OPFS` -> `Checking GGUF header` -> `Warming up`), and `[ ABORT ]`. |
 | **Interrupted / Aborted Download** | Network drop or user `[ ABORT ]` with `.part` in OPFS | `CPU-B` Slot (`RESUMABLE`) | Preserves `.part` offset; button switches to **`[ RESUME (xxx / 533 MB) ]`** via HTTP `Range: 206` + `If-Range: ETag`. |
-| **Model Switch (`Silly` <-> `Plus`)** | User selects alternate `brainTier` | `CPU-B` Modal / Status Strip | Displays `"Purging stale OPFS model hash..."` before streaming the target GGUF so quota is never doubled. |
+| **Model Switch (`Silly` <-> `Smart`)** | User selects alternate `brainTier` | `CPU-B` Modal / Status Strip | Displays `"Purging stale OPFS model hash..."` before streaming the target GGUF so quota is never doubled. |
 | **`CONTRACT_VERSION_MISMATCH`** | `EngineErrorCode` | `CPU-B` Error Card + Modal | `"Cached bundle out of date with app contract."` Primary CTA: **`[ CLEAR OPFS CACHE & RELOAD ]`**. |
-| **`R2_UNREACHABLE`** | 5 s `HEAD` preflight timeout / CORS block | `CPU-B` Error Card + Banner | `"MODEL CDN UNREACHABLE (NETWORK / VPN) — USE GUIDED BREEDER (EYES)"`; primary CTA **`[ OPEN GUIDED BREEDER ]`**, secondary `[ Retry CDN Check ]`. |
+| **`R2_UNREACHABLE`** | 5 s `HEAD` preflight timeout / CORS block | `CPU-B` Error Card + Banner | `"MODEL CDN UNREACHABLE (NETWORK / VPN) — USE GUIDED BREEDER (MEMORY)"`; primary CTA **`[ OPEN GUIDED BREEDER ]`**, secondary `[ Retry CDN Check ]`. |
 | **WebGPU Watchdog / `device.lost`** | 12–15 s stall or fallback adapter rejected | Non-blocking Toast + Telemetry Strip | Auto-sets `localStorage['pokebreeder_gpu_blacklisted'] = '1'`, falls back silently to CPU WASM SIMD, displays `"WebGPU unavailable — switched to CPU WASM SIMD"`. |
 | **`OOM_GUARD` / `WASM_TRAP`** | Worker allocation failure / trap | Terminal Error Card (zero page reload) | Cleanly terminates worker; offers `[ Retry Conservative Mode ]` and `[ Switch to Guided Breeder ]`. |
-| **`QuotaExceededError`** | OPFS quota check `< 1.3×` artifact size | Top Banner + Storage Modal | `"INSUFFICIENT LOCAL STORAGE — CLEAR CACHE OR USE EYES"` + `[ Clear OPFS ]`. |
+| **`QuotaExceededError`** | OPFS quota check `< 1.3×` artifact size | Top Banner + Storage Modal | `"INSUFFICIENT LOCAL STORAGE — CLEAR CACHE OR USE MEMORY"` + `[ Clear OPFS ]`. |
 
 ### 3.4 Accessibility (WCAG 2.2 AA) & Keyboard Shortcuts
 
@@ -254,14 +254,14 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 | **`ArrowLeft` / `ArrowRight` / `Home` / `End`** | Oscilloscope / Mobile Tabs | Standard WAI-ARIA tablist navigation. |
 | **`ArrowUp` / `ArrowDown` / `Enter`** | Guided Breeder Combobox | Navigates and selects autocomplete entity options. |
 
-### 3.5 Phase 3 *Voice* & *Ears* UI Specification (`B10` / `B11`, Optional Stretch)
+### 3.5 Phase 3 *VOICE* & *SPEECH* UI Specification (`B10` / `B11`, Optional Stretch)
 
-* **Feature-Flag Cut-Line (`VITE_ENABLE_PHASE3_VOICE=false` / `VITE_ENABLE_PHASE3_EARS=false`):** Slots `OUT-C` and `IN-D` remain visibly seated in the Hardware Bay in a disabled **`OPTIONAL HARDWARE · STANDBY`** state (zero broken buttons; clicking `[i]` explains that the module is disabled in this build).
-* **Push-to-Talk Ergonomics (`IN-D`, WCAG 2.5.7 Compliant):** Primary interaction is **`tap-to-toggle`** (single click/tap starts recording with `continuous = false` auto-stop on silence; second click/tap stops early). Optional `press-and-hold` may be layered without breaking tap-to-toggle.
+* **Feature-Flag Cut-Line (`VITE_ENABLE_PHASE3_VOICE=false` / `VITE_ENABLE_PHASE3_EARS=false`):** Slots `VOICE` and `SPEECH` remain visibly seated in the Hardware Bay in a disabled **`OPTIONAL HARDWARE · STANDBY`** state (zero broken buttons; clicking `[i]` explains that the module is disabled in this build).
+* **Push-to-Talk Ergonomics (`SPEECH`, WCAG 2.5.7 Compliant):** Primary interaction is **`tap-to-toggle`** (single click/tap starts recording with `continuous = false` auto-stop on silence; second click/tap stops early). Optional `press-and-hold` may be layered without breaking tap-to-toggle.
 * **Interim Transcript Preview:** Active capture displays a compact `aria-live="polite"` strip directly above the single-shot prompt showing italic interim speech (`Listening: "how do i pass dragon dance..."`). On finalization, the transcript fills the prompt input without auto-submitting blindly if the user wants to correct a Pokémon spelling, or submits via explicit `[ ASK ]`.
-* **Inline `BROWSER CLOUD STT` Consent:** When `capabilities.ears.requiresCloudDisclosure === true`, the first tap on `IN-D` opens an inline confirmation card inside the bay/modal: *"Your browser routes speech recognition through its cloud service. Graph traversal and local LLM stay 100% offline."* Microphone capture starts only after explicit user confirmation.
-* **`busy-brain` & Anti-Feedback Locks:** While `wllama` is generating, `IN-D` transitions to `disabled` with status **`LOCKED · BRAIN BUSY`**; starting `OUT-C` speech automatically cancels active `IN-D` capture.
-* **iOS `SAFE_GUARD` *Voice* Control:** When `capabilities.voice.allowAutoSpeakAfterInference === false`, auto-speak is off and every completed terminal answer renders an explicit **`[ Read aloud ]`** button that performs synchronous Safari `speechSynthesis` priming inside the tap handler.
+* **Inline `BROWSER CLOUD STT` Consent:** When `capabilities.ears.requiresCloudDisclosure === true`, the first tap on `SPEECH` opens an inline confirmation card inside the bay/modal: *"Your browser routes speech recognition through its cloud service. Graph traversal and local LLM stay 100% offline."* Microphone capture starts only after explicit user confirmation.
+* **`busy-brain` & Anti-Feedback Locks:** While `wllama` is generating, `SPEECH` transitions to `disabled` with status **`LOCKED · BRAIN BUSY`**; starting `VOICE` speech automatically cancels active `SPEECH` capture.
+* **iOS `SAFE_GUARD` *VOICE* Control:** When `capabilities.voice.allowAutoSpeakAfterInference === false`, auto-speak is off and every completed terminal answer renders an explicit **`[ Read aloud ]`** button that performs synchronous Safari `speechSynthesis` priming inside the tap handler.
 
 ---
 
@@ -280,8 +280,8 @@ Install `@fontsource/chakra-petch` (weights `600`, `700`) and `@fontsource/ibm-p
 
 * **`step-b08a-ui-eyes-mock` (B08a):** Implements the web scaffold, `apps/web/src/styles/tokens.css`, `@fontsource` self-hosted fonts, the 3-breakpoint workbench shell, 1-Click Cold Landing CTA, slim 4-slot Hardware Bay (zero nested buttons), Service Manual modal pattern, Machine Settings modal, `@xyflow/react` + `@dagrejs/dagre` Graph Viewer (`M1.3`), ARIA 1.2 Guided Breeder combobox, and WCAG 2.2 AA compliance matching `docs/asset/ui-mock.html` against `MockBreederEngine`.
 * **`step-b08b-ui-eyes-wasm` (B08b):** Binds the same shell to `WorkerBreederEngine` and the OPFS-hydrated RelateDB seed, proving real multi-hop queries and reload reuse without changing the visual contract.
-* **`step-b09a-ui-brain-local` (B09a):** Wires `CPU-B` 533 MB resumable progress UI (`MB/s`, `ETA`, `Abort`/`Resume`), *Silly Brain* <-> *Brain Plus* OPFS GC notice, `SAFE_GUARD` Mobile Guard + `Crash-Sentinel` recovery banners, typed `EngineErrorCode` cards, and `TURN OVERRIDE` syncing into the Left Deck single-shot terminal on the authorized pilot GGUF.
+* **`step-b09a-ui-brain-local` (B09a):** Wires `CPU-B` 533 MB resumable progress UI (`MB/s`, `ETA`, `Abort`/`Resume`), *Silly Brain* <-> *Smart Brain* OPFS GC notice, `SAFE_GUARD` Mobile Guard + `Crash-Sentinel` recovery banners, typed `EngineErrorCode` cards, and `TURN OVERRIDE` syncing into the Left Deck single-shot terminal on the authorized pilot GGUF.
 * **`step-b09b-ui-brain-promotion` (B09b):** Re-validates those surfaces against the promoted R2 GGUFs and enforces the Chrome Desktop latency/RAM budget before Milestone 2 closes.
-* **`step-b10-voice-tts` (B10):** Implements `OUT-C` slot states (`STANDBY` / `ONLINE` / `SPEAKING`), iOS `SAFE_GUARD` manual **`[ Read aloud ]`** button, and Service Manual audio diagnostics behind `VITE_ENABLE_PHASE3_VOICE`.
-* **`step-b11-ears-stt` (B11):** Implements `IN-D` `tap-to-toggle` push-to-talk button, inline `BROWSER CLOUD STT` consent card, `aria-live="polite"` interim transcript strip, and `LOCKED · BRAIN BUSY` state behind `VITE_ENABLE_PHASE3_EARS`.
+* **`step-b10-voice-tts` (B10):** Implements `VOICE` slot states (`STANDBY` / `ONLINE` / `SPEAKING`), iOS `SAFE_GUARD` manual **`[ Read aloud ]`** button, and Service Manual audio diagnostics behind `VITE_ENABLE_PHASE3_VOICE`.
+* **`step-b11-ears-stt` (B11):** Implements `SPEECH` `tap-to-toggle` push-to-talk button, inline `BROWSER CLOUD STT` consent card, `aria-live="polite"` interim transcript strip, and `LOCKED · BRAIN BUSY` state behind `VITE_ENABLE_PHASE3_EARS`.
 * **`step-b12-qa-cross-device` (B12):** Verifies Desktop (`16:9`), Tablet (`3:4`), and Mobile (`9:16`) responsive layouts, WCAG 2.2 AA contrast & keyboard navigation, `prefers-reduced-motion`, 1-Click onboarding, and all runtime banner/recovery flows across physical devices.

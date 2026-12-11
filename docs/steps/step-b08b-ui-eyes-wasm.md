@@ -1,6 +1,6 @@
 ---
 id: "step-b08b-ui-eyes-wasm"
-title: "B08b · Eyes WASM Binding & Milestone 1 End-to-End Gate"
+title: "B08b · MEMORY WASM Binding & Milestone 1 End-to-End Gate"
 kind: "step"
 viewer_visibility: "primary"
 # R2-B08b-1 (batch5-diff): the QG3 Playwright lane (tests/e2e/eyes-wasm-e2e.spec.ts)
@@ -28,21 +28,21 @@ okf:
     - "step-b10-voice-tts"
     - "step-b12-qa-cross-device"
 elevator_pitch: >
-  Swaps MockBreederEngine for WorkerBreederEngine's Eyes path, binding the B08a
+  Swaps MockBreederEngine for WorkerBreederEngine's MEMORY path, binding the B08a
   workbench to relate.worker.ts and the OPFS-hydrated RelateDB seed. It delivers
   real multi-hop Guided and Cypher queries, OPFS reload reuse, COEP-clean asset
   loading, and closes Milestone 1's real-WASM end-to-end gate while keeping every
   mock UI, accessibility, and mobile SAFE_GUARD regression green.
 ---
 
-# B08b · Eyes WASM Binding & Milestone 1 End-to-End Gate
+# B08b · MEMORY WASM Binding & Milestone 1 End-to-End Gate
 
 ## 1. Inputs & Preconditions
 
 | ID | Input / Specification | Type | Source (`okf` / Path) | Pre-Flight Check |
 | :--- | :--- | :--- | :--- | :--- |
-| `I1` | Green Eyes browser runtime (`relate.worker.ts`, manifest, OPFS streamer, `?diag=1`) | `Artifact` | `step-b07a1-infra-eyes` (`apps/web/src/infra/*`) | Confirm `B07a1` `QG1`, `QG2-E`, `QG3` pass. |
-| `I2` | Complete Eyes UI on `MockBreederEngine` | `Artifact` | `step-b08a-ui-eyes-mock` (`apps/web/src/{components,state,config,styles}/*`, `tests/e2e/eyes-mock-e2e.spec.ts`) | Confirm `B08a` `QG1`, `QG2`, `QG4` pass. |
+| `I1` | Green MEMORY browser runtime (`relate.worker.ts`, manifest, OPFS streamer, `?diag=1`) | `Artifact` | `step-b07a1-infra-eyes` (`apps/web/src/infra/*`) | Confirm `B07a1` `QG1`, `QG2-E`, `QG3` pass. |
+| `I2` | Complete MEMORY UI on `MockBreederEngine` | `Artifact` | `step-b08a-ui-eyes-mock` (`apps/web/src/{components,state,config,styles}/*`, `tests/e2e/eyes-mock-e2e.spec.ts`) | Confirm `B08a` `QG1`, `QG2`, `QG4` pass. |
 | `I3` | UI/DSL decoupling & `BreederEnginePort` spec | `Domain Spec` | `domain-ui-decoupling` (`docs/domains/ui-decoupling.md` §§1–4) | Confirm the port is the only engine boundary and no React file imports `@relate/*`.
 | `I4` | RelateDB worker, `ProgressBus`, OPFS lifecycle & status indicators | `Domain Spec` | `domain-infra-wasm-r2` (`docs/domains/domain-infra-wasm-r2.md` §§3.1–3.3) | Confirm `in-memory` multi-tab banner, `< 250 ms` heartbeats, and *"Clear local cache / OPFS"*. |
 | `I5` | Ranked `SolveResponse`, `GraphScene` mapper & empty `[]` contract | `Domain Spec` | `domain-solver-ranking`, `step-b02-core-dsl-solver` (`packages/core/src/{solver,ui-mapper,contracts}/*`) | Verify `npm run test -w packages/core` exits `0`. |
@@ -51,8 +51,8 @@ elevator_pitch: >
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
-- **In Scope:** `apps/web/src/engine/workerBreederEngine.ts` (Eyes path implementing `BreederEnginePort` over `catalog.ts`, `packages/core`, and `relate.worker.ts`), app-root engine swap, real-seed Playwright E2E, and regression updates (`D1–D4`).
-- **Out of Scope (Non-Goals):** Browser platform, headers, and OPFS streaming internals (`B07a1`); Brain orchestration and `wllama` (`B09a`–`B09b`); editing `packages/core` DSL or solver rules; R2 production promotion (`B07b`).
+- **In Scope:** `apps/web/src/engine/workerBreederEngine.ts` (MEMORY path implementing `BreederEnginePort` over `catalog.ts`, `packages/core`, and `relate.worker.ts`), app-root engine swap, real-seed Playwright E2E, and regression updates (`D1–D4`).
+- **Out of Scope (Non-Goals):** Browser platform, headers, and OPFS streaming internals (`B07a1`); BRAIN orchestration and `wllama` (`B09a`–`B09b`); editing `packages/core` DSL or solver rules; R2 production promotion (`B07b`).
 - **Hard Invariants:**
   - **Zero DSL or Runtime Imports in React (`domain-ui-decoupling` §1):** Components and state never import `@relate/*`, `packages/relate-node`, or `wllama`; `workerBreederEngine.ts` is the only adapter.
   - **Mock Parity:** The `MockBreederEngine` path remains runnable and every `B08a` UI/a11y/mobile test stays green.
@@ -76,7 +76,7 @@ elevator_pitch: >
 
 | ID | Path / Artifact | Workspace / Owner | Git Policy | Scope / Contract | Gate |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `D1` | `apps/web/src/engine/workerBreederEngine.ts` (Eyes path) | `apps/web` | `tracked` | `BreederEnginePort` implementation over `packages/core` + `catalog.ts` + `relate.worker.ts` (`@relate/relate-wasm` OPFS), with abort and typed errors. | `QG1`, `QG3` |
+| `D1` | `apps/web/src/engine/workerBreederEngine.ts` (MEMORY path) | `apps/web` | `tracked` | `BreederEnginePort` implementation over `packages/core` + `catalog.ts` + `relate.worker.ts` (`@relate/relate-wasm` OPFS), with abort and typed errors. | `QG1`, `QG3` |
 | `D2` | `apps/web/src/app/*` engine wiring | `apps/web` | `tracked` | Runtime selection of `WorkerBreederEngine` vs. `MockBreederEngine` without leaking worker types into React. | `QG1`, `QG2` |
 | `D3` | `tests/e2e/eyes-wasm-e2e.spec.ts` | Root (`tests/e2e/`) | `tracked` | Real OPFS seed hydration, multi-hop Guided/Cypher parity, F5 reuse, COEP-clean loading. | `QG3` |
 | `D4` | Regression updates to `tests/e2e/eyes-mock-e2e.spec.ts` & component tests | Root (`tests/e2e/`) / `apps/web` | `tracked` | Mock parity retained after the root swap. | `QG2` |
@@ -104,7 +104,7 @@ elevator_pitch: >
 - **`QG3` · Milestone 1 Real RelateDB WASM End-to-End Gate:**
   - **Covers:** `D1`, `D3`
   - **Command / Procedure:** Playwright E2E with `WorkerBreederEngine` wired to the real `pokedex-seed-<hash>.json.gz` (`B01`) + `relate.worker.ts` (`B07a1`).
-  - **Blocking Threshold (Pass/Fail):** Exit code `0`; cold Eyes hydration succeeds, multi-hop Egg Move query returns identical ranked donors to `data/pokedex.rl`, reload (`F5`) reuses OPFS (`0 MB` re-downloaded), and zero `COEP` blocked-asset errors occur.
+  - **Blocking Threshold (Pass/Fail):** Exit code `0`; cold MEMORY hydration succeeds, multi-hop Egg Move query returns identical ranked donors to `data/pokedex.rl`, reload (`F5`) reuses OPFS (`0 MB` re-downloaded), and zero `COEP` blocked-asset errors occur.
 - **`QG4` · IP & Repo Hygiene Gate:**
   - **Covers:** `D1`–`D4`
   - **Command / Procedure:** `npm run check:all`
@@ -113,7 +113,7 @@ elevator_pitch: >
 ## 5. Definition of Done (Max 250 words)
 
 - [ ] All deliverables `D1..D4` created at their exact paths and workspace owners respecting `Git Policy` (`tracked` in Git).
-- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG4` pass with exit code `0`, certifying Milestone 1 (*Give me eyes*) playable end-to-end with zero LLM dependency.
+- [ ] All Section 4.1 checks and blocking gates `QG1`–`QG4` pass with exit code `0`, certifying Milestone 1 (*MEMORY*) playable end-to-end with zero LLM dependency.
 - [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [ ] Zero violations of Section 2.1 *Hard Invariants* (port-only engine boundary, mock parity, no silent degradation, identical ranking).
 - [ ] Handover ready to unblock `step-b09a-ui-brain-local`, `step-b10-voice-tts`, and `step-b12-qa-cross-device`.

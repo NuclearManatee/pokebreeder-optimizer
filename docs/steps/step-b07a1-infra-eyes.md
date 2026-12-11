@@ -1,6 +1,6 @@
 ---
 id: "step-b07a1-infra-eyes"
-title: "B07a1 · Browser Eyes Runtime, OPFS Seed Streaming & ?diag=1 Harness"
+title: "B07a1 · Browser MEMORY Runtime, OPFS Seed Streaming & ?diag=1 Harness"
 kind: "step"
 viewer_visibility: "primary"
 done: true
@@ -24,11 +24,11 @@ elevator_pitch: >
   isolation on Netlify and Vite, capability preflight stages 1-2, hardware
   tiering, multi-tab Web Locks, ProgressBus heartbeats, resumable Range 206 OPFS
   streaming of the RelateDB seed with SHA-256 verification, a hardened
-  relate.worker, and the Eyes controls of ?diag=1. It closes B06's chaos suite
-  for the Eyes path with no R2 production publish, unblocking B08b and B05 QG3.
+  relate.worker, and the MEMORY controls of ?diag=1. It closes B06's chaos suite
+  for the MEMORY path with no R2 production publish, unblocking B08b and B05 QG3.
 ---
 
-# B07a1 · Browser Eyes Runtime, OPFS Seed Streaming & ?diag=1 Harness
+# B07a1 · Browser MEMORY Runtime, OPFS Seed Streaming & ?diag=1 Harness
 
 ## 1. Inputs & Preconditions
 
@@ -46,7 +46,7 @@ elevator_pitch: >
 ## 2. High-Level Design (Max 1,000 words)
 
 ### 2.1 Scope Boundary & Hard Invariants
-- **In Scope:** `netlify.toml` and `apps/web/vite.config.ts` (COOP/COEP headers, self-hosted fonts/WASM assets, `vendor/`/`artifacts/`/`ml/` exclusions), `apps/web/src/infra/{manifest.ts,preflight.ts,tiering.ts,storageGuard.ts,progressBus.ts,r2Client.ts,opfsStreamer.ts}`, `apps/web/src/infra/workers/relate.worker.ts`, and the Eyes controls of `apps/web/src/diag/DiagHarness.tsx` (`?diag=1`).
+- **In Scope:** `netlify.toml` and `apps/web/vite.config.ts` (COOP/COEP headers, self-hosted fonts/WASM assets, `vendor/`/`artifacts/`/`ml/` exclusions), `apps/web/src/infra/{manifest.ts,preflight.ts,tiering.ts,storageGuard.ts,progressBus.ts,r2Client.ts,opfsStreamer.ts}`, `apps/web/src/infra/workers/relate.worker.ts`, and the MEMORY controls of `apps/web/src/diag/DiagHarness.tsx` (`?diag=1`).
 - **Out of Scope (Non-Goals):** `wllama` worker, `preflightBrain`, Crash-Sentinel, WebGPU watchdog, and GGUF streaming (`B07a2`); Pokédex React screens, Graph Viewer, and chat UI (`B08a`–`B09b`); R2 production promotion and live header audit (`B07b`).
 - **Hard Invariants:**
   - **Strict Cross-Origin Isolation (`domain-infra-wasm-r2` §1):** Serve `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` identically across `netlify.toml`, `apps/web/vite.config.ts`, and `LOCAL-TEST-LAB`, with zero external CDN fonts or unisolated asset URLs.
@@ -56,7 +56,7 @@ elevator_pitch: >
 
 ### 2.2 Architecture, Data Flow & Integration Notes
 
-`B07a1` delivers the browser platform and Eyes worker verified locally in Docker (`B06`) before any cloud promotion (`I1..I6 -> D1..D5`):
+`B07a1` delivers the browser platform and MEMORY worker verified locally in Docker (`B06`) before any cloud promotion (`I1..I6 -> D1..D5`):
 
 1. **Header & Same-Origin WASM Bundling (`D1`):**
    - `netlify.toml` enforces `COOP: same-origin` and `COEP: require-corp` on `/*`, ignores `docs/`/`ml/`-only commits, and sets the SPA fallback.
@@ -70,7 +70,7 @@ elevator_pitch: >
    - `opfsStreamer.ts` streams `pokedex-seed-<12-hex>.json.gz` into `.part` via `Range: bytes=<offset>-` + `If-Range: <ETag>`, then promotes to `.ready` after verifying `sizeBytes` and SHA-256 (`hash-wasm`).
 4. **Hardened RelateDB Worker & Diagnostics (`D4`, `D5`):**
    - `relate.worker.ts` wraps `@relate/relate-wasm` (`opfs://` with `seed_hash` auto-invalidation on manifest mismatch, or `in-memory`) with `isWasmTrap` worker recovery.
-   - `DiagHarness.tsx` (`?diag=1`) exposes live capability metrics, R2 `HEAD` status, and *Test Eyes* / *Abort* / *Clear OPFS Cache* controls for the `B06` Playwright chaos suite and `B12` device QA; the Brain controls are added by `B07a2`.
+   - `DiagHarness.tsx` (`?diag=1`) exposes live capability metrics, R2 `HEAD` status, and *Test MEMORY* / *Abort* / *Clear OPFS Cache* controls for the `B06` Playwright chaos suite and `B12` device QA; the BRAIN controls are added by `B07a2`.
 
 ## 3. Deliverables
 
@@ -80,7 +80,7 @@ elevator_pitch: >
 | `D2` | `apps/web/src/infra/{manifest.ts,preflight.ts,tiering.ts,storageGuard.ts,progressBus.ts}` | `apps/web` | `tracked` | Manifest contract validator, preflight stages 1–2, device tiering, multi-tab Web Locks, ProgressBus heartbeats. | `QG1`, `QG2-E` |
 | `D3` | `apps/web/src/infra/{r2Client.ts,opfsStreamer.ts}` | `apps/web` | `tracked` | 5 s `HEAD` probe + resumable `Range: 206` + `If-Range: ETag` seed downloader (`.part -> .ready` size & SHA-256 check). | `QG2-E` |
 | `D4` | `apps/web/src/infra/workers/relate.worker.ts` | `apps/web` | `tracked` | Dedicated ES module Web Worker for `@relate/relate-wasm` with `isWasmTrap` recovery and `seed_hash` invalidation. | `QG1`, `QG2-E` |
-| `D5` | `apps/web/src/diag/DiagHarness.tsx` (Eyes controls) | `apps/web` | `tracked` | `?diag=1` live diagnostic route with capability metrics, R2 status, *Test Eyes*, *Abort*, *Clear OPFS Cache*. | `QG2-E` |
+| `D5` | `apps/web/src/diag/DiagHarness.tsx` (MEMORY controls) | `apps/web` | `tracked` | `?diag=1` live diagnostic route with capability metrics, R2 status, *Test MEMORY*, *Abort*, *Clear OPFS Cache*. | `QG2-E` |
 
 ## 4. Testing & Quality Gates
 
@@ -98,7 +98,7 @@ elevator_pitch: >
   - **Covers:** `D1`, `D2`, `D4`
   - **Command / Procedure:** `npm run typecheck && npm run test -w apps/web -- src/infra` + static import audit on `apps/web/src/infra/`
   - **Blocking Threshold (Pass/Fail):** Exit code `0`; zero Pokémon domain imports, zero `packages/relate-node` imports, and zero external CDN URLs in `apps/web`.
-- **`QG2-E` · Eyes `LOCAL-TEST-LAB` Docker Chaos E2E Gate:**
+- **`QG2-E` · MEMORY `LOCAL-TEST-LAB` Docker Chaos E2E Gate:**
   - **Covers:** `D1`, `D2`, `D3`, `D4`, `D5`
   - **Command / Procedure:** `npm run lab:test && npm run lab:down` (executing `tests/e2e/infra-chaos.spec.ts` against `DiagHarness.tsx` `?diag=1`)
   - **Blocking Threshold (Pass/Fail):** Exit code `0`; 100% pass across `crossOriginIsolated`, Toxiproxy mid-stream `Range: 206` resume, atomic `.part -> .ready` verification, 5 s `HEAD` `R2_UNREACHABLE` fallback, multi-tab lock degradation, and `embedder.test` isolation.
@@ -113,6 +113,6 @@ elevator_pitch: >
 - [ ] All Section 4.1 checks and blocking gates `QG1`, `QG2-E`, `QG3` pass with exit code `0`.
 - [ ] Global verification `npm run check:all` passes cleanly with exit code `0` under Node >= 22.
 - [ ] Zero violations of Section 2.1 *Hard Invariants* (strict `COOP`/`COEP` isolation, domain-agnostic `apps/web/src/infra/`, dedicated RelateDB worker, single-writer OPFS discipline).
-- [ ] `B06`'s chaos suite executes the Eyes half end-to-end against the real `DiagHarness.tsx` (`?diag=1`).
+- [ ] `B06`'s chaos suite executes the MEMORY half end-to-end against the real `DiagHarness.tsx` (`?diag=1`).
 - [ ] Netlify production deploy is live with `VITE_R2_PUBLIC_URL` configured (`npx netlify status` + deploy URL), so `B07b QG2` can run `verify:headers`.
-- [ ] Handover ready to unblock `step-b07a2-infra-brain`, `step-b05-eval-cli` (`QG3` Eyes parity), `step-b07b-r2-publish`, and `step-b08b-ui-eyes-wasm`.
+- [ ] Handover ready to unblock `step-b07a2-infra-brain`, `step-b05-eval-cli` (`QG3` MEMORY parity), `step-b07b-r2-publish`, and `step-b08b-ui-eyes-wasm`.
