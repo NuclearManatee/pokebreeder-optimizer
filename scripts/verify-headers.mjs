@@ -227,7 +227,11 @@ async function liveAudit(prodUrl) {
       errors.push(`live: ${asset.label} url is outside the R2 Custom Domain ${base}`);
       continue;
     }
-    const res = await fetch(asset.url, { method: 'GET', headers: { range: 'bytes=0-1023' } });
+    // R2 returns Access-Control-Allow-Origin only for requests that carry an Origin, as a browser sends.
+    const res = await fetch(asset.url, {
+      method: 'GET',
+      headers: { range: 'bytes=0-1023', origin: new URL(prodUrl).origin },
+    });
     if (res.status !== 206) {
       errors.push(`live: ${asset.label} range GET returned HTTP ${res.status} (expected 206)`);
       await res.arrayBuffer();
