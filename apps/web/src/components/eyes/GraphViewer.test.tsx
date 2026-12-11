@@ -20,7 +20,7 @@ vi.mock('@xyflow/react', async (importOriginal) => {
   return {
     ...actual,
     useReactFlow: () => ({ fitView: rf.fitView, zoomIn: rf.zoomIn, zoomOut: rf.zoomOut, setViewport: rf.setViewport }),
-    useNodesInitialized: () => rf.initialized,
+    useStore: () => rf.initialized,
   };
 });
 
@@ -164,8 +164,9 @@ describe('GraphViewer · drill-down focus', () => {
 
     expect(rf.fitView).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        nodes: drill.focus.nodeIds.map((id) => ({ id })),
+        nodes: drill.focus.pathNodeIds.map((id) => ({ id })),
         duration: 450,
+        maxZoom: 2,
       })
     );
 
@@ -182,7 +183,7 @@ describe('GraphViewer · drill-down focus', () => {
     await act(async () => {});
 
     expect(rf.fitView).toHaveBeenLastCalledWith(
-      expect.objectContaining({ nodes: drill.focus.nodeIds.map((id) => ({ id })) })
+      expect.objectContaining({ nodes: drill.focus.pathNodeIds.map((id) => ({ id })) })
     );
     expect(screen.getAllByText('Context')).toHaveLength(2);
   });
@@ -205,7 +206,7 @@ describe('GraphViewer · drill-down focus', () => {
     });
     expect(rf.fitView).toHaveBeenCalledTimes(1);
     expect(rf.fitView).toHaveBeenLastCalledWith(
-      expect.objectContaining({ nodes: second.focus.nodeIds.map((id) => ({ id })) })
+      expect.objectContaining({ nodes: second.focus.pathNodeIds.map((id) => ({ id })) })
     );
   });
 

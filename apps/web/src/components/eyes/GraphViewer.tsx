@@ -6,8 +6,8 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
-  useNodesInitialized,
   useReactFlow,
+  useStore,
   type Edge,
   type NodeTypes,
 } from '@xyflow/react';
@@ -85,7 +85,12 @@ function GraphSceneViewer({
   );
 
   const { zoomIn, zoomOut, fitView, setViewport } = useReactFlow();
-  const nodesInitialized = useNodesInitialized();
+  // useNodesInitialized() stays false after the nodes prop changes (new node objects
+  // carry no `measured`), so the focus fit never ran. Check the measured nodes directly.
+  const nodesMeasured = useStore((state) => {
+    const nodes = [...state.nodeLookup.values()];
+    return nodes.length > 0 && nodes.every((node) => (node.measured.width ?? 0) > 0 && (node.measured.height ?? 0) > 0);
+  });
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const nodesReadyRef = useRef(false);
   /** Latest viewport target; read by the deferred (hidden-tab) refit as well. */
@@ -109,7 +114,7 @@ function GraphSceneViewer({
     if (!canvas || canvas.clientWidth === 0 || !nodesReadyRef.current) return false;
     const { nodeIds, duration } = viewTargetRef.current;
     if (nodeIds && nodeIds.length > 0) {
-      void fitView({ nodes: nodeIds.map((id) => ({ id })), padding: 0.15, maxZoom: 1.25, duration });
+      void fitView({ nodes: nodeIds.map((id) => ({ id })), padding: 0.15, maxZoom: 2, duration });
     } else {
       void fitView({ padding: 0.1, duration });
     }
@@ -117,16 +122,16 @@ function GraphSceneViewer({
   }, [fitView]);
 
   useEffect(() => {
-    nodesReadyRef.current = nodesInitialized;
-  }, [nodesInitialized]);
+    nodesReadyRef.current = nodesMeasured;
+  }, [nodesMeasured]);
 
   useEffect(() => {
     viewTargetRef.current = {
-      nodeIds: focused && focus ? focus.nodeIds : null,
+      nodeIds: focused && focus ? focus.pathNodeIds : null,
       duration: reducedMotion ? 0 : FOCUS_TRANSITION_MS,
     };
     applyView();
-  }, [scene, nodesInitialized, focus, focused, reducedMotion, applyView]);
+  }, [scene, nodesMeasured, focus, focused, reducedMotion, applyView]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

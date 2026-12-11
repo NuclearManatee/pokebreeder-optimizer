@@ -139,8 +139,8 @@ describe('HardwareBay', () => {
     expect(
       screen.getByRole('button', { name: 'Open Service Manual for BRAIN Wise-Core · EJECTED' })
     ).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' })).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Service Manual for VOICE Synth-Out · DISABLED' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Open Service Manual for SPEECH Field Mic · DISABLED' })).not.toBeNull();
   });
 
   it('marks MEMORY ready and stops the blink once memory is booted', () => {
@@ -153,6 +153,18 @@ describe('HardwareBay', () => {
     });
     expect(memButton.getAttribute('aria-pressed')).toBeNull();
     expect(container.querySelector('.cel-blink')).toBeNull();
+  });
+
+  it('lights the BRAIN LED green once the brain is online, and never while ejected', () => {
+    useSessionMock.mockReturnValue(makeSession({ memAReady: true }));
+    useBrainStoreMock.mockReturnValue(makeBrainState('online'));
+    const { unmount } = render(<HardwareBay onBootMemory={vi.fn()} />);
+    expect(screen.getByRole('group', { name: 'BRAIN' }).querySelector('.bg-status-online')).not.toBeNull();
+    unmount();
+
+    useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
+    render(<HardwareBay onBootMemory={vi.fn()} />);
+    expect(screen.getByRole('group', { name: 'BRAIN' }).querySelector('.bg-status-online')).toBeNull();
   });
 
   it('blinks MEMORY while ejected and BRAIN only when MEMORY is ready, Brain ejected and not SAFE_GUARD', () => {
@@ -198,10 +210,10 @@ describe('HardwareBay', () => {
       screen.getByRole('button', { name: 'Open Service Manual for BRAIN Wise-Core · EJECTED' })
     ).not.toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' })
+      screen.getByRole('button', { name: 'Open Service Manual for VOICE Synth-Out · DISABLED' })
     ).not.toBeNull();
     expect(
-      screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' })
+      screen.getByRole('button', { name: 'Open Service Manual for SPEECH Field Mic · DISABLED' })
     ).not.toBeNull();
   });
 
@@ -228,8 +240,8 @@ describe('HardwareBay', () => {
     for (const [slot, name] of [
       ['MEMORY Breeder ROM', 'Open Service Manual for MEMORY Breeder ROM · ONLINE'],
       ['BRAIN Wise-Core', 'Open Service Manual for BRAIN Wise-Core · ONLINE'],
-      ['OUT-C Synth-Out', 'Open Service Manual for OUT-C Synth-Out · DISABLED'],
-      ['IN-D Field Mic', 'Open Service Manual for IN-D Field Mic · DISABLED'],
+      ['VOICE Synth-Out', 'Open Service Manual for VOICE Synth-Out · DISABLED'],
+      ['SPEECH Field Mic', 'Open Service Manual for SPEECH Field Mic · DISABLED'],
     ] as const) {
       await user.click(screen.getByRole('button', { name }));
       const dialog = screen.getByRole('dialog', { name: `Service Manual · ${slot}` });
@@ -266,21 +278,21 @@ describe('HardwareBay', () => {
     expect(within(dialog).getByText('[ CLEAR CACHE ]')).not.toBeNull();
   });
 
-  it('shows the exact disabled Options copy for OUT-C and IN-D', async () => {
+  it('shows the exact disabled Options copy for VOICE and SPEECH', async () => {
     const user = userEvent.setup();
     useSessionMock.mockReturnValue(makeSession());
     useBrainStoreMock.mockReturnValue(makeBrainState('ejected'));
     render(<HardwareBay onBootMemory={vi.fn()} />);
 
-    await user.click(screen.getByRole('button', { name: 'Open Service Manual for OUT-C Synth-Out · DISABLED' }));
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for VOICE Synth-Out · DISABLED' }));
     expect(
-      screen.getByText('OUT-C is disabled in this build. Speech output is not available.')
+      screen.getByText('VOICE is disabled in this build. Speech output is not available.')
     ).not.toBeNull();
     await user.keyboard('{Escape}');
 
-    await user.click(screen.getByRole('button', { name: 'Open Service Manual for IN-D Field Mic · DISABLED' }));
+    await user.click(screen.getByRole('button', { name: 'Open Service Manual for SPEECH Field Mic · DISABLED' }));
     expect(
-      screen.getByText('IN-D is disabled in this build. Microphone input is not available.')
+      screen.getByText('SPEECH is disabled in this build. Microphone input is not available.')
     ).not.toBeNull();
   });
 

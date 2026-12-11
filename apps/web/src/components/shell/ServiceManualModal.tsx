@@ -14,7 +14,7 @@ function readRuntimeStatus(engine: ReturnType<typeof useSession>['engine']): Eye
 }
 
 /** The four seated modules of the Hardware Bay. */
-export type HardwareSlotKey = 'mem-a' | 'cpu-b' | 'out-c' | 'in-d';
+export type HardwareSlotKey = 'mem-a' | 'cpu-b' | 'voice' | 'speech';
 
 export const SLOT_META: Record<HardwareSlotKey, { code: string; label: string; underTheHood: string }> = {
   'mem-a': {
@@ -31,14 +31,14 @@ export const SLOT_META: Record<HardwareSlotKey, { code: string; label: string; u
       'The optional local language core is strictly lazy. In this build it is not downloaded; ' +
       'all Eyes surfaces remain fully playable without it.',
   },
-  'out-c': {
-    code: 'OUT-C',
+  voice: {
+    code: 'VOICE',
     label: 'Synth-Out',
     underTheHood:
       'Optional speech output is reserved for a later phase. It is seated in the bay for layout parity but disabled in this build.',
   },
-  'in-d': {
-    code: 'IN-D',
+  speech: {
+    code: 'SPEECH',
     label: 'Field Mic',
     underTheHood:
       'Optional push-to-talk speech input is reserved for a later phase. It is seated in the bay but disabled in this build.',
@@ -209,14 +209,14 @@ export function ServiceManualModal({
                 : 'BRAIN is ejected and lazy. No weight download starts without an explicit user action.'}
             </p>
           ) : null}
-          {slotKey === 'out-c' ? (
+          {slotKey === 'voice' ? (
             <p className="font-mono text-xs text-status-warn">
-              OUT-C is disabled in this build. Speech output is not available.
+              VOICE is disabled in this build. Speech output is not available.
             </p>
           ) : null}
-          {slotKey === 'in-d' ? (
+          {slotKey === 'speech' ? (
             <p className="font-mono text-xs text-status-warn">
-              IN-D is disabled in this build. Microphone input is not available.
+              SPEECH is disabled in this build. Microphone input is not available.
             </p>
           ) : null}
         </div>

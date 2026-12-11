@@ -106,6 +106,16 @@ describe('graph-drilldown · merge', () => {
     expect(drill.focus.nodeIds).toEqual(expect.arrayContaining(['poke:bridge', 'egg-group:monster', 'egg-group:water1']));
   });
 
+  it('exposes the active route nodes as the fit target, a subset of the focused nodes', () => {
+    const overview = overviewWith(BRIDGE_MEMBERSHIPS);
+    const scene = bridgeScene();
+    const drill = buildGraphDrilldown(overview, scene, 'path-1')!;
+
+    expect([...drill.focus.pathNodeIds].sort()).toEqual(['egg-group:monster', 'egg-group:water1', 'poke:bridge']);
+    expect(scene.paths.find((path) => path.id === 'path-1')!.nodeIds).toHaveLength(3);
+    expect(drill.focus.nodeIds).toEqual(expect.arrayContaining(drill.focus.pathNodeIds));
+  });
+
   it('keeps a nature node as a detail node with no invented group link, and notes it', () => {
     const overview = overviewWith(BRIDGE_MEMBERSHIPS);
     const drill = buildGraphDrilldown(overview, bridgeScene(), 'path-1')!;

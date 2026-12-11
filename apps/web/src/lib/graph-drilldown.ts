@@ -30,6 +30,8 @@ export interface GraphFocusTarget {
   title: string;
   /** Active route nodes plus the Egg Groups their Pokémon belong to. */
   nodeIds: string[];
+  /** Active route nodes only; the viewport fits these so the route fills the canvas. */
+  pathNodeIds: string[];
   /** Solver route edges of the active path (route steps). */
   routeEdgeIds: string[];
   /** Overview association connectors from the active path's Pokémon to their groups. */
@@ -189,6 +191,7 @@ export function buildGraphDrilldown(
       pathId: activePath.id,
       title: activePath.title,
       nodeIds: focusNodeIds,
+      pathNodeIds: activePlan.pathNodeIds,
       routeEdgeIds: activePlan.pathEdgeIds,
       associationEdgeIds: activePlan.associations.map((edge) => edge.id),
     },

@@ -56,19 +56,19 @@ export function HardwareBay({ onBootMemory, bootMs, nodesVisited, contractVersio
     {
       key: 'cpu-b',
       pressed: false,
-      led: safeGuard ? 'warn' : 'off',
+      led: safeGuard ? 'warn' : brain.status === 'online' ? 'online' : 'off',
       blink: cpuBlink,
       statusLabel: safeGuard ? 'SAFE_GUARD' : brain.status.toUpperCase(),
     },
     {
-      key: 'out-c',
+      key: 'voice',
       pressed: false,
       led: 'off',
       blink: false,
       statusLabel: 'DISABLED',
     },
     {
-      key: 'in-d',
+      key: 'speech',
       pressed: false,
       led: 'off',
       blink: false,
