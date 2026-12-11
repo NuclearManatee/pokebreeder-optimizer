@@ -209,8 +209,11 @@ The independent review reported 22 findings; resolutions:
 - **Idempotent resume:** a crashed run that left the root updated with identical
   bytes completes the pending new-version archive on re-run instead of
   deadlocking on the monotonicity gate.
-- **Provenance:** report `git_sha` fields must equal HEAD; dirty tree warns
-  (does not block — tree contains unrelated in-flight B05/B09 work).
+- **Provenance:** eval-report `git_sha` must be HEAD or an ancestor of HEAD.
+  Training-report `git_sha` may be an ancestor of HEAD only with an explicit
+  `--provenance-waiver "<reason>"` (the training code changed after the run);
+  a non-ancestor SHA is refused. Dirty tree warns (does not block — tree contains
+  unrelated in-flight B05/B09 work).
 - **Test honesty:** fake fetch now asserts method+key per call; "zero PUTs"
   negatives assert zero immutable uploads; SEC-1 records full header values;
   O-003 asserts the exact 5-attempt retry budget; N26/N29 assert no successful

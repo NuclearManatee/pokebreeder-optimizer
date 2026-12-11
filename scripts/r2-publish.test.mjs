@@ -854,6 +854,46 @@ describe('publish — happy path', () => {
     }
   });
 
+  it('H11: HACKATHON_GO may leave gbnf_format_pass_rate unmet (domain-eval-and-cli §3.3) and still publishes', async () => {
+    const fx = makeFixtures();
+    try {
+      const report = readJson(fx.evalReportPath);
+      report.evaluations[1].metrics.gbnf_format_pass_rate = 0.828;
+      report.evaluations[1].gate_decision = greenGate({
+        status: 'HACKATHON_GO',
+        human_waiver: true,
+        waiver_reason: 'Human lead accepts the hackathon release: beats Silly Brain while GBNF format fails (amended domain-eval-and-cli §3.3).',
+        failed_thresholds: ['gbnf_format_pass_rate 0.828 < min 0.99'],
+        notes: 'Hackathon release with accepted deficits; UI and README disclaimers mandatory per amended domain-eval-and-cli §3.3.',
+      });
+      writeJson(fx.evalReportPath, report);
+      const { result } = await publish(runOptions(fx), planPublish({ fx, rootStatus: 404 }));
+      expect(result.manifest.manifest_version).toBe(NEW_VERSION);
+    } finally {
+      rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('H12: HACKATHON_GO still refuses prose_entity_hallucination_rate above 0.02 (zero PUTs)', async () => {
+    const fx = makeFixtures();
+    try {
+      const report = readJson(fx.evalReportPath);
+      report.evaluations[1].metrics.prose_entity_hallucination_rate = 0.03;
+      report.evaluations[1].gate_decision = greenGate({
+        status: 'HACKATHON_GO',
+        human_waiver: true,
+        waiver_reason: 'Human lead accepts the hackathon release: beats Silly Brain while hard gates fail (amended domain-eval-and-cli §3.3).',
+        failed_thresholds: ['prose_entity_hallucination_rate 0.03 > max 0.02'],
+        notes: 'Hackathon release with accepted deficits; UI and README disclaimers mandatory per amended domain-eval-and-cli §3.3.',
+      });
+      writeJson(fx.evalReportPath, report);
+      const { err } = await expectPublishRejection(runOptions(fx), planPublish({ fx, rootStatus: 404 }));
+      expect(err.message).toContain('prose_entity_hallucination_rate');
+    } finally {
+      rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
+
   it('H7: re-publish archives the OLD root under its own version before overwriting, new archive after root PUT', async () => {
     const oldBytes = priorManifestBytes();
     const plan = planPublish({ rootStatus: 200, rootBody: oldBytes, rootEtag: '"old-etag-1"' });
@@ -894,6 +934,79 @@ describe('publish — happy path', () => {
     expect(result.manifest.audio.piper.sha256).toBe(carried.piper.sha256);
     expect(putKeys(calls).some((k) => k.startsWith('audio/'))).toBe(false);
     expect(calls.map((c) => c.name)).toContain('head-carry-piper');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Provenance gate: report git_sha may be an ancestor of HEAD; training needs a waiver
+// ---------------------------------------------------------------------------
+describe('publish — provenance gate', () => {
+  const OLD_SHA = 'c'.repeat(40);
+
+  function withStaleReport(fx, which) {
+    const path = which === 'training' ? fx.trainingReportPath : fx.evalReportPath;
+    const doc = readJson(path);
+    doc.git_sha = OLD_SHA;
+    writeJson(path, doc);
+  }
+
+  async function expectStaleRejection(which, options) {
+    const fx = makeFixtures();
+    try {
+      withStaleReport(fx, which);
+      return await expectPublishRejection(runOptions(fx, options), planPublish({ fx, rootStatus: 404 }));
+    } finally {
+      rmSync(fx.dir, { recursive: true, force: true });
+    }
+  }
+
+  it('P1: stale training report that is an ancestor of HEAD publishes with --provenance-waiver', async () => {
+    const fx = makeFixtures();
+    try {
+      withStaleReport(fx, 'training');
+      const options = runOptions(fx, {
+        argv: ['--provenance-waiver', 'ml/ changed after training run'],
+        overrides: { isAncestor: (sha) => sha === OLD_SHA },
+      });
+      const { result } = await publish(options, planPublish({ fx, rootStatus: 404 }));
+      expect(result.manifest.git_sha).toBe(GIT_SHA);
+    } finally {
+      rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('P2: stale training report without --provenance-waiver is refused (zero PUTs)', async () => {
+    const { err } = await expectStaleRejection('training', {
+      overrides: { isAncestor: () => true },
+    });
+    expect(err.message).toContain('--provenance-waiver');
+  });
+
+  it('P3: stale training report that is NOT an ancestor of HEAD is refused even with a waiver', async () => {
+    const { err } = await expectStaleRejection('training', {
+      argv: ['--provenance-waiver', 'reason'],
+      overrides: { isAncestor: () => false },
+    });
+    expect(err.message).toContain('not an ancestor of HEAD');
+  });
+
+  it('P4: stale eval report that is an ancestor of HEAD publishes without a waiver', async () => {
+    const fx = makeFixtures();
+    try {
+      withStaleReport(fx, 'eval');
+      const options = runOptions(fx, { overrides: { isAncestor: () => true } });
+      const { result } = await publish(options, planPublish({ fx, rootStatus: 404 }));
+      expect(result.manifest.git_sha).toBe(GIT_SHA);
+    } finally {
+      rmSync(fx.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('P5: stale eval report that is NOT an ancestor of HEAD is refused (zero PUTs)', async () => {
+    const { err } = await expectStaleRejection('eval', {
+      overrides: { isAncestor: () => false },
+    });
+    expect(err.message).toContain('not an ancestor of HEAD');
   });
 });
 

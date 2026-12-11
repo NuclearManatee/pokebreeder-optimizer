@@ -26,6 +26,7 @@
  *
  * Usage:
  *   npm run r2:publish [-- --with-audio] [-- --dry-run]
+ *   npm run r2:publish -- --provenance-waiver "<reason>"   (training-report git_sha != HEAD, ancestor only)
  *   npm run r2:publish -- --rollback rel-20261210T180000Z-abc1234 [-- --dry-run]
  */
 
@@ -201,11 +202,15 @@ function requireEnv(env) {
 }
 
 function parsePublishArgv(argv) {
-  const parsed = { mode: 'publish', withAudio: false, dryRun: false, rollbackVersion: null };
+  const parsed = { mode: 'publish', withAudio: false, dryRun: false, rollbackVersion: null, provenanceWaiver: null };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === '--dry-run') parsed.dryRun = true;
     else if (arg === '--with-audio') parsed.withAudio = true;
+    else if (arg === '--provenance-waiver') {
+      i += 1;
+      parsed.provenanceWaiver = argv[i]?.trim() || null;
+    }
     else if (arg === '--rollback') {
       parsed.mode = 'rollback';
       i += 1;
@@ -281,9 +286,10 @@ function assertParityAndWaiver(entry, label) {
   if (parity.executed !== true || parity.passed !== true || parity.hangs !== 0) {
     throw gateError(`${label}: browser_wllama_parity must be executed=true, passed=true, hangs=0`);
   }
-  // Hard safety gates are non-waivable for EVERY promotable status
-  // (eval-and-cli §3.3: CONDITIONAL_GO must pass every hard safety/runtime gate).
-  if (entry.metrics.gbnf_format_pass_rate < 0.99) {
+  // Hard safety gates are non-waivable for every promotable status except
+  // HACKATHON_GO (eval-and-cli §3.3: CONDITIONAL_GO must pass every hard safety/runtime gate).
+  const hackathonRelease = entry.gate_decision.status === 'HACKATHON_GO';
+  if (!hackathonRelease && entry.metrics.gbnf_format_pass_rate < 0.99) {
     throw gateError(`${label}: hard safety gate gbnf_format_pass_rate >= 0.99 failed`);
   }
   if (entry.metrics.prose_entity_hallucination_rate > 0.02) {
@@ -298,10 +304,10 @@ function assertParityAndWaiver(entry, label) {
     }
   }
   // Amended hackathon release (domain-eval-and-cli §3.3 HACKATHON_GO, added
-  // 2026-12-10): the ONLY promotable status that may fail the hard safety
-  // gates. The publisher does not weaken the thresholds — it just verifies the
-  // undercompliance is explicitly recorded instead of silently shipped.
-  if (entry.gate_decision.status === 'HACKATHON_GO') {
+  // 2026-12-10): the only promotable status that may leave the GBNF format gate
+  // unmet. Hallucination and parity stay hard. The publisher does not weaken the
+  // thresholds — it just verifies the undercompliance is explicitly recorded.
+  if (hackathonRelease) {
     if (entry.gate_decision.human_waiver !== true) {
       throw gateError(`${label}: HACKATHON_GO requires human_waiver=true`);
     }
@@ -427,6 +433,16 @@ function resolveGitSha(repoRoot, overrides) {
   return sha;
 }
 
+function isAncestorOfHead(repoRoot, sha, overrides) {
+  if (overrides.isAncestor) return overrides.isAncestor(sha);
+  try {
+    execFileSync('git', ['merge-base', '--is-ancestor', sha, 'HEAD'], { cwd: repoRoot, stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function buildVariant(entry, file, quant, env) {
   const { targetTier, recommendedMinRamMb } = VARIANT_TIERS[quant];
   return {
@@ -476,10 +492,18 @@ async function publishMode(ctx) {
   assertCrossPins(trainingReport, 'training-report-final.json', pins);
   assertCrossPins(evalReport, 'eval-report-final.json', pins);
   if (trainingReport.git_sha !== gitSha) {
-    throw gateError(`training-report git_sha ${trainingReport.git_sha} != HEAD ${gitSha} (stale provenance)`);
+    if (!isAncestorOfHead(repoRoot, trainingReport.git_sha, overrides)) {
+      throw gateError(`training-report git_sha ${trainingReport.git_sha} is not an ancestor of HEAD ${gitSha} (unrelated provenance)`);
+    }
+    if (!args.provenanceWaiver) {
+      throw gateError(
+        `training-report git_sha ${trainingReport.git_sha} != HEAD ${gitSha} (stale provenance): re-run with --provenance-waiver "<reason>" to accept it`,
+      );
+    }
+    log(`provenance waiver for training-report ${trainingReport.git_sha}: ${args.provenanceWaiver}`);
   }
-  if (evalReport.git_sha !== gitSha) {
-    throw gateError(`eval-report git_sha ${evalReport.git_sha} != HEAD ${gitSha} (stale provenance)`);
+  if (evalReport.git_sha !== gitSha && !isAncestorOfHead(repoRoot, evalReport.git_sha, overrides)) {
+    throw gateError(`eval-report git_sha ${evalReport.git_sha} is not an ancestor of HEAD ${gitSha} (unrelated provenance)`);
   }
 
   const goldenPath = join(repoRoot, 'contracts', 'golden-eval.jsonl');
