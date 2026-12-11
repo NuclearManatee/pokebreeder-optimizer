@@ -3,6 +3,7 @@ import { render } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { EngineTurnResult, QueryExecutionTrace } from '@pokebreeder/core';
 
+import { BRANDING } from '../../config/branding';
 import type { BrainState, BrainStore } from '../../state/brainStore';
 import { useSession } from '../../state/sessionStore';
 import { BrainChatPanel } from './BrainChatPanel';
@@ -47,6 +48,22 @@ function sessionWith(turn: EngineTurnResult | null): ReturnType<typeof useSessio
 }
 
 describe('B09a · BrainChatPanel', () => {
+  it('shows the Smart Brain HACKATHON_GO disclaimer when the plus tier is active', () => {
+    useSessionMock.mockReturnValue(sessionWith(null));
+
+    const { getByTestId } = render(<BrainChatPanel store={brainStoreWith({ tier: 'plus' })} />);
+
+    expect(getByTestId('brain-model-disclaimer').textContent).toBe(BRANDING.modelDisclaimers.brainPlus);
+  });
+
+  it('shows the Silly Brain disclaimer when the silly tier is active', () => {
+    useSessionMock.mockReturnValue(sessionWith(null));
+
+    const { getByTestId } = render(<BrainChatPanel store={brainStoreWith({ tier: 'silly' })} />);
+
+    expect(getByTestId('brain-model-disclaimer').textContent).toBe(BRANDING.modelDisclaimers.sillyBrain);
+  });
+
   it('renders an instant static abstain card with no streaming state', () => {
     useSessionMock.mockReturnValue(
       sessionWith({

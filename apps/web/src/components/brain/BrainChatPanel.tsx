@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 
+import { BRANDING } from '../../config/branding';
 import { brainStore, useBrainStore, type BrainStore } from '../../state/brainStore';
 import { useSession } from '../../state/sessionStore';
 import { ExecutionTraceDrawer } from './ExecutionTraceDrawer';
@@ -30,6 +31,10 @@ export function BrainChatPanel({ store = brainStore }: BrainChatPanelProps): Rea
       <p className="font-mono text-[10px] tracking-[0.08em] text-crt-muted uppercase">
         BRAIN {brain.status} · {brain.tier === 'silly' ? 'SILLY BRAIN' : 'SMART BRAIN'}
         {streaming ? ' · STREAMING' : ''}
+      </p>
+
+      <p data-testid="brain-model-disclaimer" className="font-mono text-[11px] text-status-warn">
+        {brain.tier === 'silly' ? BRANDING.modelDisclaimers.sillyBrain : BRANDING.modelDisclaimers.brainPlus}
       </p>
 
       {showStream ? <StreamingMessage text={brain.streamingText} streaming={streaming} /> : null}

@@ -56,5 +56,10 @@ PokéBreeder follows a strict four-tier licensing model (see `THIRD_PARTY_NOTICE
 ## AI & Third-Party Disclosure
 Natural-language parsing (Task A) and Top-1 prose explanation (Task B) use local `Qwen/Qwen3.5-0.8B` GGUF weights via `wllama` (`MIT`), fine-tuned on synthetic data generated with permissive open-weight models (`deepseek-v4.1-flash`, `gpt-oss:120b`, `gemma4`).
 
+## Model Status Disclaimer (Smart Brain · HACKATHON_GO)
+**Smart Brain (`Qwen/Qwen3.5-0.8B` fine-tuned, Q4_K_M) ships as an amended hackathon release.** It is measurably better than Silly Brain on the golden eval but does **not** meet the original Go/No-Go thresholds. Accepted deficits (from `docs/reports/eval-report-final.json`): GBNF format pass rate 0.828 (target 0.99), DSL execution success 0.764 (0.98), exact intent match 0.756 (0.96), graph result equivalence 0.704 (0.88), constraint/negation slot F1 0.773 (0.93), empty-result honesty 0.719 (0.92), abstention precision 0.686 (0.95).
+- Replies may be incorrect, malformed, or fail to execute. Verify critical breeding routes against the graph.
+- Silly Brain runs the unmodified base model and may hallucinate.
+
 ## Unofficial Project & IP Disclaimer
 Unofficial, non-commercial fan project built for educational and hackathon purposes. Pokémon and all related names and trademarks are the property of Nintendo, Creatures Inc., and GAME FREAK inc. This project is not affiliated with, endorsed by, or sponsored by Nintendo or The Pokémon Company. Structured game data is sourced from the community-maintained PokéAPI project.

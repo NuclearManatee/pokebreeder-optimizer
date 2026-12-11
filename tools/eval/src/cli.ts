@@ -146,7 +146,9 @@ export function parseArgs(argv: readonly string[]): CliArgs {
     else if (arg === '--models') {
       const file = argv[++i];
       if (!file) throw new Error('--models requires a path');
-      const parsed = JSON.parse(readFileSync(resolve(file), 'utf8')) as { models?: ModelConfig[] };
+      // npm workspaces run with cwd = tools/eval; INIT_CWD is the directory the user invoked npm from.
+      const invocationDir = process.env.INIT_CWD ?? process.cwd();
+      const parsed = JSON.parse(readFileSync(resolve(invocationDir, file), 'utf8')) as { models?: ModelConfig[] };
       if (!Array.isArray(parsed.models)) throw new Error(`${file}: missing "models" array`);
       args.models.push(...parsed.models);
     } else if (arg === '--model') {
