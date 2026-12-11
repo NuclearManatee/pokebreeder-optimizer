@@ -291,6 +291,19 @@ untracked working-tree files alongside ~135 other in-flight modifications
 (B05/B09). They must be committed before B07b closes; committing requires the
 human owner's go-ahead.
 
+Freeze-provenance reconciliation (2026-12-11): the amendment edited
+`contracts/schemas/eval-report.schema.json` inside commit `d919ab2` without a
+`contract_version` bump. On audit this read as a Contract Freeze Protection
+violation (`docs/AGENTS.md` §4). Resolution recorded by the human lead:
+`contract_version` stays `dsl-v1-799c85c7dbf5` because the versioned pins —
+`contracts/dsl.gbnf` (SHA `799c85c7…e33d6`) and `contracts/prompts.json` — are
+byte-identical before and after the amendment; the schema change extends only
+the eval-report envelope's verdict vocabulary. The amendment is now documented
+in-band via the schema's `$comment` amendment record (this file, §5 above) so
+the provenance is machine-readable alongside the artifacts it governs. Any
+future edit to `dsl.gbnf` or `prompts.json` still requires the full
+`dsl_gbnf_sha256` + `contract_version` bump ceremony.
+
 ---
 
 # QA Execution Log · B12 (Cross-Device Physical QA & Release Gate)

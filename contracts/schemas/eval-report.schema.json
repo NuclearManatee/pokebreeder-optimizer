@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pokebreeder.local/contracts/schemas/eval-report.schema.json",
   "title": "PokéBreeder Evaluation & Go/No-Go Gate Report",
+  "$comment": "AMENDMENT RECORD (2026-12-10, human-directed; reconciled 2026-12-11): this schema gained the HACKATHON_GO gate status + allOf waiver/deficit enforcement AFTER the original dsl-v1-799c85c7dbf5 freeze. contract_version was intentionally NOT bumped: the versioned artifact pins dsl.gbnf (SHA 799c85c7…e33d6) and prompts.json, neither of which changed in this amendment — the Go/No-Go verdict vocabulary of the eval-report envelope did. Full rationale, compensating controls, and test coverage: docs/reports/qa-execution-log.md §5 (Gate Amendment · HACKATHON_GO).",
   "type": "object",
   "additionalProperties": false,
   "required": [
