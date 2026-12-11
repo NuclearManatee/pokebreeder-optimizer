@@ -18,6 +18,7 @@ import {
   parseDsl,
   selectAbstainMessage,
   solveBreederQuery,
+  type BreederQueryIR,
   type EngineTurnResult,
   type GraphRunner,
   type SessionSettings,
@@ -27,6 +28,43 @@ export interface CypherQueryResult {
   command: 'cypher';
   row_count: number;
   rows: Record<string, unknown>[];
+}
+
+/** A `solve --ir` payload failed structural validation (not a DSL parse error). */
+export class IrInputError extends Error {}
+
+const KNOWN_INTENTS = new Set(['breeding_plan', 'evolution_path', 'egg_bridge', 'abstain']);
+
+/**
+ * Structural validation of an externally supplied serialized `BreederQueryIR`
+ * (`domain-eval-and-cli.md` §2.5 mode 1: "deterministic `BreederQueryIR` plans").
+ * Deliberately narrower than the full parse pipeline: the IR arrives compiled
+ * (as `gold_ir` does in `contracts/golden-eval.jsonl`), so unknown entity keys
+ * are tolerated — the solver/compile stages reject semantically invalid plans.
+ */
+export function assertBreederQueryIr(value: unknown): BreederQueryIR {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    throw new IrInputError('The --ir payload must be a JSON object (a serialized BreederQueryIR).');
+  }
+  const ir = value as Record<string, unknown>;
+  if (ir.schemaVersion !== 'ir-v1') {
+    throw new IrInputError(`The --ir payload requires schemaVersion "ir-v1" (got ${JSON.stringify(ir.schemaVersion)}).`);
+  }
+  if (typeof ir.intent !== 'string' || !KNOWN_INTENTS.has(ir.intent)) {
+    throw new IrInputError(
+      `The --ir payload requires intent one of ${[...KNOWN_INTENTS].join(' | ')} (got ${JSON.stringify(ir.intent)}).`
+    );
+  }
+  for (const section of ['entities', 'constraints', 'overrides'] as const) {
+    if (typeof ir[section] !== 'object' || ir[section] === null || Array.isArray(ir[section])) {
+      throw new IrInputError(`The --ir payload requires a "${section}" object.`);
+    }
+  }
+  const constraints = ir.constraints as Record<string, unknown>;
+  if (!Array.isArray(constraints.excludedFamilies)) {
+    throw new IrInputError('The --ir payload requires constraints.excludedFamilies to be an array.');
+  }
+  return value as BreederQueryIR;
 }
 
 /**
@@ -46,9 +84,9 @@ export async function runCypherCommand(
 }
 
 /**
- * Parses Form A DSL, derives the effective IR against SessionSettings, and
- * executes the full `parseDsl -> compile -> CORE.3-R solve` pipeline exactly as
- * `MockBreederEngine.solveStructured` does over a live `GraphRunner`.
+ * Parses Form A DSL and executes the full `parseDsl -> compile -> CORE.3-R
+ * solve` pipeline exactly as `MockBreederEngine.solveStructured` does over a
+ * live `GraphRunner`.
  *
  * Throws `DslParseError` / `CompilerError` for invalid input; abstain turns
  * short-circuit with zero runner calls (0 RelateDB reads).
@@ -61,6 +99,35 @@ export async function runSolveCommand(
   const parsed = parseDsl(dslText, sessionSettings);
   const ir = deriveEffectiveIr(parsed, sessionSettings);
   const effectiveDsl = formatDsl(ir, sessionSettings);
+  return runEffectiveIrQuery(runner, ir, effectiveDsl, sessionSettings);
+}
+
+/**
+ * Executes an externally supplied serialized `BreederQueryIR` plan directly
+ * (`solve --ir <json-or-file>`, `domain-eval-and-cli.md` §2.5 mode 1): no DSL
+ * parsing, zero LLM, identical compile -> CORE.3-R solve -> turn mapping as
+ * `runSolveCommand` so the two entry points stay parity-diffable.
+ *
+ * Throws `IrInputError` for structurally invalid plans; abstain turns
+ * short-circuit with zero runner calls (0 RelateDB reads).
+ */
+export async function runIrCommand(
+  runner: GraphRunner,
+  irValue: unknown,
+  sessionSettings: SessionSettings = DEFAULT_SETTINGS
+): Promise<EngineTurnResult> {
+  const ir = assertBreederQueryIr(irValue);
+  const effectiveDsl = formatDsl(ir, sessionSettings);
+  return runEffectiveIrQuery(runner, ir, effectiveDsl, sessionSettings);
+}
+
+/** Shared post-parse pipeline: overrides, abstain short-circuit, compile, solve, map. */
+async function runEffectiveIrQuery(
+  runner: GraphRunner,
+  ir: BreederQueryIR,
+  effectiveDsl: string,
+  sessionSettings: SessionSettings
+): Promise<EngineTurnResult> {
   const activeOverrides = getActiveOverrides(ir, sessionSettings);
 
   if (ir.intent === 'abstain') {

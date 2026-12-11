@@ -5,6 +5,8 @@
  * Direct mode (implemented, no LLM required):
  *   cypher "<read-only Cypher>" [--file <path>] [--json]
  *   solve  "<Form A DSL>"       [--file <path>] [--json]
+ *   solve  --ir <json-or-file>  [--json]      # serialized BreederQueryIR plan
+ *   repl  (the default when no subcommand is passed)
  *
  * Brain-loop mode (full NL pipeline; auto-spawns llama-server when no URL):
  *   ask "<nl-prompt>" [--llama-url http://127.0.0.1:8080] [--json]
@@ -29,7 +31,9 @@ import {
   formatJson,
   formatTurnForHumans,
   runCypherCommand,
+  runIrCommand,
   runSolveCommand,
+  IrInputError,
   type CypherQueryResult,
 } from './direct-query.js';
 import {
@@ -50,11 +54,11 @@ export class UsageError extends Error {}
 export type CliInvocation =
   | { command: 'help'; json: boolean }
   | { command: 'cypher'; query: string | null; file: string | null; json: boolean }
-  | { command: 'solve'; dsl: string | null; file: string | null; json: boolean }
+  | { command: 'solve'; dsl: string | null; file: string | null; ir: string | null; json: boolean }
   | { command: 'ask'; prompt: string; llamaUrl: string | null; json: boolean }
   | { command: 'repl'; llamaUrl: string | null; json: boolean };
 
-const KNOWN_FLAGS = new Set(['--json', '--file', '--llama-url', '--help', '-h']);
+const KNOWN_FLAGS = new Set(['--json', '--file', '--ir', '--llama-url', '--help', '-h']);
 
 export function formatUsage(): string {
   return [
@@ -64,13 +68,15 @@ export function formatUsage(): string {
     '  npm run cli -- cypher "MATCH (n:Pokemon) RETURN n.slug LIMIT 5" [--json]',
     '  npm run start -w apps/cli -- cypher --file query.cypher [--json]',
     '  npm run start -w apps/cli -- solve --file plan.dsl [--json]   # multiline DSL via file',
+    '  npm run start -w apps/cli -- solve --ir plan.ir.json [--json] # run a serialized BreederQueryIR',
     '  npm run cli -- ask "<natural-language prompt>" [--llama-url http://127.0.0.1:8080]',
     '  npm run cli -- repl',
+    '  npm run cli           # repl is the default when no subcommand is passed',
     '  npm run cli -- help',
     '',
     'Commands:',
     '  cypher  Execute a strictly read-only Cypher query against data/pokedex.rl.',
-    '  solve   Parse Form A DSL, compile to read-only Cypher, and run the CORE.3-R solver.',
+    '  solve   Parse Form A DSL (or run a serialized BreederQueryIR via --ir), compile to read-only Cypher, and run the CORE.3-R solver.',
     '  ask     Full Brain loop: NL -> DSL (GBNF) -> solver -> Top-1 payload -> prose.',
     '  repl    Interactive Brain loop (a line starting with "intent:" runs direct mode).',
     '  help    Show this usage text.',
@@ -78,6 +84,7 @@ export function formatUsage(): string {
     'Flags:',
     '  --json       Machine-readable JSON on stdout (EngineTurnResult).',
     '  --file <p>   Read the Cypher query (cypher) or DSL text (solve) from a file.',
+    '  --ir <v>     Run a serialized BreederQueryIR (inline JSON or a path to a .json file) instead of DSL text.',
     '  --llama-url  llama-server endpoint for ask/repl (omit to auto-spawn on PATH).',
     '',
     'llama-server setup (< 2 min):',
@@ -95,11 +102,17 @@ export function formatUsage(): string {
 }
 
 /** Parses raw argv (without the node binary/script entries) into a CLI invocation. */
-export function parseArgs(argv: readonly string[]): CliInvocation {
+export function parseArgs(rawArgv: readonly string[]): CliInvocation {
+  // `npm run cli -- -- solve --file plan.dsl`: npm >= 12 re-parses unknown
+  // flags after a single `--` (EUNKNOWNCONFIG), so the flag-safe form is a
+  // second `--`, which npm <= 11 forwards verbatim. A leading literal "--"
+  // is therefore a separator, never a flag.
+  const argv = rawArgv[0] === '--' ? rawArgv.slice(1) : rawArgv;
   const positional: string[] = [];
   const flags = {
     json: false,
     file: null as string | null,
+    ir: null as string | null,
     llamaUrl: null as string | null,
   };
 
@@ -129,6 +142,8 @@ export function parseArgs(argv: readonly string[]): CliInvocation {
     }
     if (name === '--file') {
       flags.file = value;
+    } else if (name === '--ir') {
+      flags.ir = value;
     } else {
       flags.llamaUrl = value;
     }
@@ -136,11 +151,13 @@ export function parseArgs(argv: readonly string[]): CliInvocation {
   }
 
   const [head, tail] = positional;
+  if (flags.ir !== null && head !== 'solve') {
+    throw new UsageError('--ir is only valid for the solve command.');
+  }
   if (head === undefined) {
-    throw new UsageError(
-      'No command given. Pass a subcommand (cypher, solve, ask, repl) or "help". ' +
-        'Direct mode (cypher/solve) needs no LLM.'
-    );
+    // `domain-eval-and-cli.md` §2.5: `repl` is the default interactive mode
+    // when no subcommand is passed.
+    return { command: 'repl', llamaUrl: flags.llamaUrl, json: flags.json };
   }
 
   switch (head) {
@@ -161,16 +178,17 @@ export function parseArgs(argv: readonly string[]): CliInvocation {
     }
 
     case 'solve': {
-      if (tail !== undefined && flags.file !== null) {
-        throw new UsageError('Pass the DSL either inline or via --file, not both.');
+      const inputCount = [tail !== undefined, flags.file !== null, flags.ir !== null].filter(Boolean).length;
+      if (inputCount === 0) {
+        throw new UsageError('The solve command requires Form A DSL text, --file <path>, or --ir <json-or-file>.');
       }
-      if (tail === undefined && flags.file === null) {
-        throw new UsageError('The solve command requires Form A DSL text or --file <path>.');
+      if (inputCount > 1) {
+        throw new UsageError('Pass the query exactly one way: inline DSL text, --file <path>, or --ir <json-or-file>.');
       }
       if (flags.llamaUrl !== null) {
         throw new UsageError('--llama-url is only valid for ask/repl; direct mode never contacts a model.');
       }
-      return { command: 'solve', dsl: tail ?? null, file: flags.file, json: flags.json };
+      return { command: 'solve', dsl: tail ?? null, file: flags.file, ir: flags.ir, json: flags.json };
     }
 
     case 'ask': {
@@ -268,6 +286,9 @@ export async function main(
       const query = invocation.query ?? (await readInputFile(invocation.file));
       result = await runCypherCommand(runner, query);
       text = invocation.json ? formatJson(result) : formatCypherRows(result);
+    } else if (invocation.ir !== null) {
+      result = await runIrCommand(runner, await loadIrArgument(invocation.ir));
+      text = invocation.json ? formatJson(result) : formatTurnForHumans(result);
     } else {
       const dsl = invocation.dsl ?? (await readInputFile(invocation.file));
       result = await runSolveCommand(runner, dsl);
@@ -288,7 +309,7 @@ export async function main(
       io.stderr(describeError(err));
       return 1;
     }
-    if (err instanceof InputFileError) {
+    if (err instanceof InputFileError || err instanceof IrInputError) {
       io.stderr(describeError(err));
       return 1;
     }
@@ -392,6 +413,31 @@ function resolveInputPath(path: string): string {
     return path;
   }
   return resolvePath(resolveRepoRoot(), path);
+}
+
+/**
+ * `--ir` accepts either an inline serialized BreederQueryIR JSON string or a
+ * path to one (`domain-eval-and-cli.md` §2.5: `solve --ir <json-or-file>`).
+ * A value that names an existing file (absolute, or repo-root-relative like
+ * `--file`) is read from disk; anything else is parsed as inline JSON.
+ */
+async function loadIrArgument(value: string): Promise<unknown> {
+  const { existsSync } = await import('node:fs');
+  const resolved = resolveInputPath(value);
+  let text: string;
+  if (existsSync(resolved)) {
+    text = await readInputFile(value);
+  } else {
+    text = value;
+  }
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const where = text === value ? 'inline JSON' : `file "${resolved}"`;
+    throw new IrInputError(
+      `Cannot parse the --ir payload (${where}) as JSON: ${describeError(err)}`
+    );
+  }
 }
 
 function resolveRepoRoot(): string {

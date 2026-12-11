@@ -7,7 +7,7 @@ import {
   type PokemonSnapshot,
 } from '@pokebreeder/core';
 import { parseArgs, UsageError, formatUsage } from './index.js';
-import { runCypherCommand, runSolveCommand, formatTurnForHumans } from './direct-query.js';
+import { runCypherCommand, runSolveCommand, runIrCommand, IrInputError, formatTurnForHumans } from './direct-query.js';
 
 function mon(overrides: Partial<PokemonSnapshot> & { slug: string; speciesId: number; name: string }): PokemonSnapshot {
   return {
@@ -78,6 +78,7 @@ describe('parseArgs (argument errors)', () => {
       command: 'solve',
       dsl: null,
       file: 'plan.dsl',
+      ir: null,
       json: true,
     });
   });
@@ -93,9 +94,38 @@ describe('parseArgs (argument errors)', () => {
   });
 
   it('rejects missing arguments with a UsageError', () => {
-    for (const argv of [[], ['cypher'], ['solve'], ['ask']]) {
+    for (const argv of [['cypher'], ['solve'], ['ask']]) {
       expect(() => parseArgs(argv)).toThrow(UsageError);
     }
+  });
+
+  it('defaults to the interactive repl when no subcommand is passed', () => {
+    expect(parseArgs([])).toEqual({ command: 'repl', llamaUrl: null, json: false });
+    expect(parseArgs(['--json'])).toEqual({ command: 'repl', llamaUrl: null, json: true });
+  });
+
+  it('treats a leading literal "--" as the npm >= 12 separator, not a flag', () => {
+    expect(parseArgs(['--', 'cypher', 'MATCH (n) RETURN n'])).toEqual(parseArgs(['cypher', 'MATCH (n) RETURN n']));
+    expect(parseArgs(['--', 'solve', '--file', 'plan.dsl'])).toEqual(parseArgs(['solve', '--file', 'plan.dsl']));
+    expect(parseArgs(['--'])).toEqual({ command: 'repl', llamaUrl: null, json: false });
+  });
+
+  it('accepts solve --ir with an inline JSON payload', () => {
+    const ir = '{"schemaVersion":"ir-v1","intent":"breeding_plan","entities":{},"constraints":{},"overrides":{}}';
+    expect(parseArgs(['solve', '--ir', ir])).toEqual({
+      command: 'solve',
+      dsl: null,
+      file: null,
+      ir,
+      json: false,
+    });
+  });
+
+  it('rejects combining --ir with another query source', () => {
+    expect(() => parseArgs(['solve', 'intent: abstain\nreason: off_topic', '--ir', '{}'])).toThrow(UsageError);
+    expect(() => parseArgs(['solve', '--file', 'plan.dsl', '--ir', '{}'])).toThrow(UsageError);
+    expect(() => parseArgs(['cypher', '--ir', '{}'])).toThrow(UsageError);
+    expect(() => parseArgs(['repl', '--ir', '{}'])).toThrow(UsageError);
   });
 
   it('rejects unknown flags with a UsageError', () => {
@@ -255,5 +285,63 @@ describe('runSolveCommand (structured DSL solve on a fake runner)', () => {
     const text = formatTurnForHumans(turn);
     expect(text).toContain('abstain');
     expect(text.length).toBeGreaterThan(10);
+  });
+});
+
+describe('runIrCommand (serialized BreederQueryIR plans, solve --ir)', () => {
+  const SCORBUNNY_IR = {
+    schemaVersion: 'ir-v1',
+    intent: 'breeding_plan',
+    entities: { targetPokemon: 'scorbunny', ability: { kind: 'named', slug: 'blaze' } },
+    constraints: {
+      allowMirrorHerb: false,
+      allowDitto: true,
+      forbidTrade: false,
+      forbidEvoItems: false,
+      maxHops: 3,
+      excludedFamilies: [],
+    },
+    overrides: {},
+  } as const;
+
+  it('solves a serialized IR plan with the same Top-1 signature as the equivalent DSL', async () => {
+    const dslTurn = await runSolveCommand(
+      fakeRunner({ target: SCORBUNNY, abilities: [{ slug: 'blaze', name: 'Blaze', slot: 1, isHidden: false }] }),
+      'intent: breeding_plan\ntarget: Scorbunny\nability: Blaze'
+    );
+    const irTurn = await runIrCommand(
+      fakeRunner({ target: SCORBUNNY, abilities: [{ slug: 'blaze', name: 'Blaze', slot: 1, isHidden: false }] }),
+      SCORBUNNY_IR
+    );
+    expect(irTurn.kind).toBe('solved');
+    expect(dslTurn.kind).toBe('solved');
+    if (irTurn.kind === 'solved' && dslTurn.kind === 'solved') {
+      expect(irTurn.solve.status).toBe('ok');
+      expect(computeTop1Signature(irTurn.solve)).toBe(computeTop1Signature(dslTurn.solve));
+    }
+  });
+
+  it('short-circuits abstain IR without touching RelateDB', async () => {
+    const spy = vi.fn();
+    const runner = fakeRunner({ spy });
+    const turn = await runIrCommand(runner, {
+      ...SCORBUNNY_IR,
+      intent: 'abstain',
+      abstainReason: 'off_topic',
+    });
+    expect(turn.kind).toBe('abstained');
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('rejects structurally invalid IR payloads with IrInputError', async () => {
+    const runner = fakeRunner({});
+    await expect(runIrCommand(runner, 'not an object')).rejects.toThrow(IrInputError);
+    await expect(runIrCommand(runner, [])).rejects.toThrow(IrInputError);
+    await expect(runIrCommand(runner, { ...SCORBUNNY_IR, schemaVersion: 'ir-v2' })).rejects.toThrow(/schemaVersion/);
+    await expect(runIrCommand(runner, { ...SCORBUNNY_IR, intent: 'teleport' })).rejects.toThrow(/intent/);
+    await expect(
+      runIrCommand(runner, { ...SCORBUNNY_IR, constraints: { ...SCORBUNNY_IR.constraints, excludedFamilies: 'none' } })
+    ).rejects.toThrow(/excludedFamilies/);
+    await expect(runIrCommand(runner, { ...SCORBUNNY_IR, entities: null })).rejects.toThrow(/entities/);
   });
 });

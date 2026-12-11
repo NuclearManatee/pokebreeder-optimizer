@@ -289,8 +289,8 @@ export function resolveDefaultGguf(repoRoot: string, env: NodeJS.ProcessEnv = pr
     if (preferred) return join(modelsDir, preferred);
   }
   throw new BrainLoopError(
-    `No local GGUF found under ${modelsDir}. Pass --llama-url to reuse a running llama-server, ` +
-      'or set POKEBREEDER_GGUF.'
+    `No local GGUF found under ${modelsDir}. Download the models with \`npm run download-models\`, ` +
+      'pass --llama-url to reuse a running llama-server, or set POKEBREEDER_GGUF.'
   );
 }
 
