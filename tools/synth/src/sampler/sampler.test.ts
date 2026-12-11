@@ -300,7 +300,7 @@ describe('D1 · Program-First & Query-First Samplers + Deduplication', () => {
         Object.keys(s.goldIr.overrides).length > 0;
       expect(hasMod, `multi_constraint seed missing constraint/modifier: ${s.goldDsl}`).toBe(true);
     }
-  });
+  }, 60_000);
 
   it('loads real data/pokedex.rl pools cleanly and verifies genuine 2-hop/3-hop & to:-only paths', async () => {
     const rootDir = resolveRepoRoot();

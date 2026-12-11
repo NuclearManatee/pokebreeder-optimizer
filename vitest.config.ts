@@ -15,10 +15,10 @@ export default defineConfig({
   esbuild: { jsx: 'automatic' },
   test: {
     // The tools/etl validate beforeAll hydrates a WASM RelateDB (~6s in isolation); at
-    // the default root-run worker count, CPU contention can push it past the 10s
-    // default and flake the whole suite. 30s only widens the budget — no assertion
-    // is affected.
-    hookTimeout: 30_000,
+    // the default root-run worker count, CPU contention can push it well past the 10s
+    // default and even a 30s budget flaked (check:all exit 1 on Dec 11). 90s only
+    // widens the budget — no assertion is affected.
+    hookTimeout: 90_000,
     // Absolute so workspace-scoped runs (e.g. `npm run etl:validate -w tools/etl`)
     // resolve the setup file regardless of the process cwd.
     setupFiles: [fileURLToPath(new URL('./apps/web/src/test/setup.ts', import.meta.url))],
